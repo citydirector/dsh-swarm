@@ -8,9 +8,10 @@ import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { Config } from '../src/config.ts'
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
+import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { ROW_KEY, createSettingsPage, mountSettings, valueHint } from '../client-src/settings.ts'
+import { ROW_KEY, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -154,6 +155,29 @@ describe('settings page', () => {
     expect(summary).toContain('委派策略')
   })
 
+  it('every control has collapsed details, choices show readable names, and no field paints on a transparent background', () => {
+    const { scope } = fakeScope({})
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    let html = ''
+    try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
+    expect(html.match(/data-setting-help=/g)).toHaveLength(SETTING_FIELDS.length)
+    expect(html).not.toMatch(/<details[^>]*open/)
+    expect(html).toContain('<summary')
+    expect(html).toContain('说明与建议')
+    const guard = SETTING_FIELDS.find(f => f.path.join('.') === 'nativeSubagent')!
+    const shown = optionLabel(guard, 'warn', 'zh')
+    expect(shown).not.toBe('warn')
+    expect(shown).toMatch(/（warn）$/)
+    expect(html).toContain(`>${shown}</option>`)
+    expect(html).not.toContain('background:transparent')
+    expect(html).toMatch(/<select[^>]*style="[^"]*background:var\(--dsw-alias-bg-layer-3/)
+    expect(html).toMatch(/<option[^>]*style="[^"]*background:var\(--dsw-alias-bg-layer-3/)
+  })
+
   it('registers the Plugins row page and a Settings section while the namespace is served', () => {
     const entries: Array<{ options: Record<string, unknown>; disposed: boolean }> = []
     const effects: Array<() => void> = []
@@ -200,6 +224,21 @@ describe('cache location', () => {
 
 describe('value-dependent hints', () => {
   const field = (k: string) => SETTING_FIELDS.find(f => f.path.join('.') === k)!
+  it('every field has details and advice in both languages, and every choice a name', () => {
+    const keys = SETTING_FIELDS.map(f => f.path.join('.')).sort()
+    expect(Object.keys(FIELD_HELP).sort()).toEqual(keys)
+    for (const k of keys) for (const l of ['zh', 'en'] as const) {
+      expect([k, l, FIELD_HELP[k]![l].what.length > 0, FIELD_HELP[k]![l].advice.length > 0]).toEqual([k, l, true, true])
+    }
+    const enums = SETTING_FIELDS.filter(f => f.kind === 'enum')
+    expect(Object.keys(OPTION_LABELS).sort()).toEqual(enums.map(f => f.path.join('.')).sort())
+    for (const f of enums) {
+      const labels = OPTION_LABELS[f.path.join('.')]!
+      expect(Object.keys(labels).sort()).toEqual([...f.options!].sort())
+      for (const o of f.options!) expect([f.path.join('.'), o, Boolean(labels[o]?.[0]), Boolean(labels[o]?.[1])]).toEqual([f.path.join('.'), o, true, true])
+    }
+  })
+
   it('every switch state and every choice has its own explanation, and they differ', () => {
     for (const f of SETTING_FIELDS.filter(x => x.kind === 'boolean' || x.kind === 'enum')) {
       const values = f.kind === 'boolean' ? ['true', 'false'] : f.options!

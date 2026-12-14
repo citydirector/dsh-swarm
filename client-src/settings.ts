@@ -13,6 +13,7 @@
  */
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import type { SettingField } from '../src/settings-fields.ts'
+import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 
@@ -41,6 +42,7 @@ export const SETTINGS_COPY = {
     summary: '委派策略、档位、思考强度、在线价格与 LiveBench 的开关',
     intro: '这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。',
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：要一个对象，值是字符串数组',
+    more: '说明与建议', advice: '建议：',
     form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
   },
   en: {
@@ -48,6 +50,7 @@ export const SETTINGS_COPY = {
     summary: 'Switches for delegation, tiers, effort, online prices and LiveBench',
     intro: 'Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.',
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: an object whose values are string arrays',
+    more: 'Details and advice', advice: 'Advice: ',
     form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
   },
 } as const
@@ -57,19 +60,47 @@ export function pageLang(): Lang {
   return (doc?.documentElement?.lang ?? '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
 
+/**
+ * Colours come from the Host theme tokens (`--dsw-alias-*`), which switch with
+ * its light/dark theme; the fallbacks are CSS system colours, which follow the
+ * page `color-scheme`. Native select popups paint options on an opaque
+ * background, so a transparent field inherits light text onto a white list in
+ * dark mode: select and option both get an explicit field background.
+ */
+const C = {
+  border1: 'var(--dsw-alias-border-l1, color-mix(in srgb, CanvasText 10%, transparent))',
+  border2: 'var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 20%, transparent))',
+  field: 'var(--dsw-alias-bg-layer-3, Field)',
+  fieldText: 'var(--dsw-alias-label-primary, FieldText)',
+  secondary: 'var(--dsw-alias-label-secondary, color-mix(in srgb, CanvasText 80%, transparent))',
+  tertiary: 'var(--dsw-alias-label-tertiary, color-mix(in srgb, CanvasText 65%, transparent))',
+  link: 'var(--dsw-alias-link, LinkText)',
+  warn: 'var(--dsw-alias-state-warn-label, #b26a00)',
+} as const
+
 const S = {
-  intro: { fontSize: 13, opacity: 0.75, margin: '0 0 8px' },
+  intro: { fontSize: 13, color: C.secondary, margin: '0 0 8px' },
   group: { margin: '16px 0 6px', fontSize: 14, fontWeight: 600 },
-  row: { padding: '8px 0', borderBottom: '1px solid var(--border-subtle, rgba(127,127,127,.18))' },
+  row: { padding: '8px 0', borderBottom: `1px solid ${C.border1}` },
   head: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   label: { fontSize: 13 },
-  hint: { fontSize: 12, opacity: 0.7, marginTop: 4 },
-  badge: { fontSize: 11, opacity: 0.8, padding: '0 6px', borderRadius: 4, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))' },
-  link: { fontSize: 12, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-link, #3b82f6)' },
-  select: { fontSize: 13, padding: '2px 6px', borderRadius: 6, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))', background: 'transparent', color: 'inherit' },
-  textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: 12, padding: 6, borderRadius: 6, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))', background: 'transparent', color: 'inherit', boxSizing: 'border-box', resize: 'vertical' },
-  warn: { fontSize: 12, color: 'var(--text-warning, #b26a00)', marginTop: 4 },
+  hint: { fontSize: 12, color: C.tertiary, marginTop: 4 },
+  badge: { fontSize: 11, color: C.secondary, padding: '0 6px', borderRadius: 4, border: `1px solid ${C.border2}` },
+  link: { fontSize: 12, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.link },
+  select: { fontSize: 13, padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText },
+  option: { background: C.field, color: C.fieldText },
+  textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: 12, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box', resize: 'vertical' },
+  warn: { fontSize: 12, color: C.warn, marginTop: 4 },
+  more: { marginTop: 4, fontSize: 12, color: C.secondary },
+  summary: { cursor: 'pointer', color: C.link, width: 'fit-content' },
+  para: { margin: '4px 0 0', lineHeight: 1.6 },
 } as const
+
+/** The visible name of a choice: its label with the stored value beside it, so the profile patch stays recognisable. */
+export function optionLabel(f: SettingField, option: string, l: Lang): string {
+  const name = OPTION_LABELS[f.path.join('.')]?.[option]?.[l === 'zh' ? 0 : 1]
+  return name ? (l === 'zh' ? `${name}（${option}）` : `${name} (${option})`) : option
+}
 
 /** DSH's subagent capacity as the page sees it; undefined while that namespace is not served. */
 export interface HostCap { subscribe(listener: () => void): () => void; get(): number | undefined }
@@ -107,11 +138,18 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const label = f[l][0]
     const hint = valueHint(f, v.value, cap, l)
     const id = 'dsh-swarm-setting-' + key.replace(/\./g, '-')
+    const help = FIELD_HELP[key]?.[l]
+    // Collapsed by default: the one-line hint stays the scan line, the longer text is on demand.
+    const more = help ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
+      h('summary', { style: S.summary }, t.more),
+      h('p', { style: S.para }, help.what),
+      help.advice ? h('p', { style: S.para }, t.advice + help.advice) : null) : null
     if (f.kind === 'number') {
       return h('div', { key, style: S.row, 'data-setting': key },
         h(P.SettingsValueField, { id, label, hint, numeric: true, text: v.text, overridden: v.overridden, invalid: v.invalid, disabled,
           resetLabel: t.reset, overriddenLabel: t.overridden, invalidLabel: t.invalidNumber,
-          onReset: () => form.reset(key), onEdit: (text: string) => form.edit(key, text) }))
+          onReset: () => form.reset(key), onEdit: (text: string) => form.edit(key, text) }),
+        more)
     }
     const extras = [
       v.overridden ? h('span', { key: 'b', style: S.badge }, t.overridden) : null,
@@ -126,7 +164,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     } else if (f.kind === 'enum') {
       input = h('label', { style: { ...S.head, ...S.label }, htmlFor: id }, label,
         h('select', { id, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) },
-          ...(f.options ?? []).map(o => h('option', { key: o, value: o }, o))))
+          ...(f.options ?? []).map(o => h('option', { key: o, value: o, style: S.option }, optionLabel(f, o, l)))))
     } else {
       input = h('label', { style: S.label, htmlFor: id }, label)
     }
@@ -134,7 +172,8 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       h('div', { style: S.head }, input, ...extras),
       f.kind === 'json' ? h('textarea', { id, style: S.textarea, value: v.text, disabled, spellCheck: false, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) }) : null,
       f.kind === 'json' && v.invalid ? h('div', { style: S.warn }, t.invalidJson) : null,
-      h('div', { id: id + '-hint', style: S.hint }, hint))
+      h('div', { id: id + '-hint', style: S.hint }, hint),
+      more)
   }
 
   function SwarmSettingsPage(props: PageProps): unknown {

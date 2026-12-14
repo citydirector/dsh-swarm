@@ -86,11 +86,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         ],
         zh: [
           "提示语言",
-          "注入提示用的语言。"
+          "委派策略、深度与占用文字的语言；选路说明和提醒目前只有中文。"
         ],
         en: [
           "Prompt language",
-          "Language of the injected prompt text."
+          "Language of the policy and depth text; routing notes and reminders are Chinese only."
         ]
       }
     ]
@@ -245,11 +245,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: true,
         zh: [
           "启用排队",
-          "关闭后档位满额时直接降档。"
+          "关闭后，原本要排队的派发改为降档；无档可降时直接失败。"
         ],
         en: [
           "Queueing",
-          "Off: a full tier downgrades at once."
+          "Off: a dispatch that would queue downgrades, or fails when nothing cheaper is free."
         ]
       },
       {
@@ -284,11 +284,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: true,
         zh: [
           "按价格推算强度成本",
-          "有价格的档案按输出价推算各强度的成本系数。"
+          "有价格的档案按输入价、输出价推算各强度的成本系数（思考按输出价计）。"
         ],
         en: [
           "Effort cost from price",
-          "Derive effort cost factors from the output price when known."
+          "Derive effort cost factors from input and output prices (thinking billed as output)."
         ]
       },
       {
@@ -658,11 +658,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: false,
         zh: [
           "git worktree 隔离",
-          "改代码的子任务在独立 worktree 里做，之后用 swarm_merge 串行合并。"
+          "允许派发时指定 isolation=worktree，让子任务在独立 worktree 里做，之后用 swarm_merge 串行合并。"
         ],
         en: [
           "git worktree isolation",
-          "Code tasks work in their own worktree, merged later with swarm_merge."
+          "Lets a dispatch ask for isolation=worktree; the task works in its own worktree and swarm_merge merges it later."
         ]
       },
       {
@@ -741,12 +741,12 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
   },
   "language": {
     "zh": [
-      "注入的提示用中文。",
+      "委派策略和深度文字用中文。",
       "Injected prompts in Chinese."
     ],
     "en": [
-      "注入的提示用英文。",
-      "Injected prompts in English."
+      "委派策略和深度文字用英文（英文版更短，不含档位占用）；选路说明和提醒仍是中文。",
+      "Policy and depth text in English (shorter, no tier occupancy); routing notes and reminders stay Chinese."
     ]
   },
   "nativeSubagent": {
@@ -793,8 +793,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "Queue first, downgrade after queue.downgradeAfterMs (2 min)."
     ],
     "downgrade": [
-      "档位满时立即降一档启动，不排队。",
-      "Downgrade at once, no queue."
+      "档位满时立即改用更便宜的档启动；各档都满时仍会排队。",
+      "Start on a cheaper tier at once; still queue when every tier is full."
     ],
     "queue": [
       "档位满时只排队，不降档。",
@@ -811,8 +811,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "Queueing allowed when a tier is full."
     ],
     "false": [
-      "不排队：需要排队时改为直接降档。",
-      "No queue: downgrade instead."
+      "不排队：需要排队时改为降档；无档可降（或子代理树已满）时派发直接失败。",
+      "No queue: downgrade instead; fail when nothing cheaper is free or the tree is full."
     ]
   },
   "health.autoRetry": {
@@ -825,9 +825,9 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "No retry on provider failure."
     ]
   },
-  "effort.deriveFromPrice": {
+"effort.deriveFromPrice": {
     "true": [
-      "有价格的档案按输出价推算各强度的成本系数。",
+      "有价格的档案按输入价、输出价推算各强度的成本系数（思考 token 按输出价计）。",
       "Effort cost factors derived from price."
     ],
     "false": [
@@ -981,8 +981,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
   },
   "isolation.enabled": {
     "true": [
-      "改代码的子任务在独立 git worktree 里做，之后用 swarm_merge 串行合并。",
-      "Code tasks run in their own worktree."
+      "派发时可以指定 isolation=worktree：该子任务在独立 git worktree 里做，之后用 swarm_merge 串行合并。",
+      "A dispatch may ask for isolation=worktree and work in its own worktree."
     ],
     "false": [
       "子代理直接在当前工作目录里改文件。",
