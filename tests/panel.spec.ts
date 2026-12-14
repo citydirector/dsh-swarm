@@ -19,6 +19,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { mountScriptedProvider } from './scripted-provider.ts'
 import * as plugin from '../src/index.ts'
+import { plainConfig } from '../src/config.ts'
 import type { Swarm } from '../src/swarm.ts'
 import type { Appender } from '../src/panel.ts'
 import { loadHostAppender } from '../src/panel.ts'
@@ -179,7 +180,7 @@ describe('session panel (swarmStatus projection fed by plugin records)', () => {
 
 describe('panel config', () => {
   it('is on by default with small, bounded records', () => {
-    const config = plugin.Config({} as never) as unknown as { panel: unknown }
+    const config = plainConfig(plugin.Config({} as never)) as unknown as { panel: unknown }
     expect(config.panel).toEqual({ enabled: true, recent: 10, keepEnded: 10, debounceMs: 500 })
   })
 })

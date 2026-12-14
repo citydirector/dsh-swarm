@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Config } from './config.ts'
+import { Config, HostConfig, plainConfig } from './config.ts'
 import { Swarm, SECTION_ORDER, DEPTH_ORDER_FALLBACK } from './swarm.ts'
 import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
@@ -22,7 +22,9 @@ import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
 import type { Profile } from './types.ts'
 
-export { Config }
+// The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
+// service serves the `dsh-swarm` namespace. Code and tests use the plain schema from config.ts.
+export { HostConfig as Config }
 export { Swarm } from './swarm.ts'
 export * from './types.ts'
 export { select, rankCandidates, scoreFor, shiftTier } from './select.ts'
@@ -125,7 +127,17 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
   } as unknown as ToolDefinition
 }
 
-export function apply(ctx: Context, config: Config, options: { appender?: Appender } = {}): Swarm | undefined {
+export function apply(ctx: Context, input: Config, options: { appender?: Appender } = {}): Swarm | undefined {
+  const config = plainConfig(input)
+  // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
+  // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,
+  // as an ordinary config edit would. Registered before the `enabled` check so the switch can turn it back on.
+  ctx.effect(() => (ctx as unknown as { on(name: string, fn: () => void): () => void }).on('loader/volatile-update', () => {
+    setTimeout(() => {
+      const fiber = (ctx as unknown as { fiber?: { restart?: () => Promise<unknown> } }).fiber
+      fiber?.restart?.().catch((e: unknown) => ctx.logger.warn(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`))
+    }, 0)
+  }), 'dsh-swarm.reload-on-settings')
   if (!config.enabled) return undefined
   const swarm = new Swarm(ctx, config, undefined, options)
   swarm.start()

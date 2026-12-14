@@ -8,6 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ProfileInput, SelectionPolicy, TaskType, Tier, TierSpec } from './types.ts'
 import type { EffortPolicy } from './effort.ts'
 import { DEFAULT_COST_FACTORS, DEFAULT_EFFORT_BY_TASK, DEFAULT_THINKING_RATIO, EFFORT_LEVELS } from './effort.ts'
+import { SETTING_FIELDS } from './settings-fields.ts'
 
 export interface IsolationConfig {
   enabled: boolean
@@ -314,4 +315,42 @@ export function effectivePolicy(config: Pick<Config, 'effort'>): EffortPolicy {
     byTask[k] = { ...byTask[k], ...clean }
   }
   return { ...config.effort, byTask, costFactors: { ...DEFAULT_COST_FACTORS, ...config.effort?.costFactors }, thinkingRatio: { ...DEFAULT_THINKING_RATIO, ...config.effort?.thinkingRatio } }
+}
+
+/**
+ * Return a copy of `schema` whose leaf at `path` is volatile. Only the object nodes along the path are
+ * cloned (Schema(this) copies the node but shares its `dict`), so the plain schema stays untouched.
+ */
+function markVolatile(schema: z, path: readonly string[]): z {
+  if (path.length === 0) return schema.volatile() as z
+  const [head, ...rest] = path
+  const child = schema.dict?.[head!]
+  if (!child) throw new Error(`dsh-swarm: Config has no field ${path.join('.')}`)
+  const copy = z(schema)
+  copy.dict = { ...schema.dict, [head!]: markVolatile(child, rest) }
+  return copy
+}
+
+/**
+ * The schema handed to the Host. The Settings service only describes, and only accepts writes to,
+ * volatile fields, so every field on the settings page is marked volatile here. Volatile values arrive as
+ * references; `plainConfig` turns them back into plain values at the plugin entry, and the plugin reloads
+ * itself on `loader/volatile-update`, so the rest of the code keeps reading an ordinary Config.
+ */
+export const HostConfig: z<Config> = SETTING_FIELDS.reduce<z>((schema, field) => markVolatile(schema, field.path), Config as z) as never
+
+/** Same protocol as cosmokit's isVolatile, without depending on a second copy of the library. */
+const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
+function isVolatileRef(value: unknown): value is { get(): unknown } {
+  return typeof value === 'object' && value !== null && VOLATILE_WRITE in value
+}
+
+/** Detached plain copy of a resolved config: volatile references replaced by their current values. */
+export function plainConfig<T>(value: T): T {
+  if (isVolatileRef(value)) return plainConfig(value.get()) as T
+  if (Array.isArray(value)) return value.map(plainConfig) as T
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plainConfig(v)])) as T
+  }
+  return value
 }

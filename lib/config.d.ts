@@ -118,3 +118,12 @@ export declare function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'r
 };
 /** Merge user `effort.byTask` entries over the built-in table (a patch need not restate every task type). */
 export declare function effectivePolicy(config: Pick<Config, 'effort'>): EffortPolicy;
+/**
+ * The schema handed to the Host. The Settings service only describes, and only accepts writes to,
+ * volatile fields, so every field on the settings page is marked volatile here. Volatile values arrive as
+ * references; `plainConfig` turns them back into plain values at the plugin entry, and the plugin reloads
+ * itself on `loader/volatile-update`, so the rest of the code keeps reading an ordinary Config.
+ */
+export declare const HostConfig: z<Config>;
+/** Detached plain copy of a resolved config: volatile references replaced by their current values. */
+export declare function plainConfig<T>(value: T): T;
