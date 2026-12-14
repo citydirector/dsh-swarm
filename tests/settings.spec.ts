@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { Config } from '../src/config.ts'
-import { SETTING_FIELDS, SETTING_GROUPS } from '../src/settings-fields.ts'
+import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { ROW_KEY, createSettingsPage, mountSettings } from '../client-src/settings.ts'
+import { ROW_KEY, createSettingsPage, mountSettings, valueHint } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -195,5 +195,52 @@ describe('cache location', () => {
     } finally {
       if (saved === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = saved
     }
+  })
+})
+
+describe('value-dependent hints', () => {
+  const field = (k: string) => SETTING_FIELDS.find(f => f.path.join('.') === k)!
+  it('every switch state and every choice has its own explanation, and they differ', () => {
+    for (const f of SETTING_FIELDS.filter(x => x.kind === 'boolean' || x.kind === 'enum')) {
+      const values = f.kind === 'boolean' ? ['true', 'false'] : f.options!
+      const texts = values.map(v => VALUE_HINTS[f.path.join('.')]?.[v]?.[0])
+      expect([f.path.join('.'), texts.every(Boolean)]).toEqual([f.path.join('.'), true])
+      expect(new Set(texts).size).toBe(values.length)
+    }
+    expect(valueHint(field('nativeSubagent'), 'guard', undefined, 'zh')).toContain('拦截')
+    expect(valueHint(field('nativeSubagent'), 'allow', undefined, 'zh')).toContain('不管')
+  })
+
+  it('limits name DSH\'s subagent capacity and the effective number', () => {
+    expect(HOST_CAPPED).toHaveLength(4)
+    const cheap = field('tiers.cheap.maxConcurrent')
+    expect(valueHint(cheap, 6, 8, 'zh')).toContain('实际同时最多 6 个')
+    expect(valueHint(cheap, 12, 8, 'zh')).toMatch(/实际同时最多 8 个[\s\S]*12 超出部分不起作用/)
+    expect(valueHint(field('effort.highConcurrency'), 0, 8, 'zh')).toMatch(/不限[\s\S]*实际同时最多 8 个/)
+    expect(valueHint(cheap, 6, undefined, 'zh')).toBe(cheap.zh[1])
+    expect(valueHint(field('prices.notice.leadMinutes'), 20, undefined, 'zh')).toContain('20 分钟')
+    expect(valueHint(field('prices.notice.leadMinutes'), 0, undefined, 'zh')).toContain('不提醒')
+  })
+
+  it('the rendered hint follows a staged change', () => {
+    const h = React.createElement
+    const P = { SettingsForm: (p: { children: unknown }) => h('form', null, p.children as never), SettingsValueField: (p: { hint: string }) => h('i', null, p.hint), Switch: () => h('button') }
+    const { scope } = fakeScope({})
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const host = { subscribe: () => () => {}, get: () => 8 }
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    try {
+      const render = () => renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form, getHostCap: () => host }))
+      expect(render()).toContain('原生 subagent 调用照常执行')
+      form.edit('nativeSubagent', 'guard')
+      form.edit('tiers.strong.maxConcurrent', '9')
+      const after = render()
+      expect(after).toContain('违反档案规则的原生 subagent 调用会被拦截')
+      expect(after).not.toContain('原生 subagent 调用照常执行')
+      expect(after).toContain('9 超出部分不起作用')
+    } finally { g.document = saved }
   })
 })

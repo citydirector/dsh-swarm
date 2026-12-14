@@ -820,6 +820,309 @@ window.__ModuleLoader__.load({
         }
       ];
       var SETTING_FIELDS = SETTING_GROUPS.flatMap((g) => g.fields);
+      var VALUE_HINTS = {
+        "enabled": {
+          "true": [
+            "已启用：注入委派策略，提供 swarm_delegate。",
+            "On: delegation policy and swarm_delegate are active."
+          ],
+          "false": [
+            "已关闭：不注入任何提示，不注册 swarm_delegate；设置页仍可重新打开。",
+            "Off: no prompt, no swarm_delegate; this page can turn it back on."
+          ]
+        },
+        "rootPolicy": {
+          "true": [
+            "根代理会收到委派策略：什么时候拆分、派给哪一档。",
+            "Root agents get the delegation policy."
+          ],
+          "false": [
+            "根代理不再收到委派策略，只能自己决定是否派子代理。",
+            "Root agents get no delegation policy."
+          ]
+        },
+        "depthContext": {
+          "true": [
+            "每次请求附上深度、各档占用和价格时段。",
+            "Each request carries depth, tier load and price periods."
+          ],
+          "false": [
+            "不再附上深度、占用和价格时段；峰谷切换提醒也随之关闭。",
+            "No depth/load/price context; price-switch notices stop too."
+          ]
+        },
+        "language": {
+          "zh": [
+            "注入的提示用中文。",
+            "Injected prompts in Chinese."
+          ],
+          "en": [
+            "注入的提示用英文。",
+            "Injected prompts in English."
+          ]
+        },
+        "nativeSubagent": {
+          "warn": [
+            "原生 subagent 调用照常执行，下一次请求提醒改用 swarm_delegate。",
+            "Native calls run; the next request reminds to use swarm_delegate."
+          ],
+          "guard": [
+            "违反档案规则的原生 subagent 调用会被拦截。",
+            "Native calls that break profile rules are denied."
+          ],
+          "allow": [
+            "完全不管原生 subagent 调用。",
+            "Native calls are not checked."
+          ]
+        },
+        "denyInheritedStrong": {
+          "true": [
+            "不写模型、会继承 strong 父级模型的原生调用，按上一项提醒或拦截。",
+            "Calls inheriting a strong parent model are warned or denied as above."
+          ],
+          "false": [
+            "继承 strong 父级模型的原生调用不做检查。",
+            "Inheriting a strong model is not checked."
+          ]
+        },
+        "effort.nativeInheritedHigh": {
+          "allow": [
+            "继承父级高思考强度的原生调用照常放行。",
+            "Calls inheriting high effort are allowed."
+          ],
+          "deny": [
+            "继承父级高思考强度的原生调用一律拒绝。",
+            "Calls inheriting high effort are denied."
+          ],
+          "deny-when-full": [
+            "只在高强度名额满时拒绝继承高强度的原生调用。",
+            "Denied only when high-effort slots are full."
+          ]
+        },
+        "selection.onTierFull": {
+          "queue-then-downgrade": [
+            "档位满时先排队，排队超过 queue.downgradeAfterMs（默认 2 分钟）仍满就降一档启动。",
+            "Queue first, downgrade after queue.downgradeAfterMs (2 min)."
+          ],
+          "downgrade": [
+            "档位满时立即降一档启动，不排队。",
+            "Downgrade at once, no queue."
+          ],
+          "queue": [
+            "档位满时只排队，不降档。",
+            "Queue only, never downgrade."
+          ],
+          "reject": [
+            "档位满时直接拒绝，返回错误给主代理。",
+            "Reject and return an error."
+          ]
+        },
+        "queue.enabled": {
+          "true": [
+            "满额时可以排队（按上面「档位满额时」的规则）。",
+            "Queueing allowed when a tier is full."
+          ],
+          "false": [
+            "不排队：需要排队时改为直接降档。",
+            "No queue: downgrade instead."
+          ]
+        },
+        "health.autoRetry": {
+          "true": [
+            "子代理因供应商故障结束时，自动换一个档案重试（最多 health.maxRetries 次）。",
+            "Re-dispatch on provider failure."
+          ],
+          "false": [
+            "供应商故障时不重试，结果原样交回主代理。",
+            "No retry on provider failure."
+          ]
+        },
+        "effort.deriveFromPrice": {
+          "true": [
+            "有价格的档案按输出价推算各强度的成本系数。",
+            "Effort cost factors derived from price."
+          ],
+          "false": [
+            "所有档案都用固定的强度成本系数（effort.costFactors）。",
+            "Fixed effort cost factors for all profiles."
+          ]
+        },
+        "effort.costTierAccounting": {
+          "true": [
+            "便宜模型开高强度时，按有效成本占更高一档的名额。",
+            "Slots are taken by effective cost."
+          ],
+          "false": [
+            "名额只按档案本身的档位计算，不看强度。",
+            "Slots follow the profile tier only."
+          ]
+        },
+        "effort.childNotAboveParent": {
+          "true": [
+            "下级的思考强度不会超过派它的代理。",
+            "Children never exceed their parent's effort."
+          ],
+          "false": [
+            "下级可以用比父级更高的思考强度。",
+            "Children may exceed their parent's effort."
+          ]
+        },
+        "effort.parentCapAppliesToRoot": {
+          "true": [
+            "根代理的直接下级也不能高于根代理的强度。",
+            "Root's direct children are capped too."
+          ],
+          "false": [
+            "根代理的直接下级不受上一条限制。",
+            "Root's direct children are not capped."
+          ]
+        },
+        "effort.onHighFull": {
+          "lower": [
+            "高强度名额满时，先把这次的强度降到阈值以下再启动。",
+            "Lower the effort below the threshold."
+          ],
+          "queue": [
+            "高强度名额满时排队等名额。",
+            "Queue for a high-effort slot."
+          ],
+          "reject": [
+            "高强度名额满时直接拒绝。",
+            "Reject."
+          ]
+        },
+        "effort.tieBreak": {
+          "down": [
+            "档案不支持所填强度、两边一样近时，取较低一档（省钱）。",
+            "Equal distance: pick the lower effort."
+          ],
+          "up": [
+            "档案不支持所填强度、两边一样近时，取较高一档。",
+            "Equal distance: pick the higher effort."
+          ]
+        },
+        "prices.litellm.enabled": {
+          "true": [
+            "会联网拉 LiteLLM 价格表（含峰谷时段），给没有手写价格的档案定价、定档。",
+            "Fetches the LiteLLM price table."
+          ],
+          "false": [
+            "不联网取价；档案价格只来自手写配置或 LiveBench。",
+            "No online prices."
+          ]
+        },
+        "prices.litellm.refresh": {
+          "manual": [
+            "启动时只在没有缓存或缓存过期时拉；其余用 /swarm-scores refresh。",
+            "Fetch on start only when missing or stale."
+          ],
+          "startup": [
+            "每次启动都重新拉一次价格表。",
+            "Fetch on every start."
+          ]
+        },
+        "prices.litellm.match": {
+          "segment": [
+            "没写别名、又没有完全同名时，接受名字片段唯一命中的那一行。",
+            "Unique segment match allowed."
+          ],
+          "exact": [
+            "只认完全同名或别名，其余档案不定价。",
+            "Exact name or alias only."
+          ]
+        },
+        "leaderboards.livebench.enabled": {
+          "true": [
+            "会联网拉 LiveBench，补能力分，必要时补价格和档位。",
+            "Fetches LiveBench scores."
+          ],
+          "false": [
+            "不联网取分；能力分只来自手写配置。",
+            "No LiveBench."
+          ]
+        },
+        "leaderboards.livebench.refresh": {
+          "manual": [
+            "启动时只在没有缓存或缓存过期时拉；其余用 /swarm-scores refresh。",
+            "Fetch on start only when missing or stale."
+          ],
+          "startup": [
+            "每次启动都重新拉一次 LiveBench。",
+            "Fetch on every start."
+          ]
+        },
+        "leaderboards.livebench.generation": {
+          "v2": [
+            "用 LiveBench 2.0（当前版本）。",
+            "LiveBench 2.0 (current)."
+          ],
+          "v1": [
+            "用已冻结的 LiveBench 1.0。",
+            "Frozen LiveBench 1.0."
+          ]
+        },
+        "leaderboards.livebench.match": {
+          "segment": [
+            "没写别名、又没有完全同名时，接受名字片段唯一命中的那一行。",
+            "Unique segment match allowed."
+          ],
+          "exact": [
+            "只认完全同名或别名。",
+            "Exact name or alias only."
+          ]
+        },
+        "leaderboards.livebench.fillPrice": {
+          "true": [
+            "档案没有任何价格时，用 LiveBench 的固定价补上。",
+            "Fill a missing price from LiveBench."
+          ],
+          "false": [
+            "不用 LiveBench 的价格。",
+            "Do not take prices from LiveBench."
+          ]
+        },
+        "catalogAutofill": {
+          "true": [
+            "从 DSH 模型目录补上下文窗口、是否支持看图、可选思考强度。",
+            "Fill context, vision and efforts from the catalog."
+          ],
+          "false": [
+            "不读 DSH 模型目录，这些字段只来自手写配置。",
+            "No catalog autofill."
+          ]
+        },
+        "isolation.enabled": {
+          "true": [
+            "改代码的子任务在独立 git worktree 里做，之后用 swarm_merge 串行合并。",
+            "Code tasks run in their own worktree."
+          ],
+          "false": [
+            "子代理直接在当前工作目录里改文件。",
+            "Children work in the current directory."
+          ]
+        },
+        "isolation.commitDirty": {
+          "true": [
+            "合并前把子代理 worktree 里没提交的改动先提交。",
+            "Commit worker leftovers before merging."
+          ],
+          "false": [
+            "合并时只合已提交的内容，未提交改动留在 worktree。",
+            "Only committed work is merged."
+          ]
+        },
+        "panel.enabled": {
+          "true": [
+            "会话里显示 swarm 标签页。",
+            "The swarm tab is shown."
+          ],
+          "false": [
+            "隐藏 swarm 标签页；/swarm-status 不受影响。",
+            "Tab hidden; /swarm-status still works."
+          ]
+        }
+      };
+      var HOST_CAPPED = ["tiers.cheap.maxConcurrent", "tiers.standard.maxConcurrent", "tiers.strong.maxConcurrent", "effort.highConcurrency"];
     
       // client-src/settings-model.ts
       function getPath(obj, path) {
@@ -1019,6 +1322,7 @@ window.__ModuleLoader__.load({
     
       // client-src/settings.ts
       var SETTINGS_NAMESPACE = "dsh-swarm";
+      var HOST_SUBAGENT_NAMESPACE = "subagent";
       var ROW_KEY = "dsh-swarm#dsh-swarm";
       var SETTINGS_COPY = {
         zh: {
@@ -1059,13 +1363,32 @@ window.__ModuleLoader__.load({
         textarea: { width: "100%", minHeight: 72, fontFamily: "var(--font-mono, monospace)", fontSize: 12, padding: 6, borderRadius: 6, border: "1px solid var(--border-subtle, rgba(127,127,127,.35))", background: "transparent", color: "inherit", boxSizing: "border-box", resize: "vertical" },
         warn: { fontSize: 12, color: "var(--text-warning, #b26a00)", marginTop: 4 }
       };
+      function valueHint(f, value, cap, l) {
+        const key = f.path.join(".");
+        const zh = l === "zh";
+        const byValue = VALUE_HINTS[key]?.[String(value)];
+        if (byValue) return byValue[zh ? 0 : 1];
+        const n = typeof value === "number" ? value : void 0;
+        if (n !== void 0 && HOST_CAPPED.includes(key)) {
+          const unlimited = key === "effort.highConcurrency" && n === 0;
+          if (cap === void 0) return unlimited ? zh ? "0 = 本插件不限；仍受 DSH 子代理并发上限约束。" : "0 = no limit here; DSH subagent capacity still applies." : f[l][1];
+          const real = unlimited ? cap : Math.min(n, cap);
+          const head = unlimited ? zh ? "0 = 本插件不限。" : "0 = no limit here." : "";
+          const over = !unlimited && n > cap;
+          return zh ? `${head}实际同时最多 ${real} 个。DSH 子代理设置里的并发上限是 ${cap}，它管一个主代理下所有层级的子代理，各档加起来也不会超过它${over ? `；这里填的 ${n} 超出部分不起作用` : ""}。` : `${head}At most ${real} at once. DSH subagent capacity is ${cap} for all children under one main agent, across tiers${over ? `; ${n} exceeds it and the excess has no effect` : ""}.`;
+        }
+        if (n !== void 0 && key === "prices.notice.leadMinutes") return n === 0 ? zh ? "0 = 切换前不提醒。" : "0 = no notice before a switch." : zh ? `峰谷切换前 ${n} 分钟起，提醒主代理重新比对成本。` : `Notice starts ${n} min before a price switch.`;
+        if (n !== void 0 && key === "prices.notice.afterMinutes") return n === 0 ? zh ? "0 = 切换后不提醒。" : "0 = no notice after a switch." : zh ? `切换后 ${n} 分钟内，提醒此前看到的成本已过时。` : `Flags stale costs for ${n} min after a switch.`;
+        return f[l][1];
+      }
       function createSettingsPage(React, P) {
         const h = React.createElement;
-        function control(form, f, l, disabled) {
+        function control(form, f, l, disabled, cap) {
           const t = SETTINGS_COPY[l];
           const key = f.path.join(".");
           const v = form.view(key);
-          const [label, hint] = f[l];
+          const label = f[l][0];
+          const hint = valueHint(f, v.value, cap, l);
           const id = "dsh-swarm-setting-" + key.replace(/\./g, "-");
           if (f.kind === "number") {
             return h(
@@ -1128,6 +1451,8 @@ window.__ModuleLoader__.load({
           const t = SETTINGS_COPY[l];
           const form = props.getSwarmSettings();
           React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion);
+          const host = props.getHostCap?.();
+          const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP);
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
           const disabled = !shell.writable || shell.saving;
@@ -1137,7 +1462,7 @@ window.__ModuleLoader__.load({
               "section",
               { key: g.id, "data-settings-group": g.id },
               h("h4", { style: S.group }, l === "zh" ? g.zh : g.en),
-              ...g.fields.map((f) => control(form, f, l, disabled))
+              ...g.fields.map((f) => control(form, f, l, disabled, cap))
             ))
           ];
           return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => {
@@ -1146,10 +1471,21 @@ window.__ModuleLoader__.load({
         }
         return { SwarmSettingsPage };
       }
+      var NO_SUBSCRIBE = () => () => {
+      };
+      var NO_CAP = () => void 0;
       function mountSettings(ctx, React, P) {
         const { SwarmSettingsPage } = createSettingsPage(React, P);
         const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS);
-        const inject = () => ({ getSwarmSettings: () => form });
+        const hostScope = ctx.configForms.get(HOST_SUBAGENT_NAMESPACE);
+        const hostCap = {
+          subscribe: (listener) => hostScope.subscribe(listener),
+          get: () => {
+            const v = getPath(hostScope.getSnapshot().value, ["maxActiveSubagents"]);
+            return typeof v === "number" ? v : void 0;
+          }
+        };
+        const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap });
         ctx.effect(() => () => form.dispose(), "dsh-swarm.settings-form");
         ctx.effect(() => {
           let dispose = () => {

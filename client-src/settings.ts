@@ -11,9 +11,9 @@
  * the swarm tab keeps working without it. Edits are staged by LeafForm and
  * saved with one revision-fenced write of the changed leaves only.
  */
-import { SETTING_FIELDS, SETTING_GROUPS } from '../src/settings-fields.ts'
+import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import type { SettingField } from '../src/settings-fields.ts'
-import { LeafForm } from './settings-model.ts'
+import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 
 type Child = unknown
@@ -31,6 +31,8 @@ export interface Primitives {
 
 export type Lang = 'zh' | 'en'
 export const SETTINGS_NAMESPACE = 'dsh-swarm'
+/** DSH's own subagent settings (Plugins → Subagent): `maxActiveSubagents` bounds every child under one main agent. */
+export const HOST_SUBAGENT_NAMESPACE = 'subagent'
 export const ROW_KEY = 'dsh-swarm#dsh-swarm'
 
 export const SETTINGS_COPY = {
@@ -69,16 +71,41 @@ const S = {
   warn: { fontSize: 12, color: 'var(--text-warning, #b26a00)', marginTop: 4 },
 } as const
 
-export interface PageProps { view?: string; getSwarmSettings(): LeafForm }
+/** DSH's subagent capacity as the page sees it; undefined while that namespace is not served. */
+export interface HostCap { subscribe(listener: () => void): () => void; get(): number | undefined }
+export interface PageProps { view?: string; getSwarmSettings(): LeafForm; getHostCap?(): HostCap }
+
+/** The explanation for the current value: per-value text for switches and choices, live numbers for limits. */
+export function valueHint(f: SettingField, value: unknown, cap: number | undefined, l: Lang): string {
+  const key = f.path.join('.')
+  const zh = l === 'zh'
+  const byValue = VALUE_HINTS[key]?.[String(value)]
+  if (byValue) return byValue[zh ? 0 : 1]
+  const n = typeof value === 'number' ? value : undefined
+  if (n !== undefined && HOST_CAPPED.includes(key)) {
+    const unlimited = key === 'effort.highConcurrency' && n === 0
+    if (cap === undefined) return unlimited ? (zh ? '0 = 本插件不限；仍受 DSH 子代理并发上限约束。' : '0 = no limit here; DSH subagent capacity still applies.') : f[l][1]
+    const real = unlimited ? cap : Math.min(n, cap)
+    const head = unlimited ? (zh ? '0 = 本插件不限。' : '0 = no limit here.') : ''
+    const over = !unlimited && n > cap
+    return zh
+      ? `${head}实际同时最多 ${real} 个。DSH 子代理设置里的并发上限是 ${cap}，它管一个主代理下所有层级的子代理，各档加起来也不会超过它${over ? `；这里填的 ${n} 超出部分不起作用` : ''}。`
+      : `${head}At most ${real} at once. DSH subagent capacity is ${cap} for all children under one main agent, across tiers${over ? `; ${n} exceeds it and the excess has no effect` : ''}.`
+  }
+  if (n !== undefined && key === 'prices.notice.leadMinutes') return n === 0 ? (zh ? '0 = 切换前不提醒。' : '0 = no notice before a switch.') : (zh ? `峰谷切换前 ${n} 分钟起，提醒主代理重新比对成本。` : `Notice starts ${n} min before a price switch.`)
+  if (n !== undefined && key === 'prices.notice.afterMinutes') return n === 0 ? (zh ? '0 = 切换后不提醒。' : '0 = no notice after a switch.') : (zh ? `切换后 ${n} 分钟内，提醒此前看到的成本已过时。` : `Flags stale costs for ${n} min after a switch.`)
+  return f[l][1]
+}
 
 export function createSettingsPage(React: SettingsReact, P: Primitives) {
   const h = React.createElement
 
-  function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean): unknown {
+  function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean, cap: number | undefined): unknown {
     const t = SETTINGS_COPY[l]
     const key = f.path.join('.')
     const v = form.view(key)
-    const [label, hint] = f[l]
+    const label = f[l][0]
+    const hint = valueHint(f, v.value, cap, l)
     const id = 'dsh-swarm-setting-' + key.replace(/\./g, '-')
     if (f.kind === 'number') {
       return h('div', { key, style: S.row, 'data-setting': key },
@@ -116,6 +143,8 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const form = props.getSwarmSettings()
     // Hooks first, so the summary view and the page call the same hooks in the same order.
     React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion)
+    const host = props.getHostCap?.()
+    const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP)
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
@@ -123,13 +152,16 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       h('p', { key: 'intro', style: S.intro }, t.intro),
       ...SETTING_GROUPS.map(g => h('section', { key: g.id, 'data-settings-group': g.id },
         h('h4', { style: S.group }, l === 'zh' ? g.zh : g.en),
-        ...g.fields.map(f => control(form, f, l, disabled)))),
+        ...g.fields.map(f => control(form, f, l, disabled, cap)))),
     ]
     return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
   }
 
   return { SwarmSettingsPage }
 }
+
+const NO_SUBSCRIBE = (): (() => void) => () => {}
+const NO_CAP = (): number | undefined => undefined
 
 export interface SettingsSlots {
   inject(name: string, register: () => () => void): () => void
@@ -145,7 +177,12 @@ export interface SettingsContext {
 export function mountSettings(ctx: SettingsContext, React: SettingsReact, P: Primitives): void {
   const { SwarmSettingsPage } = createSettingsPage(React, P)
   const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS)
-  const inject = () => ({ getSwarmSettings: () => form })
+  const hostScope = ctx.configForms.get(HOST_SUBAGENT_NAMESPACE)
+  const hostCap: HostCap = {
+    subscribe: listener => hostScope.subscribe(listener),
+    get: () => { const v = getPath(hostScope.getSnapshot().value, ['maxActiveSubagents']); return typeof v === 'number' ? v : undefined },
+  }
+  const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap })
   ctx.effect(() => () => form.dispose(), 'dsh-swarm.settings-form')
   ctx.effect(() => {
     let dispose = () => {}
