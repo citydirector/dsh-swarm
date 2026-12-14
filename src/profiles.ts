@@ -6,26 +6,15 @@
 import type { Price, Profile, ProfileInput, Provenance, Route, SelectionPolicy, Tier } from './types.ts'
 import type { EffortPolicy } from './effort.ts'
 import { EFFORT_LEVELS, factorsFromPrice } from './effort.ts'
+import type { PriceSchedule } from './pricing.ts'
+import { scheduleFromInput } from './pricing.ts'
 
 const DEFAULT_COST: Record<Tier, number> = { cheap: 1, standard: 3, strong: 10 }
 
 export const routeKey = (route: Pick<Route, 'provider' | 'model'>): string => `${route.provider}/${route.model}`
 
-/** Blended price, 3 input tokens per output token (typical for agent work: long prompts, short answers). */
-export const blendedPrice = (price: Price): number => (price.input * 3 + price.output) / 4
-
-export function tierFromPrice(price: Price, thresholds: SelectionPolicy['tierThresholds']): Tier {
-  const blended = blendedPrice(price)
-  if (blended >= thresholds.strong) return 'strong'
-  if (blended >= thresholds.standard) return 'standard'
-  return 'cheap'
-}
-
-export function tierFromCost(cost: number): Tier {
-  if (cost >= 6) return 'strong'
-  if (cost >= 2) return 'standard'
-  return 'cheap'
-}
+import { costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts'
+export { blendedPrice, costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts'
 
 export interface NormalizeResult {
   profiles: Profile[]
@@ -33,7 +22,11 @@ export interface NormalizeResult {
 }
 
 /** Apply defaults and derive tier/cost. Never invents strengths: missing keys stay missing and score as neutral. */
-export function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy): NormalizeResult {
+/**
+ * `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
+ * `coverageWarnings`, for callers that fill strengths and tiers afterwards.
+ */
+export function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts: { deferCoverage?: boolean } = {}): NormalizeResult {
   const warnings: string[] = []
   const seen = new Set<string>()
   const profiles: Profile[] = []
@@ -42,24 +35,34 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     if (seen.has(input.id)) { warnings.push(`档案 id 重复：${input.id}，只保留第一条。`); continue }
     seen.add(input.id)
     const provenance: Record<string, Provenance> = {}
+    let schedule: PriceSchedule | undefined
+    if (input.price) {
+      try { schedule = scheduleFromInput(input.price) } catch (error) {
+        warnings.push(`档案 ${input.id} 的 price.periods 无效（${(error as Error).message}），按固定价 ${input.price.input}/${input.price.output} 处理。`)
+        schedule = scheduleFromInput({ input: input.price.input, output: input.price.output })
+      }
+      provenance.price = 'user'
+    }
+    const base = input.price ? { input: input.price.input, output: input.price.output } : undefined
     let tier: Tier
     if (input.tier) { tier = input.tier; provenance.tier = 'user' }
-    else if (input.price) { tier = tierFromPrice(input.price, policy.tierThresholds); provenance.tier = 'user' }
+    else if (base) { tier = tierFromPrice(base, policy.tierThresholds); provenance.tier = 'user' }
     else if (input.cost !== undefined) { tier = tierFromCost(input.cost); provenance.tier = 'user' }
     else {
       tier = 'standard'; provenance.tier = 'default'
-      warnings.push(`档案 ${input.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项。`)
+      // Whitelist-generated profiles are reported once by the caller; a price source may still set their tier.
+      if (input.origin !== 'host-whitelist') warnings.push(`档案 ${input.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源 / LiveBench 按价格定档。`)
     }
     let cost: number
     if (input.cost !== undefined) { cost = input.cost; provenance.cost = 'user' }
-    else if (input.price) { cost = Math.max(0.1, Math.round(blendedPrice(input.price) * 10) / 10); provenance.cost = 'user' }
+    else if (base) { cost = costFromPrice(base); provenance.cost = 'user' }
     else { cost = DEFAULT_COST[tier]; provenance.cost = 'default' }
     const strengths: Record<string, number> = {}
     for (const [key, value] of Object.entries(input.strengths ?? {})) {
       strengths[key] = value
       provenance[`strengths.${key}`] = 'user'
     }
-    if (Object.keys(strengths).length === 0) {
+    if (Object.keys(strengths).length === 0 && !opts.deferCoverage) {
       warnings.push(`档案 ${input.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`)
     }
     if (input.contextWindow !== undefined) provenance.contextWindow = 'user'
@@ -76,7 +79,8 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
       label: input.label ?? input.id,
       tier,
       cost,
-      ...input.price ? { price: { ...input.price } } : {},
+      ...base ? { price: base } : {},
+      ...schedule ? { schedule, priceDriven: { tier: !input.tier, cost: input.cost === undefined } } : {},
       speed: input.speed ?? 'medium',
       ...input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {},
       strengths,
@@ -90,18 +94,33 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
       provenance,
     })
   }
-  for (const tier of ['cheap', 'standard', 'strong'] as const) {
-    if (profiles.length > 0 && !profiles.some(p => p.tier === tier)) warnings.push(`没有 ${tier} 档的档案；派到这一档的任务会改派到相邻档。`)
-  }
+  if (!opts.deferCoverage) warnings.push(...coverageWarnings(profiles, policy, { strengths: false }))
   return { profiles, warnings }
 }
 
-/** Neutral profiles from the Host whitelist when the user wrote none. Tier is unknown, so all are standard. */
+/** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
+export function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts: { strengths?: boolean; prices?: boolean } = {}): string[] {
+  const warnings: string[] = []
+  if (opts.strengths !== false) {
+    for (const p of profiles) if (Object.keys(p.strengths).length === 0) warnings.push(`档案 ${p.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`)
+  }
+  if (opts.prices) warnings.push(...noPriceWarnings(profiles))
+  for (const tier of ['cheap', 'standard', 'strong'] as const) {
+    if (profiles.length > 0 && !profiles.some(p => p.tier === tier || p.priceRange?.tiers.includes(tier))) warnings.push(`没有 ${tier} 档的档案；派到这一档的任务会改派到相邻档。`)
+  }
+  return warnings
+}
+
+/**
+ * Neutral profiles from the Host whitelist when the user wrote none. The tier
+ * is left unset (provenance `default`, standard for now) so that a price
+ * source or LiveBench price can set it.
+ */
 export function profilesFromRoutes(routes: readonly Route[]): ProfileInput[] {
   return routes.map(route => ({
     id: route.model.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(0, 40) || 'model',
     route: { provider: route.provider, model: route.model },
-    tier: 'standard',
+    origin: 'host-whitelist' as const,
   }))
 }
 
@@ -121,7 +140,8 @@ export interface CatalogReader {
  * no prices (llm-pi-ai zeroes pi-ai cost metadata), so price is left to the
  * user or to a leaderboard adapter. User values are never overwritten.
  */
-export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal): Promise<string[]> {
+/** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
+export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts: { priceWarning?: boolean } = {}): Promise<string[]> {
   const warnings: string[] = []
   if (!llm) return ['没有 llm 服务，跳过模型目录补全。']
   await Promise.all(profiles.map(async (profile) => {
@@ -161,12 +181,13 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
       warnings.push(`档案 ${profile.id}（${routeKey(profile.route)}）在模型目录里解析失败：${(error as Error).message}`)
     }
   }))
-  for (const profile of profiles) {
-    if (!profile.price && profile.provenance.cost === 'default') {
-      warnings.push(`档案 ${profile.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${profile.tier} 档默认值 ${profile.cost}。`)
-    }
-  }
+  if (opts.priceWarning !== false) warnings.push(...noPriceWarnings(profiles))
   return warnings
+}
+
+function noPriceWarnings(profiles: readonly Profile[]): string[] {
+  return profiles.filter(p => !p.price && p.provenance.cost === 'default')
+    .map(p => `档案 ${p.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${p.tier} 档默认值 ${p.cost}。可以手写 price，或启用 prices.litellm / LiveBench。`)
 }
 
 /**

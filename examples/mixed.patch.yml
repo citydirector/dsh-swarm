@@ -40,6 +40,18 @@
         route: { provider: REPLACE-provider-b, model: REPLACE-model-cheap-cn }
         tier: cheap
         speed: fast
+        # 手写峰谷价（示意数字）：美元/每百万 token；periods 生效时替换基础价。
+        # from/to 为 HH:MM，timezone 默认 UTC；跨午夜的后半段算开始那天；days 为 1–7 或 mon…sun。
+        price:
+          input: 0.3
+          output: 1.2
+          label: 峰时
+          periods:
+            - label: 谷时
+              input: 0.15
+              output: 0.6
+              windows:
+                - { from: '22:00', to: '08:00', days: [mon, tue, wed, thu, fri], timezone: Asia/Shanghai }
         strengths: { chinese: 5 }
       - id: std-cn-writing
         label: 标准中文长文档（占位，供应商 C）
@@ -104,8 +116,23 @@
         refresh: manual
         maxAgeDays: 7                           # 启动时缓存超过 7 天就自动重拉一次（失败继续用旧缓存）；0 = 永不过期
         generation: v2
-        # 档案 id → LiveBench 表里的模型行名。没写别名时按 route.model 完全同名匹配；
-        # 匹配不上会在 /swarm-scores 里告警，不会被乱配。占位名要换成 LiveBench 里的准确名字（或删掉）。
+        # 档案 id → LiveBench 表里的模型行名。没写别名时先按 route.model 完全同名匹配，
+        # 再按名字片段匹配（match: segment，默认）：片段外多余部分最少的那一行唯一时才采用。
+        # 匹配不上或有歧义会在 /swarm-scores 里告警，不会被乱配。占位名要换成 LiveBench 里的准确名字（或删掉）。
+        match: segment
         aliases:
           cheap-fast: [REPLACE-livebench-row-cheap-fast]
           strong-a: [REPLACE-livebench-row-strong-a]
+    # 在线价格（LiteLLM 公开价格表，含峰谷时段）。只给没手写 price 的档案定价；手写 price 整体优先，
+    # 手写里有没有 periods 都不会混入在线的时段。tier / cost 没手写时随当前时段的价格变化。
+    prices:
+      litellm:
+        enabled: true
+        refresh: manual
+        maxAgeDays: 7
+        # 同一个模型常被多家转售、价格和时段各不相同；有歧义时写价格表里的准确键。
+        aliases:
+          cheap-fast: [REPLACE-litellm-key-cheap-fast]
+      notice:
+        leadMinutes: 15                          # 切换前 15 分钟起，在运行时上下文提醒主代理重新比对
+        afterMinutes: 30                         # 切换后 30 分钟内，提醒此前看到的成本已过时

@@ -22,7 +22,7 @@ export const KNOWN_STRENGTHS = [
 export type StrengthKey = typeof KNOWN_STRENGTHS[number] | (string & {})
 
 /** Where a profile field came from. User-written values always win. */
-export type Provenance = 'user' | 'catalog' | 'leaderboard' | 'derived' | 'default'
+export type Provenance = 'user' | 'catalog' | 'leaderboard' | 'online' | 'derived' | 'default'
 
 export interface Route {
   provider: string
@@ -36,6 +36,19 @@ export interface Price {
   output: number
 }
 
+/** User price: fixed, or with time-of-use periods (see pricing.ts). */
+export interface ProfilePriceInput extends Price {
+  /** Name of the price outside every period, e.g. 峰时. */
+  label?: string
+  periods?: Array<{
+    label?: string
+    input: number
+    output: number
+    /** `from`/`to` are HH:MM in `timezone` (default UTC); `days` are ISO weekdays 1–7 or mon…sun. */
+    windows: Array<{ from: string; to: string; days?: Array<number | string>; timezone?: string }>
+  }>
+}
+
 /** A model capability profile as the user writes it in config. */
 export interface ProfileInput {
   id: string
@@ -44,7 +57,7 @@ export interface ProfileInput {
   tier?: Tier
   /** Relative cost; the cheapest model you use is about 1. */
   cost?: number
-  price?: Price
+  price?: ProfilePriceInput
   speed?: Speed
   contextWindow?: number
   strengths?: Record<string, number>
@@ -59,6 +72,8 @@ export interface ProfileInput {
   /** Cost factor per effort id, relative to medium = 1. Overrides price derivation and the global table. */
   effortCost?: Record<string, number>
   enabled?: boolean
+  /** Set by the plugin for profiles generated from the Host whitelist (not a config field). */
+  origin?: 'host-whitelist'
 }
 
 /** A profile after defaults, derivation and autofill. */
@@ -84,6 +99,14 @@ export interface Profile {
   effortCost?: Record<string, number>
   /** Field-level provenance for tier, cost, contextWindow and each strength (`strengths.coding`). */
   provenance: Record<string, Provenance>
+  /** Price schedule (user or online); `price` holds the price at the last clock tick. */
+  schedule?: import('./pricing.ts').PriceSchedule
+  /** Fields recomputed from the current price at every clock tick. */
+  priceDriven?: { tier: boolean; cost: boolean }
+  /** Result of the last clock tick: current label, next change. */
+  priceNow?: import('./pricing.ts').PriceNow
+  /** Tiers and cost range over all periods of the schedule (stable text for the policy section). */
+  priceRange?: { tiers: Tier[]; costs: [number, number] }
 }
 
 export interface TierSpec {

@@ -23,7 +23,7 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
-import { autofillFromCatalog, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey } from './profiles.ts'
+import { autofillFromCatalog, coverageWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey } from './profiles.ts'
 import type { CatalogReader } from './profiles.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
@@ -35,6 +35,8 @@ import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
 import { createWorktree, mergeSerial } from './isolation.ts'
 import type { WorktreeEntry } from './isolation.ts'
 import { ADAPTERS, calibrate, loadSnapshot } from './leaderboard/calibrate.ts'
+import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
+import type { PriceChange } from './pricing.ts'
 import type { LedgerRow, RunRow, SwarmStatus, TierRow, WarningRow } from './status.ts'
 import { STATUS_VERSION, compact } from './status.ts'
 import { StatusPublisher } from './panel.ts'
@@ -130,8 +132,15 @@ export class Swarm {
   /** Root agents seen by rootId(), so the panel finds the Session to publish to. */
   private readonly rootAgents = new Map<string, Agent>()
   readonly publisher: StatusPublisher | undefined
+  /** Clock (ms); injectable for tests. */
+  readonly now: () => number
+  private priceTimer: ReturnType<typeof setTimeout> | undefined
+  /** The last price switch: when it was due (`at`), when it was applied (`seenAt`), what changed. */
+  lastSwitch: { at: number; seenAt: number; changes: PriceChange[] } | undefined
+  private disposed = false
 
-  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender } = {}) {
+  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number } = {}) {
+    this.now = options.now ?? Date.now
     this.health = new HealthBook(config.health.cooldownMs)
     this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => ctx.logger.warn(msg), record => this.changed(record.root))
     const panel = config.panel
@@ -150,29 +159,48 @@ export class Swarm {
     this.effort = effectivePolicy(config)
     // Synchronous first view, so a prompt assembled before the async load already lists the configured profiles.
     this.profiles = normalizeProfiles(config.profiles, config.selection).profiles
+    applyClock(this.profiles, this.now(), config.selection.tierThresholds)
     deriveEffortCosts(this.profiles, this.effort)
   }
 
   // ── profiles ────────────────────────────────────────────────────────────
 
   /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
-  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale' } = {}): Promise<string[]> {
+  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const warnings: string[] = [...this.routingWarnings]
     let inputs = this.config.profiles
     if (inputs.length === 0) {
       const routes = this.allowedRoutes()
       if (routes && routes.length > 0) {
         inputs = profilesFromRoutes(routes)
-        warnings.push('没有配置模型档案；已从 Host 子代理模型白名单生成中性档案（全部按 standard）。请在 dsh-swarm 配置里补上 tier/price/strengths。')
+        warnings.push('没有配置模型档案；已从 Host 子代理模型白名单生成中性档案。档位先按 standard，启用价格源（prices.litellm）或 LiveBench 后按价格定档；也可以在 dsh-swarm 配置里手写 tier/price/strengths。')
       } else {
         warnings.push('没有配置模型档案，Host 白名单也为空；swarm_delegate 不选模型，子代理继承父级模型。')
       }
     }
-    const normalized = normalizeProfiles(inputs, this.config.selection)
+    const normalized = normalizeProfiles(inputs, this.config.selection, { deferCoverage: true })
     warnings.push(...normalized.warnings)
     if (this.config.catalogAutofill) {
-      warnings.push(...await autofillFromCatalog(normalized.profiles, this.ctx.get('llm') as CatalogReader | undefined))
+      warnings.push(...await autofillFromCatalog(normalized.profiles, this.ctx.get('llm') as CatalogReader | undefined, undefined, { priceWarning: false }))
     }
+    const thresholds = this.config.selection.tierThresholds
+    const pc = this.config.prices?.litellm
+    const wantPrices = options.refreshPrices ?? options.refreshLeaderboard
+    if (pc?.enabled) {
+      const refresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
+      const res = await loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs }, { url: pc.url }, pc.cacheFile, refresh, { maxAgeDays: pc.maxAgeDays })
+      warnings.push(...res.warnings)
+      if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM 价格缓存已过期且重新拉取失败'}`)
+      if (res.snapshot) {
+        if (res.snapshot.skipped?.length) warnings.push(`LiteLLM 价格表里 ${res.snapshot.skipped.length} 个条目的峰谷时段无法解析，已丢弃（不按峰时价误用）：${res.snapshot.skipped.slice(0, 3).join('；')}${res.snapshot.skipped.length > 3 ? ' 等' : ''}。`)
+        const report = applyOnlinePrices(normalized.profiles, res.snapshot, pc.aliases, { segment: pc.match === 'segment', label: `LiteLLM 价格表（${res.snapshot.release}）` })
+        warnings.push(...report.warnings)
+        for (const a of report.applied) warnings.push(`价格：${a.profile} ← ${a.model}（${a.how === 'segment' ? '按名字片段唯一匹配，不对请写 prices.litellm.aliases' : a.how === 'alias' ? '别名' : '同名'}${a.periods ? '，含峰谷时段' : ''}）`)
+      }
+    } else if (wantPrices === true) {
+      warnings.push('价格源未启用（prices.litellm.enabled=false），refresh 没有拉取价格。要启用：在 dsh-swarm 配置里写 prices: { litellm: { enabled: true } }。')
+    }
+    applyClock(normalized.profiles, this.now(), thresholds)
     const lb = this.config.leaderboards.livebench
     const unknownTasks = Object.keys(this.config.effort?.byTask ?? {}).filter(k => !this.taskTypes.some(t => t.id === k))
     if (unknownTasks.length) warnings.push(`effort.byTask 里的任务类型 ${unknownTasks.join(', ')} 不存在，已忽略。`)
@@ -184,13 +212,22 @@ export class Swarm {
       // A stale cache that could not be refreshed is worth a warning in the Host log, not just an info line.
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiveBench 缓存已过期且重新拉取失败'}`)
       if (res.snapshot) {
-        const report = calibrate(normalized.profiles, res.snapshot, lb.aliases, { fillPrice: lb.fillPrice, thresholds: this.config.selection.tierThresholds })
+        const report = calibrate(normalized.profiles, res.snapshot, lb.aliases, { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact' })
         warnings.push(...report.warnings)
-        for (const a of report.applied) warnings.push(`LiveBench ${res.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}）`)
+        for (const a of report.applied) warnings.push(`LiveBench ${res.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}${a.how === 'segment' ? '；按名字片段唯一匹配，不对请写 leaderboards.livebench.aliases' : ''}）`)
       }
+    } else if (options.refreshLeaderboard === true) {
+      warnings.push('LiveBench 未启用（leaderboards.livebench.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { livebench: { enabled: true } }。')
     }
     deriveEffortCosts(normalized.profiles, this.effort)
+    // After price sources and LiveBench: earlier these would report gaps that were filled since.
+    warnings.push(...coverageWarnings(normalized.profiles, this.config.selection, { prices: this.config.catalogAutofill }))
+    if (this.disposed) return warnings
     this.profiles = normalized.profiles
+    // A reload rebuilds the profiles; keep a recent switch notice so it is not lost to a refresh.
+    const after = (this.config.prices?.notice.afterMinutes ?? 30) * 60_000
+    if (this.lastSwitch && this.now() - this.lastSwitch.seenAt >= after) this.lastSwitch = undefined
+    this.armPriceClock()
     this.warnings = warnings
     for (const w of warnings) this.ctx.logger.info(`dsh-swarm: ${w}`)
     return warnings
@@ -203,12 +240,114 @@ export class Swarm {
     return lb.maxAgeDays > 0 ? 'if-stale' : false
   }
 
+  /** Same rule for the price catalog. */
+  priceStartupRefresh(): boolean | 'if-stale' {
+    const pc = this.config.prices?.litellm
+    if (!pc) return false
+    if (pc.refresh === 'startup') return true
+    return pc.maxAgeDays > 0 ? 'if-stale' : false
+  }
+
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh() })
+    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh() })
       .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
   }
 
   whenReady(): Promise<void> { return this.ready }
+
+  // ── price clock ─────────────────────────────────────────────────────────
+
+  /**
+   * Apply a due price switch. Called by the timer and, in case the timer was
+   * late (sleep, busy loop), before every selection and context assembly.
+   * It mutates the profiles and re-arms the timer; callers rely on the Host
+   * running these on one thread.
+   */
+  ensurePrices(at = this.now()): PriceChange[] {
+    const due = nextChange(this.profiles)
+    if (due === undefined || at < due) return []
+    const changes = applyClock(this.profiles, at, this.config.selection.tierThresholds)
+    deriveEffortCosts(this.profiles, this.effort)
+    if (changes.length) {
+      this.lastSwitch = { at: due, seenAt: at, changes }
+      for (const c of changes) this.ctx.logger.info(`dsh-swarm: 价格切换 ${c.profile}：${c.from.label} ${c.from.price.input}/${c.from.price.output} → ${c.to.label} ${c.to.price.input}/${c.to.price.output}，档位 ${c.from.tier} → ${c.to.tier}`)
+    }
+    this.armPriceClock()
+    return changes
+  }
+
+  private armPriceClock(): void {
+    if (this.priceTimer) { clearTimeout(this.priceTimer); this.priceTimer = undefined }
+    if (this.disposed) return
+    const due = nextChange(this.profiles)
+    if (due === undefined) return
+    // setTimeout caps at ~24.8 days; the horizon is 8 days, so one timer always fits.
+    this.priceTimer = setTimeout(() => { this.priceTimer = undefined; this.ensurePrices() }, Math.max(0, due - this.now()) + 1000)
+    ;(this.priceTimer as { unref?: () => void }).unref?.()
+  }
+
+  /**
+   * Runtime-context lines about time-of-use prices (empty when no profile has
+   * periods). Applies a due switch first (see `ensurePrices`), so the text is
+   * never older than the moment it is assembled.
+   */
+  priceText(root?: string, at = this.now()): string {
+    this.ensurePrices(at)
+    const scheduled = this.profiles.filter(p => p.schedule?.periods.length)
+    if (!scheduled.length) return ''
+    const notice = this.config.prices?.notice ?? { leadMinutes: 15, afterMinutes: 30 }
+    // UTC, plus the first non-UTC zone a schedule is written in, so a window written as 22:00 Asia/Shanghai reads back that way.
+    const zone = scheduled.flatMap(p => p.schedule!.periods.flatMap(x => x.windows.map(w => w.timezone))).find(z => z && z !== 'UTC')
+    const local = zone ? new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : undefined
+    const fmt = (t: number) => `${new Date(t).toISOString().slice(11, 16)} UTC${local ? `（${zone} ${local.format(t)}）` : ''}`
+    const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000))
+    const pr = (p: { input: number; output: number }) => `${p.input}/${p.output}`
+    const lines: string[] = []
+    const sw = this.lastSwitch
+    // Measured from when the switch was applied: after a sleep the notice still shows, with the real switch time.
+    if (sw && at - sw.seenAt < notice.afterMinutes * 60_000) {
+      const what = sw.changes.map(c => `${c.profile} ${c.from.label}→${c.to.label}（输入/输出 ${pr(c.from.price)} → ${pr(c.to.price)}${c.from.tier !== c.to.tier ? `，档位 ${c.from.tier}→${c.to.tier}` : ''}${c.from.cost !== c.to.cost ? `，相对成本 ${c.from.cost}→${c.to.cost}` : ''}）`).join('；')
+      lines.push(`价格已在 ${fmt(sw.at)}（${mins(at - sw.at)} 分钟前）切换：${what}。这之前对话和工具结果里的有效成本、档位都已过时，以本条和 /swarm-scores 为准；新派的任务已按新价格选路。`)
+    }
+    const due = nextChange(this.profiles)
+    if (due !== undefined && due - at <= notice.leadMinutes * 60_000) {
+      const after = previewAt(this.profiles, due + 1, this.config.selection.tierThresholds)
+      const diffs: string[] = []
+      let cheaper = false; let pricier = false
+      const affected = new Set<string>()
+      for (const p of scheduled) {
+        const n = after.get(p.id)
+        if (!n || (n.label === p.priceNow?.label && n.price.input === p.price?.input && n.price.output === p.price?.output)) continue
+        affected.add(p.id)
+        if (n.cost < p.cost) cheaper = true
+        if (n.cost > p.cost) pricier = true
+        diffs.push(`${p.id} ${p.priceNow?.label ?? ''}→${n.label}（输入/输出 ${p.price ? pr(p.price) : '?'} → ${pr(n.price)}${n.tier !== p.tier ? `，档位 ${p.tier}→${n.tier}` : ''}${n.cost !== p.cost ? `，相对成本 ${p.cost}→${n.cost}` : ''}）`)
+      }
+      if (diffs.length) {
+        const tierDiffs: string[] = []
+        for (const tier of ['cheap', 'standard', 'strong'] as const) {
+          const nowBest = this.profiles.filter(p => p.tier === tier).sort((a, b) => a.cost - b.cost)[0]
+          const nextOf = (p: Profile) => after.get(p.id) ?? { tier: p.tier, cost: p.cost }
+          const nextBest = this.profiles.filter(p => nextOf(p).tier === tier).sort((a, b) => nextOf(a).cost - nextOf(b).cost)[0]
+          if (nowBest?.id !== nextBest?.id) tierDiffs.push(`${tier} 档最便宜 ${nowBest ? `${nowBest.id}(${nowBest.cost})` : '无'} → ${nextBest ? `${nextBest.id}(${nextOf(nextBest).cost})` : '无'}`)
+        }
+        const running = [...this.started.values()].filter(s => (root === undefined || s.root === root) && s.profile && affected.has(s.profile.id)).map(s => `${s.name}（${s.profile!.id}）`)
+        lines.push([
+          `价格将在 ${fmt(due)}（约 ${mins(due - at)} 分钟后）切换：${diffs.join('；')}。`,
+          tierDiffs.length ? `切换后：${tierDiffs.join('；')}。` : '',
+          '切换后新派的任务自动按新价格选路。请重新比对：',
+          cheaper ? '有档案要变便宜，不急的任务可以等切换后再派；' : '',
+          pricier ? '有档案要变贵，用它的任务切换前派出会先按现价开始（供应商一般按请求完成时刻计价，长任务可能跨到新价格）；' : '',
+          running.length ? `正在运行且受影响的子代理：${running.join('、')}，自行决定继续还是等切换后改派。` : '',
+        ].join(''))
+      }
+    }
+    if (!lines.length) {
+      const parts = scheduled.map(p => `${p.id} 现为${p.priceNow?.label ?? ''} ${p.price ? pr(p.price) : '?'}（${p.tier}）${p.priceNow?.nextChangeAt ? `，${fmt(p.priceNow.nextChangeAt)}（约 ${mins(p.priceNow.nextChangeAt - at)} 分钟后）变为${p.priceNow.nextLabel} ${p.priceNow.nextPrice ? pr(p.priceNow.nextPrice) : ''}` : ''}`)
+      lines.push(`价格时段（美元/百万 token，输入/输出）：${parts.join('；')}。选路总按派发时刻的价格。`)
+    }
+    return lines.join('\n')
+  }
 
   /** Re-check one tree's queue after `ms` (queue-then-downgrade and queue timeouts need no child event). */
   private schedule(root: string, ms: number): void {
@@ -218,8 +357,10 @@ export class Swarm {
   }
 
   dispose(): void {
+    this.disposed = true
     for (const t of this.timers) clearTimeout(t)
     this.timers.clear()
+    if (this.priceTimer) { clearTimeout(this.priceTimer); this.priceTimer = undefined }
     this.publisher?.dispose()
   }
 
@@ -389,7 +530,7 @@ export class Swarm {
     const ceiling = this.effortCeiling(agent)
     const cr = canonicalRank(ceiling?.id)
     const offered = offeredEfforts(this.profiles).filter(id => cr === undefined || (canonicalRank(id) ?? 0) <= cr)
-    return depthContext({
+    const text = depthContext({
       depth: depthOf(agent), maxDepth: this.maxDepth(), toolName: this.config.toolName, running: t.running, limit: t.limit,
       load: this.tracker.snapshot(root), tiers: this.config.tiers, language: this.config.language,
       effort: {
@@ -397,11 +538,16 @@ export class Swarm {
         highLoad: this.tracker.highLoad(root), highCap: this.effort.highConcurrency, highThreshold: this.effort.highThreshold,
       },
     })
+    const maxDepth = this.maxDepth()
+    const canDelegate = maxDepth === undefined || depthOf(agent) < maxDepth
+    const prices = canDelegate ? this.priceText(root) : ''
+    return prices ? `${text}\n${prices}` : text
   }
 
   // ── delegate ────────────────────────────────────────────────────────────
 
   private decide(args: DelegateArgs, parent: Agent, root: string, exclude?: Set<string>, allowDowngrade = false): Decision {
+    this.ensurePrices()
     const allowed = this.allowedRoutes()
     // With queuing off there is nothing to wait in, so queue-then-downgrade downgrades at once.
     const downgrade = allowDowngrade || !this.config.queue.enabled

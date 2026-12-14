@@ -20,6 +20,7 @@ import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
 import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
+import type { Profile } from './types.ts'
 
 export { Config }
 export { Swarm } from './swarm.ts'
@@ -29,6 +30,8 @@ export * from './effort.ts'
 export { normalizeProfiles, autofillFromCatalog } from './profiles.ts'
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts'
 export { liveBenchAdapter } from './leaderboard/livebench.ts'
+export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts'
+export type { PriceSchedule, PricePeriod, PriceWindow, PriceNow } from './pricing.ts'
 export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts'
 export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmStatus, statusProjection } from './status.ts'
 export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts'
@@ -201,12 +204,12 @@ export function apply(ctx: Context, config: Config, options: { appender?: Append
     const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands
     child.effect(() => commands.register({
       name: 'swarm-scores',
-      description: 'dsh-swarm：查看模型档案；refresh 拉取 LiveBench 分数并重新校准',
+      description: 'dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表和 LiveBench 并重新校准',
       input: { hint: '[refresh]' },
       handler: async (invocation: { rawInput?: string }) => {
         const refresh = /refresh/.test(invocation.rawInput ?? '')
-        const warnings = await swarm.loadProfiles({ refreshLeaderboard: refresh })
-        const lines = swarm.profiles.map(p => `${p.id}: ${p.tier}, cost ${p.cost}, ctx ${p.contextWindow ?? '?'}, ${Object.entries(p.strengths).map(([k, v]) => `${k}=${v}(${p.provenance[`strengths.${k}`]})`).join(' ')}`)
+        const warnings = await swarm.loadProfiles({ refreshLeaderboard: refresh, refreshPrices: refresh })
+        const lines = swarm.profiles.map(p => scoreLine(p))
         return { kind: 'success', text: [...lines, '', ...warnings].join('\n') }
       },
     }), 'dsh-swarm swarm-scores')
@@ -218,6 +221,19 @@ export function apply(ctx: Context, config: Config, options: { appender?: Append
     }), 'dsh-swarm swarm-status')
   })
   return swarm
+}
+
+/** One `/swarm-scores` row: tier and cost with their sources, the price now and the next switch, strengths. */
+export function scoreLine(p: Profile): string {
+  const pr = (x: { input: number; output: number }) => `${x.input}/${x.output}`
+  let price = '价格未知'
+  if (p.schedule) {
+    const n = p.priceNow
+    price = `价格 ${p.price ? pr(p.price) : '?'}（${n?.label ?? p.schedule.baseLabel}，${p.provenance.price}${p.schedule.origin ? `：${p.schedule.origin}` : ''}）`
+    if (n?.nextChangeAt && n.nextPrice) price += `，${new Date(n.nextChangeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC 起${n.nextLabel} ${pr(n.nextPrice)}`
+  } else if (p.price) price = `价格 ${pr(p.price)}（${p.provenance.price ?? '?'}）`
+  const strengths = Object.entries(p.strengths).map(([k, v]) => `${k}=${v}(${p.provenance[`strengths.${k}`]})`).join(' ')
+  return `${p.id}: ${p.tier}(${p.provenance.tier}), cost ${p.cost}(${p.provenance.cost}), ${price}, ctx ${p.contextWindow ?? '?'}${strengths ? `, ${strengths}` : ''}`
 }
 
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */

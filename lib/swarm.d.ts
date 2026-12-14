@@ -6,6 +6,7 @@ import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
 import type { WorktreeEntry } from './isolation.ts';
+import type { PriceChange } from './pricing.ts';
 import type { SwarmStatus } from './status.ts';
 import { StatusPublisher } from './panel.ts';
 import type { Appender } from './panel.ts';
@@ -73,17 +74,45 @@ export declare class Swarm {
     /** Root agents seen by rootId(), so the panel finds the Session to publish to. */
     private readonly rootAgents;
     readonly publisher: StatusPublisher | undefined;
+    /** Clock (ms); injectable for tests. */
+    readonly now: () => number;
+    private priceTimer;
+    /** The last price switch: when it was due (`at`), when it was applied (`seenAt`), what changed. */
+    lastSwitch: {
+        at: number;
+        seenAt: number;
+        changes: PriceChange[];
+    } | undefined;
+    private disposed;
     constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
         appender?: Appender;
+        now?: () => number;
     });
     /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
     loadProfiles(options?: {
         refreshLeaderboard?: boolean | 'if-stale';
+        refreshPrices?: boolean | 'if-stale';
     }): Promise<string[]>;
     /** Startup refresh mode: `startup` always fetches; `manual` fetches only when the cache is older than maxAgeDays (> 0). */
     startupRefresh(): boolean | 'if-stale';
+    /** Same rule for the price catalog. */
+    priceStartupRefresh(): boolean | 'if-stale';
     start(): void;
     whenReady(): Promise<void>;
+    /**
+     * Apply a due price switch. Called by the timer and, in case the timer was
+     * late (sleep, busy loop), before every selection and context assembly.
+     * It mutates the profiles and re-arms the timer; callers rely on the Host
+     * running these on one thread.
+     */
+    ensurePrices(at?: number): PriceChange[];
+    private armPriceClock;
+    /**
+     * Runtime-context lines about time-of-use prices (empty when no profile has
+     * periods). Applies a due switch first (see `ensurePrices`), so the text is
+     * never older than the moment it is assembled.
+     */
+    priceText(root?: string, at?: number): string;
     /** Re-check one tree's queue after `ms` (queue-then-downgrade and queue timeouts need no child event). */
     private schedule;
     dispose(): void;

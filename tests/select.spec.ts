@@ -112,8 +112,13 @@ describe('profiles', () => {
     expect(r.warnings.join('\n')).toMatch(/重复|tier、price、cost|擅长度/)
   })
 
-  it('builds neutral profiles from the Host whitelist', () => {
-    expect(profilesFromRoutes([{ provider: 'p', model: 'Some Model/1' }])[0]).toMatchObject({ tier: 'standard', id: 'some-model-1' })
+  it('builds neutral profiles from the Host whitelist with an unset tier that a price source may fill', () => {
+    const input = profilesFromRoutes([{ provider: 'p', model: 'Some Model/1' }])[0]!
+    expect(input).toMatchObject({ id: 'some-model-1', origin: 'host-whitelist' })
+    expect(input.tier).toBeUndefined()
+    const { profiles: ps, warnings } = normalizeProfiles([input], policy)
+    expect(ps[0]).toMatchObject({ tier: 'standard', provenance: { tier: 'default', cost: 'default' } })
+    expect(warnings.join('\n')).not.toContain('没有 tier')
   })
 
   it('autofills context window and vision from the catalog without touching user values', async () => {

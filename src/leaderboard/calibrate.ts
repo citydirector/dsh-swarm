@@ -7,7 +7,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Profile } from '../types.ts'
-import { blendedPrice, tierFromPrice } from '../profiles.ts'
+import { costFromPrice, tierFromPrice } from '../price-tier.ts'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
 import { NotImplementedAdapterError } from './types.ts'
 import { liveBenchAdapter } from './livebench.ts'
@@ -20,28 +20,94 @@ export function normalizeName(name: string): string {
 
 export interface MatchResult {
   matches: Map<string, BoardRow>
+  /** How each match was made: `exact`, `alias` or `segment`. */
+  how: Map<string, 'exact' | 'alias' | 'segment'>
   warnings: string[]
 }
 
-export function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string): MatchResult {
+/** Name split into tokens on `-`, `.`, `_`, `:`, `/` (so `opus-5.5` and `claude-opus-5-5` share `opus 5 5`). */
+export function nameTokens(name: string): string[] {
+  return normalizeName(name).split(/[-._:/]+/).filter(Boolean)
+}
+
+function containsRun(hay: readonly string[], needle: readonly string[]): boolean {
+  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
+    return true
+  }
+  return false
+}
+
+export interface MatchOptions {
+  /**
+   * Without an alias and without an exact hit, accept a row whose tokens contain
+   * the profile model's tokens as one contiguous run, when exactly one row does.
+   */
+  segment?: boolean
+  /** Several hits that are equivalent (e.g. identical prices) count as one; the shortest name is reported. */
+  equivalent?: (a: BoardRow, b: BoardRow) => boolean
+}
+
+/**
+ * Among segment hits keep the closest ones: fewest tokens outside the matched
+ * run, counting provider and region prefixes (`claude-opus-5-5` beats
+ * `us.anthropic.claude-opus-5-5` and `kyma/claude-opus-5.5`).
+ */
+function closest(found: Map<string, BoardRow>, needle: readonly string[]): Map<string, BoardRow> {
+  const extra = (m: string) => m.toLowerCase().split(/[-._:/\s]+/).filter(Boolean).length - needle.length
+  let min = Infinity
+  for (const m of found.keys()) min = Math.min(min, extra(m))
+  return new Map([...found].filter(([m]) => extra(m) === min))
+}
+
+function resolve(found: Map<string, BoardRow>, equivalent?: MatchOptions['equivalent']): BoardRow | 'many' | undefined {
+  const list = [...found.values()]
+  if (list.length === 0) return undefined
+  if (list.length === 1) return list[0]
+  if (equivalent && list.every(r => equivalent(r, list[0]!))) return [...list].sort((a, b) => a.model.length - b.model.length || a.model.localeCompare(b.model))[0]
+  return 'many'
+}
+
+export function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts: MatchOptions = {}): MatchResult {
   const index = new Map<string, BoardRow[]>()
+  const full = new Map<string, BoardRow[]>()
   for (const row of rows) {
     const key = normalizeName(row.model)
     index.set(key, [...index.get(key) ?? [], row])
+    const whole = row.model.trim().toLowerCase()
+    full.set(whole, [...full.get(whole) ?? [], row])
   }
   const matches = new Map<string, BoardRow>()
+  const how = new Map<string, 'exact' | 'alias' | 'segment'>()
   const warnings: string[] = []
+  const tokenized = opts.segment ? rows.map(r => ({ row: r, tokens: nameTokens(r.model) })) : []
   for (const profile of profiles) {
-    const names = aliases[profile.id]?.length ? aliases[profile.id]! : [profile.route.model]
+    const aliased = Boolean(aliases[profile.id]?.length)
+    const names = aliased ? aliases[profile.id]! : [profile.route.model]
     const found = new Map<string, BoardRow>()
-    for (const name of names) for (const row of index.get(normalizeName(name)) ?? []) found.set(row.model, row)
-    if (found.size === 1) { matches.set(profile.id, [...found.values()][0]!); continue }
-    if (found.size > 1) { warnings.push(`${source}：档案 ${profile.id} 匹配到多个模型（${[...found.keys()].join('、')}），未采用。请在别名表里写准确的名字。`); continue }
+    // The full name first: an alias like `deepseek/deepseek-flash` must not collide with `x/deepseek-flash`
+    // once the provider prefix is stripped.
+    for (const name of names) for (const row of full.get(name.trim().toLowerCase()) ?? []) found.set(row.model, row)
+    if (found.size === 0) for (const name of names) for (const row of index.get(normalizeName(name)) ?? []) found.set(row.model, row)
+    const exact = resolve(found, opts.equivalent)
+    if (exact && exact !== 'many') { matches.set(profile.id, exact); how.set(profile.id, aliased ? 'alias' : 'exact'); continue }
+    if (exact === 'many') { warnings.push(`${source}：档案 ${profile.id} 匹配到多个模型（${[...found.keys()].slice(0, 6).join('、')}），未采用。请在别名表里写准确的名字。`); continue }
+    const needle = nameTokens(names[0]!)
+    if (opts.segment && !aliased && needle.length >= 2) {
+      const seg = new Map<string, BoardRow>()
+      for (const t of tokenized) if (containsRun(t.tokens, needle)) seg.set(t.row.model, t.row)
+      const picked = resolve(closest(seg, needle), opts.equivalent)
+      if (picked && picked !== 'many') { matches.set(profile.id, picked); how.set(profile.id, 'segment'); continue }
+      if (picked === 'many') { const near = [...closest(seg, needle).keys()]; warnings.push(`${source}：档案 ${profile.id}（${names[0]}）按名字片段匹配到多个同样接近、价格或分数不同的模型（${near.slice(0, 6).join('、')}${near.length > 6 ? ' 等' : ''}），未采用。请在别名表里写准确的名字。`); continue }
+    }
     const head = normalizeName(names[0]!).split('-').slice(0, 2).join('-')
-    const hints = rows.map(r => r.model).filter(m => normalizeName(m).startsWith(head)).slice(0, 3)
-    warnings.push(`${source}：档案 ${profile.id}（${names.join('、')}）在榜单里没有完全同名的模型，未采用${hints.length ? `。相近的有 ${hints.join('、')}，确认后写进别名表` : ''}。`)
+    const hints = [...new Set([
+      ...rows.map(r => r.model).filter(m => normalizeName(m).startsWith(head)),
+      ...needle.length ? rows.map(r => r.model).filter(m => nameTokens(m).includes(needle[0]!)) : [],
+    ])].slice(0, 3)
+    warnings.push(`${source}：档案 ${profile.id}（${names.join('、')}）在榜单里没有${opts.segment && !aliased ? '同名或唯一片段匹配' : '完全同名'}的模型，未采用${hints.length ? `。相近的有 ${hints.join('、')}，确认后写进别名表` : ''}。`)
   }
-  return { matches, warnings }
+  return { matches, how, warnings }
 }
 
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
@@ -64,13 +130,13 @@ export function percentileScale(rows: readonly BoardRow[]): Map<string, Record<s
 }
 
 export interface CalibrationReport {
-  applied: Array<{ profile: string; model: string; keys: string[] }>
+  applied: Array<{ profile: string; model: string; keys: string[]; how: 'exact' | 'alias' | 'segment' }>
   warnings: string[]
 }
 
 /** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
-export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number } }): CalibrationReport {
-  const { matches, warnings } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`)
+export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean }): CalibrationReport {
+  const { matches, how, warnings } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, { segment: opts.segment ?? false })
   const scaled = percentileScale(snapshot.rows)
   const applied: CalibrationReport['applied'] = []
   for (const profile of profiles) {
@@ -94,13 +160,14 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
       profile.provenance[`strengths.${key}`] = 'leaderboard'
       keys.push(key)
     }
-    if (opts.fillPrice && !profile.price && row.price) {
+    if (opts.fillPrice && !profile.price && !profile.schedule && row.price) {
       profile.price = row.price
+      profile.provenance.price = 'leaderboard'
       keys.push('price')
-      if (profile.provenance.cost === 'default') { profile.cost = Math.max(0.1, Math.round(blendedPrice(row.price) * 10) / 10); profile.provenance.cost = 'leaderboard' }
+      if (profile.provenance.cost === 'default') { profile.cost = costFromPrice(row.price); profile.provenance.cost = 'leaderboard' }
       if (profile.provenance.tier === 'default') { profile.tier = tierFromPrice(row.price, opts.thresholds); profile.provenance.tier = 'leaderboard' }
     }
-    applied.push({ profile: profile.id, model: row.model, keys })
+    applied.push({ profile: profile.id, model: row.model, keys, how: how.get(profile.id) ?? 'exact' })
   }
   return { applied, warnings }
 }

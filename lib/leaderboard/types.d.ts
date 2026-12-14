@@ -9,6 +9,10 @@ export interface BoardRow {
     model: string;
     scores: Record<string, number>;
     price?: Price;
+    /** Time-of-use periods (price catalogs only). */
+    periods?: import('../pricing.ts').PricePeriod[];
+    /** Upstream reference the catalog gives for this row. */
+    source?: string;
 }
 export interface BoardSnapshot {
     source: string;
@@ -21,6 +25,8 @@ export interface BoardSnapshot {
     rows: BoardRow[];
     /** Board category → our strength keys with weights. */
     mapping: Record<string, Record<string, number>>;
+    /** Rows the adapter dropped, with the reason (price catalogs: unreadable off-peak windows). */
+    skipped?: string[];
 }
 export interface FetchLike {
     (url: string, init?: {

@@ -32,9 +32,30 @@ export interface LiveBenchConfig {
   cacheFile: string
   /** profile id → LiveBench model names. Matching never guesses beyond exact normalized names. */
   aliases: Record<string, string[]>
+  /** `segment` (default): without an alias, also accept a unique contiguous-token match; `exact`: exact names only. */
+  match: 'segment' | 'exact'
   /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
   fillPrice: boolean
   timeoutMs: number
+}
+
+/** Online price catalog (LiteLLM price table), including off-peak windows. */
+export interface PriceSourceConfig {
+  enabled: boolean
+  refresh: 'manual' | 'startup'
+  maxAgeDays: number
+  url: string
+  cacheFile: string
+  /** profile id → catalog keys (e.g. `deepseek/deepseek-flash`). */
+  aliases: Record<string, string[]>
+  match: 'segment' | 'exact'
+  timeoutMs: number
+}
+
+export interface PricesConfig {
+  litellm: PriceSourceConfig
+  /** Runtime-context notice around a price switch. */
+  notice: { leadMinutes: number; afterMinutes: number }
 }
 
 export interface Config {
@@ -67,6 +88,7 @@ export interface Config {
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
   leaderboards: { livebench: LiveBenchConfig }
+  prices: PricesConfig
   /** Reply language of injected prompt text. */
   language: 'zh' | 'en'
 }
@@ -87,7 +109,22 @@ const ProfileSchema = z.object({
   tier: TierSchema,
   cost: z.number().min(0),
   // Optional object: keep omission as undefined instead of materializing `{}`.
-  price: z.object({ input: z.number().min(0).required(), output: z.number().min(0).required() }).default(undefined as never),
+  price: z.object({
+    input: z.number().min(0).required(),
+    output: z.number().min(0).required(),
+    label: z.string(),
+    periods: z.array(z.object({
+      label: z.string(),
+      input: z.number().min(0).required(),
+      output: z.number().min(0).required(),
+      windows: z.array(z.object({
+        from: z.string().required(),
+        to: z.string().required(),
+        days: z.array(z.union([z.natural(), z.string()])).default(undefined as never),
+        timezone: z.string(),
+      })).required(),
+    })).default(undefined as never),
+  }).default(undefined as never).description('美元/每百万 token。可加 periods 写峰谷：periods 里每段有自己的价格和时间窗（from/to 为 HH:MM，timezone 默认 UTC，days 为 1–7 或 mon…sun）。手写 price 整体优先于在线价格。'),
   speed: z.union(['fast', 'medium', 'slow'] as const),
   contextWindow: z.natural(),
   strengths: z.dict(z.number().min(0).max(5)),
@@ -225,8 +262,25 @@ export const Config: z<Config> = z.object({
       release: z.string().default('latest'),
       cacheFile: z.string().default('~/.dsh-swarm/cache/livebench.json'),
       aliases: z.dict(z.array(z.string())).default({}),
+      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行（如 opus-5.5 → claude-opus-5.5）；exact 只认完全同名。'),
       fillPrice: z.boolean().default(true),
       timeoutMs: z.natural().default(15_000),
+    }).default({} as never),
+  }).default({} as never),
+  prices: z.object({
+    litellm: z.object({
+      enabled: z.boolean().default(false).description('从 LiteLLM 公开价格表拉价格（含峰谷时段），给没有手写价格的档案定价、定档。会联网。'),
+      refresh: z.union(['manual', 'startup'] as const).default('manual'),
+      maxAgeDays: z.natural().default(7),
+      url: z.string().default('https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'),
+      cacheFile: z.string().default('~/.dsh-swarm/cache/litellm-prices.json'),
+      aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 价格表里的键，如 deepseek/deepseek-flash。'),
+      match: z.union(['segment', 'exact'] as const).default('segment'),
+      timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    notice: z.object({
+      leadMinutes: z.natural().default(15).description('价格切换前这么多分钟起，在运行时上下文里提醒主代理重新比对。'),
+      afterMinutes: z.natural().default(30).description('价格切换后这么多分钟内，提醒主代理此前看到的成本已过时。'),
     }).default({} as never),
   }).default({} as never),
   language: z.union(['zh', 'en'] as const).default('zh'),

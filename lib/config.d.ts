@@ -29,9 +29,31 @@ export interface LiveBenchConfig {
     cacheFile: string;
     /** profile id → LiveBench model names. Matching never guesses beyond exact normalized names. */
     aliases: Record<string, string[]>;
+    /** `segment` (default): without an alias, also accept a unique contiguous-token match; `exact`: exact names only. */
+    match: 'segment' | 'exact';
     /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
     fillPrice: boolean;
     timeoutMs: number;
+}
+/** Online price catalog (LiteLLM price table), including off-peak windows. */
+export interface PriceSourceConfig {
+    enabled: boolean;
+    refresh: 'manual' | 'startup';
+    maxAgeDays: number;
+    url: string;
+    cacheFile: string;
+    /** profile id → catalog keys (e.g. `deepseek/deepseek-flash`). */
+    aliases: Record<string, string[]>;
+    match: 'segment' | 'exact';
+    timeoutMs: number;
+}
+export interface PricesConfig {
+    litellm: PriceSourceConfig;
+    /** Runtime-context notice around a price switch. */
+    notice: {
+        leadMinutes: number;
+        afterMinutes: number;
+    };
 }
 export interface Config {
     enabled: boolean;
@@ -81,6 +103,7 @@ export interface Config {
     leaderboards: {
         livebench: LiveBenchConfig;
     };
+    prices: PricesConfig;
     /** Reply language of injected prompt text. */
     language: 'zh' | 'en';
 }

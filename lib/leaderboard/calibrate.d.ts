@@ -4,9 +4,22 @@ import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from
 export declare function normalizeName(name: string): string;
 export interface MatchResult {
     matches: Map<string, BoardRow>;
+    /** How each match was made: `exact`, `alias` or `segment`. */
+    how: Map<string, 'exact' | 'alias' | 'segment'>;
     warnings: string[];
 }
-export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string): MatchResult;
+/** Name split into tokens on `-`, `.`, `_`, `:`, `/` (so `opus-5.5` and `claude-opus-5-5` share `opus 5 5`). */
+export declare function nameTokens(name: string): string[];
+export interface MatchOptions {
+    /**
+     * Without an alias and without an exact hit, accept a row whose tokens contain
+     * the profile model's tokens as one contiguous run, when exactly one row does.
+     */
+    segment?: boolean;
+    /** Several hits that are equivalent (e.g. identical prices) count as one; the shortest name is reported. */
+    equivalent?: (a: BoardRow, b: BoardRow) => boolean;
+}
+export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts?: MatchOptions): MatchResult;
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
 export declare function percentileScale(rows: readonly BoardRow[]): Map<string, Record<string, number>>;
 export interface CalibrationReport {
@@ -14,6 +27,7 @@ export interface CalibrationReport {
         profile: string;
         model: string;
         keys: string[];
+        how: 'exact' | 'alias' | 'segment';
     }>;
     warnings: string[];
 }
@@ -24,6 +38,7 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
         standard: number;
         strong: number;
     };
+    segment?: boolean;
 }): CalibrationReport;
 export interface CachedSnapshot {
     savedAt: string;

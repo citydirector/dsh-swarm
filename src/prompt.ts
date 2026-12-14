@@ -33,16 +33,20 @@ function strong(profile: Profile): string[] {
 export function profileLine(profile: Profile, effort?: EffortPolicy): string {
   const good = strong(profile)
   const weak = profile.weaknesses.slice(0, 2)
+  // Time-of-use profiles: print ranges, never the current value, so this section stays stable across a switch.
+  const range = profile.priceRange && (profile.priceRange.costs[0] !== profile.priceRange.costs[1] || profile.priceRange.tiers.length > 1) ? profile.priceRange : undefined
+  const costText = (factor = 1) => range ? `${round(range.costs[0] * factor)}–${round(range.costs[1] * factor)}` : `${round(profile.cost * factor)}`
   let eff = ''
   if (effort) {
     if (profile.pinnedEffort) eff = `，强度固定 ${profile.pinnedEffort}`
     else if (profile.efforts?.length) {
       const hi = profile.efforts.find(id => id === 'high') ?? profile.efforts.at(-1)!
-      eff = `，强度 ${profile.efforts.join('/')}${profile.defaultEffort ? `（模型默认 ${profile.defaultEffort}）` : ''}，${hi} 时有效成本 ${round(profile.cost * factorFor(profile, hi, effort.costFactors))}`
+      eff = `，强度 ${profile.efforts.join('/')}${profile.defaultEffort ? `（模型默认 ${profile.defaultEffort}）` : ''}，${hi} 时有效成本 ${costText(factorFor(profile, hi, effort.costFactors))}`
     } else if (profile.efforts) eff = '，不支持选强度'
     else eff = '，强度未知（不传，用模型默认）'
   }
-  return `- ${profile.id}：${profile.tier}，相对成本 ${profile.cost}${eff}${good.length ? `，擅长 ${good.join('/')}` : ''}${weak.length ? `，弱点：${weak.join('；')}` : ''}`
+  const head = range ? `${range.tiers.join('/')}（按价格时段），相对成本 ${costText()}（当前值见运行时上下文）` : `${profile.tier}，相对成本 ${profile.cost}`
+  return `- ${profile.id}：${head}${eff}${good.length ? `，擅长 ${good.join('/')}` : ''}${weak.length ? `，弱点：${weak.join('；')}` : ''}`
 }
 
 const round = (n: number): number => Math.round(n * 100) / 100
@@ -70,8 +74,10 @@ export function effortSection(input: PolicyInput): string[] {
 }
 
 function example(profiles: readonly Profile[], e: EffortPolicy): string | undefined {
-  const cheap = profiles.filter(p => p.tier === 'cheap').sort((a, b) => a.cost - b.cost)[0]
-  const strongP = profiles.filter(p => p.tier === 'strong').sort((a, b) => b.cost - a.cost)[0]
+  // Time-of-use profiles are left out: their tier and cost change at a switch, and this section must not.
+  const fixed = profiles.filter(p => !p.schedule?.periods.length)
+  const cheap = fixed.filter(p => p.tier === 'cheap').sort((a, b) => a.cost - b.cost)[0]
+  const strongP = fixed.filter(p => p.tier === 'strong').sort((a, b) => b.cost - a.cost)[0]
   if (!cheap || !strongP) return undefined
   const ch = mapEffort(cheap, 'high', { tieBreak: e.tieBreak }); const sl = mapEffort(strongP, 'low', { tieBreak: e.tieBreak })
   if (!ch.id || !sl.id) return undefined

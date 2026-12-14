@@ -1,0 +1,188 @@
+{
+ "claude-opus-5-5": {
+  "input_cost_per_token": 0.000004,
+  "output_cost_per_token": 0.00002,
+  "mode": "chat",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+ },
+ "anthropic.claude-opus-5-5": {
+  "input_cost_per_token": 0.000004,
+  "output_cost_per_token": 0.00002,
+  "mode": "chat",
+  "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrockFoundationModels/current/index.json"
+ },
+ "us.anthropic.claude-opus-5-5": {
+  "input_cost_per_token": 0.0000044,
+  "output_cost_per_token": 0.000022,
+  "mode": "chat",
+  "source": "https://aws.amazon.com/bedrock/pricing/"
+ },
+ "github_copilot/claude-opus-5.5": {
+  "input_cost_per_token": 0.000004,
+  "output_cost_per_token": 0.00002,
+  "mode": "chat",
+  "source": "https://raw.githubusercontent.com/github/docs/main/data/tables/copilot/models-and-pricing.yml"
+ },
+ "kyma/claude-opus-5.5": {
+  "input_cost_per_token": 0.0000054,
+  "output_cost_per_token": 0.000027,
+  "mode": "chat"
+ },
+ "azure_ai/claude-opus-5-5-fast": {
+  "input_cost_per_token": 0.000008,
+  "output_cost_per_token": 0.00004,
+  "mode": "chat",
+  "source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement"
+ },
+ "claude-sonnet-5-5": {
+  "input_cost_per_token": 0.000002,
+  "output_cost_per_token": 0.00001,
+  "mode": "chat",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+ },
+ "claude-haiku-5-5": {
+  "input_cost_per_token": 1e-7,
+  "output_cost_per_token": 5e-7,
+  "mode": "chat",
+  "source": "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
+ },
+ "claude-fable-5-2": {
+  "input_cost_per_token": 0.000008,
+  "output_cost_per_token": 0.00004,
+  "mode": "chat",
+  "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+ },
+ "deepseek/deepseek-flash": {
+  "input_cost_per_token": 3e-7,
+  "output_cost_per_token": 0.0000012,
+  "mode": "chat",
+  "source": "https://api-docs.deepseek.com/quick_start/pricing",
+  "off_peak_pricing": {
+   "cache_read_input_token_cost": 3e-9,
+   "input_cost_per_token": 1.5e-7,
+   "output_cost_per_token": 6e-7,
+   "windows": [
+    {
+     "hours_utc": [
+      "00:00-01:00",
+      "04:00-06:00",
+      "10:00-00:00"
+     ],
+     "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "hours_utc": "00:00-00:00",
+     "weekdays": [
+      6,
+      7
+     ]
+    }
+   ]
+  }
+ },
+ "dashscope/deepseek-v4.1-flash": {
+  "input_cost_per_token": 3e-7,
+  "output_cost_per_token": 0.0000012,
+  "mode": "chat",
+  "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing",
+  "off_peak_pricing": {
+   "cache_read_input_token_cost": 3e-9,
+   "hours_utc": "14:00-00:00",
+   "input_cost_per_token": 1.5e-7,
+   "output_cost_per_token": 6e-7
+  }
+ },
+ "text-embedding-3-small": {
+  "input_cost_per_token": 2e-8,
+  "output_cost_per_token": 0,
+  "mode": "embedding",
+  "source": "https://developers.openai.com/api/docs/pricing"
+ },
+ "tencent/deepseek-v4.1-flash": {
+  "input_cost_per_token": 3e-7,
+  "output_cost_per_token": 0.0000012,
+  "mode": "chat",
+  "source": "https://www.tencentcloud.com/document/product/1300/78937",
+  "off_peak_pricing": {
+   "cache_read_input_token_cost": 3e-9,
+   "input_cost_per_token": 1.5e-7,
+   "output_cost_per_token": 6e-7,
+   "weekday_timezone": "Asia/Shanghai",
+   "windows": [
+    {
+     "hours_utc": [
+      "00:00-01:00",
+      "04:00-06:00",
+      "10:00-00:00"
+     ],
+     "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "hours_utc": "00:00-00:00",
+     "weekdays": [
+      6,
+      7
+     ]
+    }
+   ]
+  }
+ },
+ "hyperbolic/deepseek-v4.1-flash": {
+  "input_cost_per_token": 3e-7,
+  "output_cost_per_token": 0.0000012,
+  "mode": "chat",
+  "source": "https://hyperbolic.ai/docs/inference/overview.md"
+ },
+ "deepseek-flash": {
+  "input_cost_per_token": 3e-7,
+  "output_cost_per_token": 0.0000012,
+  "mode": "chat",
+  "source": "https://api-docs.deepseek.com/quick_start/pricing",
+  "off_peak_pricing": {
+   "cache_read_input_token_cost": 3e-9,
+   "input_cost_per_token": 1.5e-7,
+   "output_cost_per_token": 6e-7,
+   "windows": [
+    {
+     "hours_utc": [
+      "00:00-01:00",
+      "04:00-06:00",
+      "10:00-00:00"
+     ],
+     "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "hours_utc": "00:00-00:00",
+     "weekdays": [
+      6,
+      7
+     ]
+    }
+   ]
+  }
+ },
+ "inferenceapis/deepseek-flash": {
+  "input_cost_per_token": 4e-7,
+  "output_cost_per_token": 0.0000016,
+  "mode": "chat",
+  "source": "https://inferenceapis.com/pricing"
+ }
+}

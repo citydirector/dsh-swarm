@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { Config } from './config.ts';
 import { Swarm } from './swarm.ts';
 import type { Appender } from './panel.ts';
+import type { Profile } from './types.ts';
 export { Config };
 export { Swarm } from './swarm.ts';
 export * from './types.ts';
@@ -12,6 +13,8 @@ export * from './effort.ts';
 export { normalizeProfiles, autofillFromCatalog } from './profiles.ts';
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts';
 export { liveBenchAdapter } from './leaderboard/livebench.ts';
+export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts';
+export type { PriceSchedule, PricePeriod, PriceWindow, PriceNow } from './pricing.ts';
 export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts';
 export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmStatus, statusProjection } from './status.ts';
 export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts';
@@ -25,6 +28,8 @@ export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
 export declare function apply(ctx: Context, config: Config, options?: {
     appender?: Appender;
 }): Swarm | undefined;
+/** One `/swarm-scores` row: tier and cost with their sources, the price now and the next switch, strengths. */
+export declare function scoreLine(p: Profile): string;
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */
 export declare function statusCommand(swarm: Swarm, invocation: {
     rawInput?: string;

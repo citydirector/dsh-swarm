@@ -3,20 +3,32 @@
  * warnings. Pure functions except `autofillFromCatalog`, which takes the LLM
  * service through a narrow structural interface.
  */
-import type { Price, Profile, ProfileInput, Route, SelectionPolicy, Tier } from './types.ts';
+import type { Profile, ProfileInput, Route, SelectionPolicy } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 export declare const routeKey: (route: Pick<Route, "provider" | "model">) => string;
-/** Blended price, 3 input tokens per output token (typical for agent work: long prompts, short answers). */
-export declare const blendedPrice: (price: Price) => number;
-export declare function tierFromPrice(price: Price, thresholds: SelectionPolicy['tierThresholds']): Tier;
-export declare function tierFromCost(cost: number): Tier;
+export { blendedPrice, costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts';
 export interface NormalizeResult {
     profiles: Profile[];
     warnings: string[];
 }
 /** Apply defaults and derive tier/cost. Never invents strengths: missing keys stay missing and score as neutral. */
-export declare function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy): NormalizeResult;
-/** Neutral profiles from the Host whitelist when the user wrote none. Tier is unknown, so all are standard. */
+/**
+ * `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
+ * `coverageWarnings`, for callers that fill strengths and tiers afterwards.
+ */
+export declare function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts?: {
+    deferCoverage?: boolean;
+}): NormalizeResult;
+/** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
+export declare function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts?: {
+    strengths?: boolean;
+    prices?: boolean;
+}): string[];
+/**
+ * Neutral profiles from the Host whitelist when the user wrote none. The tier
+ * is left unset (provenance `default`, standard for now) so that a price
+ * source or LiveBench price can set it.
+ */
 export declare function profilesFromRoutes(routes: readonly Route[]): ProfileInput[];
 /** The part of the DSH LLM service autofill reads. */
 export interface CatalogReader {
@@ -41,7 +53,10 @@ export interface CatalogReader {
  * no prices (llm-pi-ai zeroes pi-ai cost metadata), so price is left to the
  * user or to a leaderboard adapter. User values are never overwritten.
  */
-export declare function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal): Promise<string[]>;
+/** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
+export declare function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts?: {
+    priceWarning?: boolean;
+}): Promise<string[]>;
 /**
  * Per-profile effort cost factors. User `effortCost` keys win; with a price and
  * `deriveFromPrice`, the remaining keys are derived from the price (thinking is
