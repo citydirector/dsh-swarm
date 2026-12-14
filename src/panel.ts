@@ -1,0 +1,108 @@
+/**
+ * Publishes the tree's swarm snapshot to its root Session as an ignorable
+ * plugin record, debounced and deduplicated, so the web client's `swarm` tab
+ * updates by push (projection change feed) without polling and without
+ * reading the ledger file.
+ *
+ * `appendPluginRecord` comes from the Host's own `@deepseek-ai/dsh-session-store`
+ * (it checks a class-private brand, so a second copy would not work). It is
+ * imported lazily: the module is a peer, resolved through the Host's runtime
+ * table. If it cannot be loaded, or an append throws, the panel stays empty and
+ * `/swarm-status` keeps working.
+ */
+import type { SwarmStatus } from './status.ts'
+import { STATUS_RECORD, statusKey } from './status.ts'
+
+export type Appender = (session: unknown, type: typeof STATUS_RECORD, data: SwarmStatus) => unknown
+
+export interface PublisherOptions {
+  debounceMs: number
+  /** Build the snapshot and find the root Session; undefined = nothing to publish (root gone). */
+  snapshot(root: string): { status: SwarmStatus; session: unknown } | undefined
+  warn(message: string): void
+  /** Test seam; defaults to the Host's appendPluginRecord. */
+  appender?: Appender | Promise<Appender | undefined>
+}
+
+export async function loadHostAppender(): Promise<Appender | undefined> {
+  // Literal specifier on purpose: the Host's profile resolution routes this peer to its runtime copy.
+  const mod = await import('@deepseek-ai/dsh-session-store') as { appendPluginRecord?: unknown }
+  return typeof mod.appendPluginRecord === 'function' ? mod.appendPluginRecord as Appender : undefined
+}
+
+export class StatusPublisher {
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly last = new Map<string, string>()
+  private appender: Promise<Appender | undefined> | undefined
+  private disposed = false
+  private warnedLoad = false
+  private readonly warnedAppend = new Set<string>()
+  /** Last result, for diagnostics (`/swarm-status` footer and tests). */
+  state: { appended: number; skipped: number; error?: string } = { appended: 0, skipped: 0 }
+
+  constructor(private readonly options: PublisherOptions) {}
+
+  private loadAppender(): Promise<Appender | undefined> {
+    this.appender ??= Promise.resolve(this.options.appender ?? loadHostAppender()).catch((error: unknown) => {
+      this.state.error = `appendPluginRecord unavailable: ${String((error as Error)?.message ?? error)}`
+      return undefined
+    })
+    return this.appender
+  }
+
+  /** Mark the tree changed; publishes after `debounceMs` (one append per burst). */
+  changed(root: string): void {
+    if (this.disposed || !root || root === '-') return
+    if (this.timers.has(root)) return
+    // A macrotask: never append from inside another append's publication (the store refuses reentry).
+    const timer = setTimeout(() => { this.timers.delete(root); void this.publish(root) }, this.options.debounceMs)
+    timer.unref?.()
+    this.timers.set(root, timer)
+  }
+
+  async publish(root: string): Promise<boolean> {
+    if (this.disposed) return false
+    const appender = await this.loadAppender()
+    if (!appender) {
+      if (!this.warnedLoad) { this.warnedLoad = true; this.options.warn(`dsh-swarm: session panel disabled for this process: ${this.state.error ?? 'appendPluginRecord not exported by @deepseek-ai/dsh-session-store'}. /swarm-status still works.`) }
+      return false
+    }
+    const snap = this.options.snapshot(root)
+    if (!snap) return false
+    const key = statusKey(snap.status)
+    if (this.last.get(root) === key) { this.state.skipped++; return false }
+    try {
+      appender(snap.session, STATUS_RECORD, snap.status)
+      this.last.set(root, key)
+      this.state.appended++
+      return true
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error)
+      this.state.error = message
+      // Once per root and message: a closed or unentered Session refuses every later append the same way.
+      const k = `${root}\n${message}`
+      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(`dsh-swarm: panel update for ${root} failed: ${message}`) }
+      return false
+    }
+  }
+
+  forget(root: string): void {
+    const t = this.timers.get(root)
+    if (t) clearTimeout(t)
+    this.timers.delete(root)
+    this.last.delete(root)
+  }
+
+  /** Resolves once queued publications have run (tests). */
+  async settle(): Promise<void> {
+    const roots = [...this.timers.keys()]
+    for (const root of roots) { clearTimeout(this.timers.get(root)!); this.timers.delete(root) }
+    for (const root of roots) await this.publish(root)
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const t of this.timers.values()) clearTimeout(t)
+    this.timers.clear()
+  }
+}

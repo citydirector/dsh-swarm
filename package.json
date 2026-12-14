@@ -3,16 +3,18 @@
   "version": "0.1.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "DSH plugin prototype: automatic delegation policy, vendor-neutral model capability profiles and cost tiers, depth awareness, optional worktree isolation and serial merge.",
+  "description": "DSH plugin prototype: automatic delegation policy, vendor-neutral model capability profiles and cost tiers, depth awareness, optional worktree isolation and serial merge, and a per-session swarm panel.",
   "license": "MIT",
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./client/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./presets/swarm.patch.yml": "./presets/swarm.patch.yml"
   },
   "files": [
     "lib",
+    "client",
     "cordis.patch.yml",
     "presets",
     "examples",
@@ -26,10 +28,14 @@
         "./cordis.patch.yml",
         "./presets/swarm.patch.yml"
       ]
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
+    "build:client": "node scripts/build-client.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
@@ -37,7 +43,8 @@
     "@deepseek-ai/schemastery": "~3.20.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.1 <0.4.0"
+    "@deepseek-ai/dsh": ">=0.3.0-rc.1 <0.4.0",
+    "@deepseek-ai/dsh-session-store": ">=0.3.0-rc.1 <0.4.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
@@ -45,8 +52,11 @@
     "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.1",
     "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.1",
     "@deepseek-ai/dsh-brand": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.1",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
     "@deepseek-ai/dsh-session": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.1",
     "@deepseek-ai/dsh-subagent": "0.3.0-rc.1",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tool-subagent": "0.3.0-rc.1",
@@ -54,6 +64,9 @@
     "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
     "@deepseek-ai/dsh-working-directory": "0.3.0-rc.1",
     "@types/node": "^22.10.0",
+    "esbuild": "~0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "~5.9.0",
     "vitest": "^3.2.0"
   }

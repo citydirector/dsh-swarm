@@ -2,6 +2,9 @@
 # and tool policy are inherited by every preset scope, so this row reaches
 # agents of any preset (official, Skadi, custom) without editing the preset.
 # Override `config` from a profile patch; see examples/.
+# The per-session `swarm` tab is on by default; turn it off with
+#   config: { panel: { enabled: false } }
+# (/swarm-status keeps working either way).
 - insert:
     - id: dsh-swarm
       name: dsh-swarm

@@ -70,6 +70,13 @@ export interface Config {
         file: string;
         keep: number;
     };
+    /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
+    panel: {
+        enabled: boolean;
+        recent: number;
+        keepEnded: number;
+        debounceMs: number;
+    };
     catalogAutofill: boolean;
     leaderboards: {
         livebench: LiveBenchConfig;

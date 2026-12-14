@@ -13,10 +13,13 @@ import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Config } from './config.ts'
 import { Swarm, SECTION_ORDER, DEPTH_ORDER_FALLBACK } from './swarm.ts'
 import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
+import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
+import type { Appender } from './panel.ts'
 
 export { Config }
 export { Swarm } from './swarm.ts'
@@ -27,6 +30,9 @@ export { normalizeProfiles, autofillFromCatalog } from './profiles.ts'
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts'
 export { liveBenchAdapter } from './leaderboard/livebench.ts'
 export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts'
+export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmStatus, statusProjection } from './status.ts'
+export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts'
+export { StatusPublisher } from './panel.ts'
 
 export const name = 'dsh-swarm'
 export const inject = ['tools', 'systemPrompt', 'subagents']
@@ -116,9 +122,9 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
   } as unknown as ToolDefinition
 }
 
-export function apply(ctx: Context, config: Config): Swarm | undefined {
+export function apply(ctx: Context, config: Config, options: { appender?: Appender } = {}): Swarm | undefined {
   if (!config.enabled) return undefined
-  const swarm = new Swarm(ctx, config)
+  const swarm = new Swarm(ctx, config, undefined, options)
   swarm.start()
   ctx.effect(() => () => swarm.dispose(), 'dsh-swarm timers')
 
@@ -176,9 +182,24 @@ export function apply(ctx: Context, config: Config): Swarm | undefined {
   ctx.on('subagent/start', info => swarm.onChildStart(info))
   ctx.on('subagent/end', info => swarm.onChildEnd(info))
 
-  const commands = ctx.get('commands') as { register(def: unknown): () => void } | undefined
-  if (commands) {
-    ctx.effect(() => commands.register({
+  // Session panel: the `swarmStatus` projection folds the plugin records the publisher appends to root Sessions.
+  if (swarm.publisher) {
+    const register = async (child: Context) => {
+      try {
+        await (child as unknown as { sessionProjections: { register(def: unknown): PromiseLike<unknown> } }).sessionProjections.register(statusProjection())
+      } catch (error) {
+        child.logger.warn(`dsh-swarm: ${PROJECTION_KEY} projection registration failed; the swarm tab stays empty: ${String((error as Error)?.message ?? error)}`)
+      }
+      // Resolve to undefined: Cordis treats a plugin body's resolved value as an effect.
+    }
+    ctx.inject(['sessionProjections'], register)
+    ;(ctx as unknown as { on(name: string, cb: (p: { agent?: { id: string } }) => void): void })
+      .on('agent/disposed', ({ agent }) => { if (agent) swarm.forgetRoot(agent.id) })
+  }
+
+  ctx.inject(['commands'], (child: Context) => {
+    const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands
+    child.effect(() => commands.register({
       name: 'swarm-scores',
       description: 'dsh-swarm：查看模型档案；refresh 拉取 LiveBench 分数并重新校准',
       input: { hint: '[refresh]' },
@@ -188,7 +209,31 @@ export function apply(ctx: Context, config: Config): Swarm | undefined {
         const lines = swarm.profiles.map(p => `${p.id}: ${p.tier}, cost ${p.cost}, ctx ${p.contextWindow ?? '?'}, ${Object.entries(p.strengths).map(([k, v]) => `${k}=${v}(${p.provenance[`strengths.${k}`]})`).join(' ')}`)
         return { kind: 'success', text: [...lines, '', ...warnings].join('\n') }
       },
-    }), 'dsh-swarm commands')
-  }
+    }), 'dsh-swarm swarm-scores')
+    child.effect(() => commands.register({
+      name: 'swarm-status',
+      description: 'dsh-swarm：本会话子代理树的状态（子代理、档位占用与排队、原生守卫提醒、最近分派台账）；json 输出原始数据',
+      input: { hint: '[json]' },
+      handler: (invocation: { rawInput?: string; agent?: Agent }) => statusCommand(swarm, invocation),
+    }), 'dsh-swarm swarm-status')
+  })
   return swarm
+}
+
+/** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */
+export function statusCommand(swarm: Swarm, invocation: { rawInput?: string; agent?: Agent }): { kind: 'success' | 'error'; text: string } {
+  const agent = invocation.agent
+  if (!agent) return { kind: 'error', text: 'dsh-swarm：这个命令需要在会话里执行。' }
+  const root = swarm.rootId(agent)
+  const status = swarm.status(root)
+  const arg = (invocation.rawInput ?? '').trim()
+  if (arg === 'json') return { kind: 'success', text: JSON.stringify(status, null, 1) }
+  if (arg && arg !== 'text') return { kind: 'error', text: '用法：/swarm-status [json]' }
+  const language = swarm.config.language
+  const lines = [formatStatus(status, { language })]
+  if (root !== agent.id) lines.push('', language === 'zh' ? `（当前是子代理会话，显示的是整棵树，树根 ${root}。）` : `(This is a subagent session; showing the whole tree rooted at ${root}.)`)
+  const p = swarm.publisher
+  if (!p) lines.push('', language === 'zh' ? '会话面板已关闭（panel.enabled=false）。' : 'Session panel is off (panel.enabled=false).')
+  else if (p.state.error) lines.push('', language === 'zh' ? `会话面板最近一次更新失败：${p.state.error}` : `Last panel update failed: ${p.state.error}`)
+  return { kind: 'success', text: lines.join('\n') }
 }

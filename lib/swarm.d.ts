@@ -6,6 +6,9 @@ import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
 import type { WorktreeEntry } from './isolation.ts';
+import type { SwarmStatus } from './status.ts';
+import { StatusPublisher } from './panel.ts';
+import type { Appender } from './panel.ts';
 import type { FetchLike } from './leaderboard/types.ts';
 export interface DelegateArgs {
     description: string;
@@ -63,7 +66,16 @@ export declare class Swarm {
     /** Child ids passed to startActivation by swarm_delegate, so subagent/start does not count them twice. */
     private readonly expecting;
     private readonly timers;
-    constructor(ctx: Context, config: Config, fetchImpl?: FetchLike);
+    /** Session panel rows per tree root: queued tickets, live children, recent finished ones. */
+    private readonly runs;
+    /** Queue origin of a delegation started from the queue (keyed by its args object). */
+    private readonly queueOrigin;
+    /** Root agents seen by rootId(), so the panel finds the Session to publish to. */
+    private readonly rootAgents;
+    readonly publisher: StatusPublisher | undefined;
+    constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
+        appender?: Appender;
+    });
     /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
     loadProfiles(options?: {
         refreshLeaderboard?: boolean | 'if-stale';
@@ -75,6 +87,17 @@ export declare class Swarm {
     /** Re-check one tree's queue after `ms` (queue-then-downgrade and queue timeouts need no child event). */
     private schedule;
     dispose(): void;
+    /** Something in this tree changed: schedule a (debounced) panel publication. */
+    changed(root: string | undefined): void;
+    private rootAgent;
+    private setRun;
+    private patchRun;
+    private dropRun;
+    private pruneRuns;
+    /** Root agent ended: publish its last state, then free the bookkeeping. */
+    forgetRoot(root: string): void;
+    /** The panel snapshot of one tree (also the data behind `/swarm-status`). */
+    status(root: string): SwarmStatus;
     /** Working directory of the tree's root agent: where a relative ledger path is resolved. */
     ledgerCwd(agent: Agent | undefined): string | undefined;
     allowedRoutes(): Route[] | undefined;

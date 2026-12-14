@@ -70,9 +70,10 @@ export declare class Ledger {
     private readonly file;
     private readonly keep;
     private readonly warn;
+    private readonly onAdd;
     readonly records: LedgerRecord[];
     private writing;
-    constructor(file: string, keep: number, warn?: (msg: string) => void);
+    constructor(file: string, keep: number, warn?: (msg: string) => void, onAdd?: (record: LedgerRecord) => void);
     static expand(path: string): string;
     /** `~/…` → home; absolute stays; relative → against `cwd` (the tree root agent's working directory), else process.cwd(). */
     static resolvePath(path: string, cwd?: string): string;

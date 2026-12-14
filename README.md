@@ -10,8 +10,10 @@ DeepSeek Harness 0.3.0-rc.1 的 Host 级插件。目标是用户无感：不需�
 - **原生 `subagent` 守卫**：针对档案外的路由、未写理由的 strong 档、「不写模型就继承 strong 父级模型」等调用。默认 `nativeSubagent: warn`：**只提醒、不拦截**，调用照常执行，提醒随下一次模型请求送达（`tools/post-execute` 的 `additionalContexts`），台账记 `native-warned`；改成 `guard` 才拦截，`allow` 完全不管。
 - **可选隔离**：默认关闭。`isolation.enabled` 打开后，子代理先在独立 git worktree 里工作（默认在仓库内 `.dsh-swarm/worktrees/`，自动写进 `.git/info/exclude`），之后由 `swarm_merge` 串行合并，遇到冲突返回结构化清单。
 - **可选 LiveBench 校准**：默认关闭；用 LiveBench 2.0（`generation: v2`），各类别按榜内百分位换算成 0–5。用 `/swarm-scores refresh` 手动拉取，结果缓存在 `~/.dsh-swarm/cache/livebench.json`。缓存按天过期：`maxAgeDays`（默认 7，0 = 永不过期）只在 LiveBench 启用时生效，启动时缓存超过这个天数就自动重拉一次，失败则继续用旧缓存并在日志里提醒；`refresh: manual / startup` 的语义不变。用户手填的值永远优先。
+- **会话内观察面板（swarm 标签页）**：默认开启。web / 桌面版每个会话的视图栏里多一个 `swarm` 标签页（和 dsh-pwsh-plugin 的 SSH 标签页同一个扩展点 `conversation.view`），实时显示：子代理列表（profile、模型、思考强度、档位、状态：排队 / 运行 / 结束 / 降档、耗时）、各档位占用 / 上限 / 排队数、子代理树和高强度占用、原生守卫提醒（`native-warned` / `native-denied`）、最近 N 条分派台账。数据取自插件内存里的状态（不读 `dispatch.jsonl`），以「插件记录」（`plugin:dsh-swarm/status`，可忽略事件，模型看不到）写进根会话，由 `swarmStatus` 会话投影推给前端，不轮询。子代理会话的标签页是空的，整棵树显示在主会话里。关掉：`config: { panel: { enabled: false } }`（标签页随之隐藏）。其他可调：`panel.recent`（台账条数，默认 10）、`panel.keepEnded`（保留的已结束行，默认 10）、`panel.debounceMs`（合并更新间隔，默认 500）。限制和风险见 REPORT.md 第 14 节。
+- **`/swarm-status` 命令**：用文本输出和面板同一份数据，CLI、TUI 等没有面板的环境也能看；在子代理会话里执行时显示整棵树。`/swarm-status json` 输出原始 JSON。
 - **和 dsh-skadi 一起用**：推荐把 `swarm_delegate` 加进 skadi-council 的 `delegateTools`，并调大 council 的 `maxConcurrent`，由 dsh-swarm 管并发。写法见 `examples/skadi-council.patch.yml`（是 dsh-skadi 行的配置，要并进已有配置）。
 
 安装：`dsh plugin --profile <p> add <dsh-swarm 目录的绝对路径>`。配置示例见 `examples/`：skadi-council 的推荐配置是 `skadi-council.patch.yml`；多家混用的 `mixed.patch.yml` 是**结构示意**（provider / model 全是 `REPLACE-…` 占位名，profile id 是 `cheap-fast`、`std-code`、`strong-a` 这类中性名，要按 `list_subagent_models` 的输出替换后才能用）。只用 Gemini 时的三档类比见 `docs/tiers-gemini.md`，那是参考文档，不是可用配置，也不推荐具体型号。完整说明、诊断和实测清单见 `REPORT.md`。
 
-开发：`npm install && npm test && npm run typecheck && npm run build`。
+开发：`npm install && npm run typecheck && npm run build && npm test`（Node 22）。`npm run build` 同时生成 `lib/`（tsc）和前端产物 `client/index.js`（`scripts/build-client.mjs` 用 esbuild 把 `client-src/` 打成 DSH web 模块格式，React 由宿主提供，不打包）。`lib/` 和 `client/` 都要提交。

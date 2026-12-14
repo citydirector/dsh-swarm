@@ -114,7 +114,7 @@ export interface LedgerRecord {
 export class Ledger {
   readonly records: LedgerRecord[] = []
   private writing: Promise<void> = Promise.resolve()
-  constructor(private readonly file: string, private readonly keep: number, private readonly warn: (msg: string) => void = () => {}) {}
+  constructor(private readonly file: string, private readonly keep: number, private readonly warn: (msg: string) => void = () => {}, private readonly onAdd: (record: LedgerRecord) => void = () => {}) {}
 
   static expand(path: string): string { return path.startsWith('~/') || path === '~' ? homedir() + path.slice(1) : path }
 
@@ -127,6 +127,7 @@ export class Ledger {
   add(record: LedgerRecord, cwd?: string): void {
     this.records.push(record)
     if (this.records.length > this.keep) this.records.splice(0, this.records.length - this.keep)
+    try { this.onAdd(record) } catch { /* observers never break dispatch */ }
     if (!this.file) return
     const file = Ledger.resolvePath(this.file, cwd)
     this.writing = this.writing.then(async () => {

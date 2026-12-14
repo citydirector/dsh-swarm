@@ -63,6 +63,8 @@ export interface Config {
   health: { cooldownMs: number; autoRetry: boolean; maxRetries: number }
   isolation: IsolationConfig
   ledger: { file: string; keep: number }
+  /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
+  panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
   leaderboards: { livebench: LiveBenchConfig }
   /** Reply language of injected prompt text. */
@@ -206,6 +208,12 @@ export const Config: z<Config> = z.object({
   ledger: z.object({
     file: z.string().default('.dsh-swarm/dispatch.jsonl').description('台账 JSONL。相对路径按根 Agent 的工作目录解析；`~/` 开头为用户目录；空字符串表示只记内存。'),
     keep: z.natural().default(500),
+  }).default({} as never),
+  panel: z.object({
+    enabled: z.boolean().default(true).description('会话内 swarm 观察面板（web/desktop 的会话标签页）。关闭后不再往根会话写面板记录，标签页也会隐藏；/swarm-status 不受影响。'),
+    recent: z.natural().default(10).description('面板和 /swarm-status 显示的最近分派台账条数（取内存台账，不读文件）。'),
+    keepEnded: z.natural().default(10).description('每棵子代理树在面板上保留的已结束子代理行数。'),
+    debounceMs: z.natural().default(500).description('合并更新的间隔（毫秒）：一阵变化只写一条面板记录，内容没变不写。'),
   }).default({} as never),
   catalogAutofill: z.boolean().default(true),
   leaderboards: z.object({

@@ -226,6 +226,10 @@ describe('effort on the real local spawn backend (rc.1 runtime, mock LLM)', () =
     // Allowed by default, but counted as high effort.
     expect(s.swarm.tracker.highLoad(s.swarm.rootId(s.root))).toBe(2)
     expect(s.swarm.ledger.records.some(r => r.outcome === 'native-allowed' && r.effort === 'high' && r.highEffort)).toBe(true)
+    // The session panel lists the local native grandchild with its profile, route and inherited effort.
+    const panel = s.swarm.status(s.swarm.rootId(s.root))
+    expect(panel.runs.find(r => r.source === 'native')).toMatchObject({ state: 'running', model: 'mockp/big', effort: 'high', depth: 2 })
+    expect(panel.high.running).toBe(2)
 
     // 4. child A → swarm_delegate debug-hard asking for max: capped by depth-2 ceiling (medium) and by its parent (high).
     const asm = await s.ctx.systemPrompt.assemble(assembleContextFor(childA))
