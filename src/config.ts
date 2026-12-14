@@ -138,10 +138,12 @@ const ProfileSchema = z.object({
   enabled: z.boolean(),
 })
 
+// Object defaults stay empty: the Host's settings writer fills a missing parent from its schema default,
+// so a populated default would drag non-volatile siblings (note) into a settings-page save.
 const TierSpecSchema = (max: number, note: string) => z.object({
   maxConcurrent: z.natural().default(max),
   note: z.string().default(note),
-})
+}).default({} as never)
 
 const TaskTypeSchema = z.object({
   id: z.string().required(),
@@ -187,7 +189,7 @@ export const Config: z<Config> = z.object({
     cheap: TierSpecSchema(DEFAULT_TIERS.cheap.maxConcurrent, DEFAULT_TIERS.cheap.note),
     standard: TierSpecSchema(DEFAULT_TIERS.standard.maxConcurrent, DEFAULT_TIERS.standard.note),
     strong: TierSpecSchema(DEFAULT_TIERS.strong.maxConcurrent, DEFAULT_TIERS.strong.note),
-  }).default(DEFAULT_TIERS as never),
+  }).default({} as never),
   taskTypes: z.array(TaskTypeSchema).default(DEFAULT_TASK_TYPES as never),
   routing: z.dict(z.object({
     preferred: z.array(z.string()),
