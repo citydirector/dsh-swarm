@@ -1,0 +1,194 @@
+/**
+ * dsh-swarm — Host-level plugin.
+ *
+ * Install with `dsh plugin --profile <p> add <path>`; the bundle patch inserts
+ * one Host row (`dsh-swarm`) and two optional presets. Because every piece is
+ * registered at Host level, it works with any preset, Skadi included, without
+ * editing that preset.
+ * @module dsh-swarm
+ */
+import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { Config } from './config.ts'
+import { Swarm, SECTION_ORDER, DEPTH_ORDER_FALLBACK } from './swarm.ts'
+import type { DelegateArgs } from './swarm.ts'
+import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
+
+export { Config }
+export { Swarm } from './swarm.ts'
+export * from './types.ts'
+export { select, rankCandidates, scoreFor, shiftTier } from './select.ts'
+export * from './effort.ts'
+export { normalizeProfiles, autofillFromCatalog } from './profiles.ts'
+export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts'
+export { liveBenchAdapter } from './leaderboard/livebench.ts'
+export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts'
+
+export const name = 'dsh-swarm'
+export const inject = ['tools', 'systemPrompt', 'subagents']
+
+type ToolCtx = Parameters<ToolDefinition['execute']>[1]
+
+/** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
+export function delegateDefinition(swarm: Swarm): ToolDefinition {
+  const cfg = swarm.config
+  const profileIds = cfg.profiles.filter(p => p.enabled !== false).map(p => p.id)
+  // Schema is registered before the async catalog load, so the enum is the canonical scale plus any
+  // configured adapter-specific ids; the per-profile lists live in the description (refreshed on re-register).
+  const configured = offeredEfforts(swarm.profiles)
+  const effortEnum = [...EFFORT_LEVELS, ...configured.filter(id => !(EFFORT_LEVELS as readonly string[]).includes(id))]
+  const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `固定 ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? '不支持' : '见系统提示'}`).join('；')
+  return {
+    name: cfg.toolName,
+    host: 'independent',
+    description: '派一个子代理（独立上下文）去做一项自包含的任务，立即返回它的名字；完成后运行时自动把结果通知你。'
+      + '不写模型名：填 task_type、difficulty、reason，由 dsh-swarm 按模型档案、档位上限和供应商可用性选具体模型。'
+      + '档位类比 Gemini：strong≈Pro，standard≈Flash，cheap≈Flash-Lite。档位满了会降档或排队，结果里写明实际档位。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['description', 'prompt', 'task_type', 'reason'],
+      properties: {
+        description: { type: 'string', description: '3–5 个词的任务标题，用于界面显示。' },
+        prompt: { type: 'string', description: '完整、自包含的任务：目标、相关路径、约束、完成标准、回报格式。子代理看不到这个对话。' },
+        task_type: { type: 'string', enum: swarm.taskTypes.map(t => t.id), description: '任务类型，决定首选模型和默认档位。' },
+        difficulty: { type: 'string', enum: ['low', 'medium', 'high'], description: '难度。默认 medium；high 升一档，low 降一档。' },
+        reason: { type: 'string', description: '为什么派出去、为什么是这个难度。用 strong 档或指定 profile 时必须写清为什么便宜档不行；strong 档用 high 及以上强度时还要写清为什么需要深思考。' },
+        reasoning_effort: {
+          type: 'string',
+          enum: effortEnum,
+          description: '可选：子代理的思考强度。不填按任务类型 × 难度给默认值（见系统提示）。选中的档案不支持时就近映射，结果里写明实际强度；超过深度上限会压到上限。'
+            + (perProfile ? `各档案支持：${perProfile}。` : ''),
+        },
+        ...profileIds.length > 0 ? { profile: { type: 'string', enum: profileIds, description: '可选：指定模型档案 id。只在 reason 里说清原因时使用。' } } : {},
+        name: { type: 'string', description: '可选：子代理名字，小写字母、数字、连字符，以字母开头，最多 32 字符。' },
+        ...cfg.isolation.enabled ? { isolation: { type: 'string', enum: ['none', 'worktree'], description: '改代码的任务用 worktree：在独立 git worktree 里工作，之后用 swarm_merge 合并。' } } : {},
+      },
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderDelegate(value) }],
+    },
+    isConcurrencySafe: () => true,
+    async execute(args: unknown, exec: ToolCtx) {
+      if (!exec.agent) throw new Error(`${cfg.toolName} 需要调用方 Agent`)
+      return swarm.delegate(args as DelegateArgs, exec.agent, exec.signal)
+    },
+  } as unknown as ToolDefinition
+}
+
+export function renderDelegate(value: unknown): string {
+  const v = value as { kind: string; name?: string; tier?: string; profile?: string; requested_tier?: string; notes?: string[]; ticket?: string; position?: number; worktree?: string; branch?: string; effort?: string; requested_effort?: string; effort_source?: string; effective_cost?: number; accounting_tier?: string }
+  const notes = v.notes?.length ? `\n${v.notes.join('\n')}` : ''
+  if (v.kind === 'queued') return `已排队 ${v.ticket}（第 ${v.position} 位，目标档 ${v.requested_tier}）。${notes}`
+  const eff = v.effort || v.requested_effort
+    ? `，思考强度 ${v.effort ?? '模型默认'}（${v.effort_source === 'explicit' ? '指定' : '默认'} ${v.requested_effort ?? '-'}）${v.effective_cost !== undefined ? `，有效成本 ${v.effective_cost}` : ''}${v.accounting_tier && v.accounting_tier !== v.tier ? `，按有效成本占 ${v.accounting_tier} 档名额` : ''}`
+    : ''
+  return `已启动子代理 ${v.name}：档位 ${v.tier}（申请 ${v.requested_tier}），档案 ${v.profile}${eff}${v.worktree ? `，worktree ${v.worktree}（${v.branch}）` : ''}。${notes}`
+}
+
+export function mergeDefinition(swarm: Swarm): ToolDefinition {
+  return {
+    name: 'swarm_merge',
+    host: 'independent',
+    description: '把本会话 isolation=worktree 派出的子代理分支按派发顺序串行合并进主工作区（--no-ff）。冲突的分支会中止合并并返回冲突文件清单，其余分支照常合并。子代理都完成并验收后再调用。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        names: { type: 'array', items: { type: 'string' }, description: '可选：只合并这些子代理名或分支名；省略表示全部。' },
+        cleanup: { type: 'boolean', description: '合并成功后删除 worktree 和分支，默认 true。' },
+      },
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value, null, 1) }],
+    },
+    async execute(args: unknown, exec: ToolCtx) {
+      if (!exec.agent) throw new Error('swarm_merge 需要调用方 Agent')
+      const a = (args ?? {}) as { names?: string[]; cleanup?: boolean }
+      return swarm.merge(exec.agent, a.names, a.cleanup ?? true)
+    },
+  } as unknown as ToolDefinition
+}
+
+export function apply(ctx: Context, config: Config): Swarm | undefined {
+  if (!config.enabled) return undefined
+  const swarm = new Swarm(ctx, config)
+  swarm.start()
+  ctx.effect(() => () => swarm.dispose(), 'dsh-swarm timers')
+
+  ctx.systemPrompt.section({
+    name: 'dsh-swarm:policy',
+    order: SECTION_ORDER,
+    interpolate: false,
+    text: context => swarm.policyText(context.agent),
+  })
+  let depthOrder = DEPTH_ORDER_FALLBACK
+  try { depthOrder = ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 1 } catch { /* older host */ }
+  ctx.systemPrompt.context({
+    name: 'dsh-swarm:depth',
+    order: depthOrder,
+    interpolate: false,
+    required: true,
+    text: context => swarm.depthText(context.agent),
+  })
+
+  // The schema depends on config only (task types, configured profile ids), so it registers synchronously;
+  // execution awaits the asynchronous profile load.
+  // Registered once, synchronously (re-registering would leave a gap where `swarm_delegate` is missing, and
+  // duplicate names in one scope are rejected). The schema lists user-configured efforts; efforts filled
+  // from the DSH catalog appear in the root policy's profile lines, which are rebuilt on every assembly.
+  ctx.effect(() => ctx.tools.register(delegateDefinition(swarm)), 'dsh-swarm swarm_delegate')
+  if (config.isolation.enabled) ctx.effect(() => ctx.tools.register(mergeDefinition(swarm)), 'dsh-swarm merge')
+
+  // Native subagent calls: `guard` denies; `warn` (default) lets the call run and attaches the reminder to the
+  // next model request through tools/post-execute `additionalContexts`.
+  const reminders = new WeakMap<object, string>()
+  const remindersById = new Map<string, string>()
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const reason = swarm.guardNative(exec.name, exec.arguments, exec.agent)
+    if (reason !== undefined) {
+      const deny = config.nativeSubagent === 'guard'
+      swarm.ledger.add({ at: new Date().toISOString(), root: exec.agent ? swarm.rootId(exec.agent) : '-', parent: exec.agent?.id ?? '-', depth: 0, taskType: '(native)', difficulty: '-', requestedTier: '-', reason: '', outcome: deny ? 'native-denied' : 'native-warned', notes: [reason] }, swarm.ledgerCwd(exec.agent))
+      if (deny) return { kind: 'deny', reason }
+      reminders.set(exec, reason)
+      remindersById.set(String(exec.callId), reason)
+    }
+    return next()
+  })
+  ctx.on('tools/post-execute', async (exec, _result, next) => {
+    const reason = reminders.get(exec) ?? remindersById.get(String(exec.callId))
+    remindersById.delete(String(exec.callId))
+    const downstream = await next()
+    if (reason === undefined) return downstream
+    const notice = {
+      id: randomUUID(), role: 'user' as const,
+      content: [{ type: 'text' as const, text: `[dsh-swarm 提醒] 这次原生 subagent 调用已放行（nativeSubagent=warn，只提醒不拦截）。${reason.replace(/^dsh-swarm：/, '')}` }],
+      source: { kind: 'dsh-swarm', form: 'notice', summary: 'dsh-swarm 提醒' },
+    }
+    return { ...downstream, additionalContexts: [...downstream.additionalContexts ?? [], notice as never] }
+  })
+  ctx.on('subagent/start', info => swarm.onChildStart(info))
+  ctx.on('subagent/end', info => swarm.onChildEnd(info))
+
+  const commands = ctx.get('commands') as { register(def: unknown): () => void } | undefined
+  if (commands) {
+    ctx.effect(() => commands.register({
+      name: 'swarm-scores',
+      description: 'dsh-swarm：查看模型档案；refresh 拉取 LiveBench 分数并重新校准',
+      input: { hint: '[refresh]' },
+      handler: async (invocation: { rawInput?: string }) => {
+        const refresh = /refresh/.test(invocation.rawInput ?? '')
+        const warnings = await swarm.loadProfiles({ refreshLeaderboard: refresh })
+        const lines = swarm.profiles.map(p => `${p.id}: ${p.tier}, cost ${p.cost}, ctx ${p.contextWindow ?? '?'}, ${Object.entries(p.strengths).map(([k, v]) => `${k}=${v}(${p.provenance[`strengths.${k}`]})`).join(' ')}`)
+        return { kind: 'success', text: [...lines, '', ...warnings].join('\n') }
+      },
+    }), 'dsh-swarm commands')
+  }
+  return swarm
+}

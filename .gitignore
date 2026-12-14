@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# dsh-swarm run data (ledger, worktrees) and local caches
+.dsh-swarm/
+.cache/
+.vite/
+.vitest/
+coverage/
+*.log
+*.tgz
+
+# local env / secrets (none are used; keep it that way)
+.env
+.env.*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

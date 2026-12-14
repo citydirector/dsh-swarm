@@ -1,0 +1,20 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import { Config } from './config.ts';
+import { Swarm } from './swarm.ts';
+export { Config };
+export { Swarm } from './swarm.ts';
+export * from './types.ts';
+export { select, rankCandidates, scoreFor, shiftTier } from './select.ts';
+export * from './effort.ts';
+export { normalizeProfiles, autofillFromCatalog } from './profiles.ts';
+export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts';
+export { liveBenchAdapter } from './leaderboard/livebench.ts';
+export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts';
+export declare const name = "dsh-swarm";
+export declare const inject: string[];
+/** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
+export declare function delegateDefinition(swarm: Swarm): ToolDefinition;
+export declare function renderDelegate(value: unknown): string;
+export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
+export declare function apply(ctx: Context, config: Config): Swarm | undefined;

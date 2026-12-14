@@ -1,0 +1,22 @@
+# 和 dsh-skadi 一起用时，skadi-council 的推荐配置（dsh-swarm 的建议默认，2026-12-13）。
+#
+# 这不是 dsh-swarm 自己的配置，而是 dsh-skadi 行（id: skadi）里 council 一组的写法。
+# dsh-swarm 改不了别的插件的默认值，所以以补丁示例的形式提供；按需并进你的 profile 补丁。
+#
+# 为什么这样配：
+# - delegateTools 加上 swarm_delegate：council 的「阻塞待拍板项 ≥ maxBlockingQuestions 时暂停派发」
+#   也会作用到 swarm_delegate，不会被新工具绕过。
+#   如果你改过 dsh-swarm 的 toolName，这里要写改后的名字。
+# - maxConcurrent 调大：council 的并发上限（默认 3）和 dsh-swarm 的档位上限（6 / 4 / 2）会叠加，
+#   二选一，由 dsh-swarm 管并发（它有档位、排队和降档；council 只会直接拒绝）。
+#   council 没有「关闭并发检查」的开关，所以给一个足够大的数。
+#
+# 注意：非 group 行的 config 是整块替换。dsh-skadi 行如果已经有别的配置（track、guard、voice、env 字段等），
+# 要把下面的 council 一段并进去，而不是单独贴这一块，否则其他字段会回到默认值。
+#
+# 依据：dsh-skadi v0.3.5 plugin/council/index.mjs 第 22–29 行（Config）和第 113–123 行（tools/pre-execute）。
+- id: skadi
+  config:
+    council:
+      delegateTools: [subagent, subagent_fork, fork, swarm_delegate]
+      maxConcurrent: 99

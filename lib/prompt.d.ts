@@ -1,0 +1,47 @@
+/**
+ * Prompt text. The root policy is a stable system-prompt section (cache
+ * friendly); depth and live occupancy go into a runtime context that changes
+ * as children start and end.
+ */
+import type { Profile, TaskType, Tier, TierSpec } from './types.ts';
+import type { EffortPolicy } from './effort.ts';
+export interface PolicyInput {
+    toolName: string;
+    tiers: Record<Tier, TierSpec>;
+    taskTypes: readonly TaskType[];
+    profiles: readonly Profile[];
+    minStrongReasonChars: number;
+    isolation: boolean;
+    language: 'zh' | 'en';
+    /** Effort rules; omitted = no effort guidance (legacy callers). */
+    effort?: EffortPolicy;
+}
+export declare function profileLine(profile: Profile, effort?: EffortPolicy): string;
+/** Effort guidance for the root policy (zh). */
+export declare function effortSection(input: PolicyInput): string[];
+export declare function rootPolicy(input: PolicyInput): string;
+export declare function childPolicy(depth: number, language: 'zh' | 'en', toolName?: string): string;
+export interface DepthInput {
+    depth: number;
+    maxDepth: number | undefined;
+    toolName: string;
+    running: number;
+    limit: number;
+    load: Record<Tier, number>;
+    tiers: Record<Tier, TierSpec>;
+    language: 'zh' | 'en';
+    effort?: {
+        /** The agent's own effort, when known. */
+        own?: string;
+        /** Efforts its children may use (already filtered by the ceiling). */
+        offered: string[];
+        ceiling?: {
+            id: string;
+            why: string;
+        };
+        highLoad: number;
+        highCap: number;
+        highThreshold: string;
+    };
+}
+export declare function depthContext(input: DepthInput): string;

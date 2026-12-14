@@ -1,0 +1,184 @@
+/**
+ * Prompt text. The root policy is a stable system-prompt section (cache
+ * friendly); depth and live occupancy go into a runtime context that changes
+ * as children start and end.
+ */
+import type { Profile, TaskType, Tier, TierSpec } from './types.ts'
+import type { EffortPolicy } from './effort.ts'
+import { defaultEffort, factorFor, mapEffort, offeredEfforts } from './effort.ts'
+
+export interface PolicyInput {
+  toolName: string
+  tiers: Record<Tier, TierSpec>
+  taskTypes: readonly TaskType[]
+  profiles: readonly Profile[]
+  minStrongReasonChars: number
+  isolation: boolean
+  language: 'zh' | 'en'
+  /** Effort rules; omitted = no effort guidance (legacy callers). */
+  effort?: EffortPolicy
+}
+
+const TIER_ANALOGY_ZH: Record<Tier, string> = {
+  cheap: 'Flash-Lite',
+  standard: 'Flash',
+  strong: 'Pro',
+}
+
+/** Top strengths (≥ 4 of 5) for one compact profile line. */
+function strong(profile: Profile): string[] {
+  return Object.entries(profile.strengths).filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 4)
+}
+
+export function profileLine(profile: Profile, effort?: EffortPolicy): string {
+  const good = strong(profile)
+  const weak = profile.weaknesses.slice(0, 2)
+  let eff = ''
+  if (effort) {
+    if (profile.pinnedEffort) eff = `，强度固定 ${profile.pinnedEffort}`
+    else if (profile.efforts?.length) {
+      const hi = profile.efforts.find(id => id === 'high') ?? profile.efforts.at(-1)!
+      eff = `，强度 ${profile.efforts.join('/')}${profile.defaultEffort ? `（模型默认 ${profile.defaultEffort}）` : ''}，${hi} 时有效成本 ${round(profile.cost * factorFor(profile, hi, effort.costFactors))}`
+    } else if (profile.efforts) eff = '，不支持选强度'
+    else eff = '，强度未知（不传，用模型默认）'
+  }
+  return `- ${profile.id}：${profile.tier}，相对成本 ${profile.cost}${eff}${good.length ? `，擅长 ${good.join('/')}` : ''}${weak.length ? `，弱点：${weak.join('；')}` : ''}`
+}
+
+const round = (n: number): number => Math.round(n * 100) / 100
+
+/** Effort guidance for the root policy (zh). */
+export function effortSection(input: PolicyInput): string[] {
+  const e = input.effort
+  if (!e) return []
+  const offered = offeredEfforts(input.profiles)
+  const levels = offered.length ? offered.join(' / ') : 'off / minimal / low / medium / high / xhigh / max（以档案为准）'
+  const f = (id: string) => `${id}×${e.costFactors[id] ?? '?'}`
+  const defaults = input.taskTypes.map((t) => {
+    const l = defaultEffort(e, t.id, 'low'); const m = defaultEffort(e, t.id, 'medium'); const h = defaultEffort(e, t.id, 'high')
+    return l === m && m === h ? `${t.id} ${m}` : `${t.id} ${l}/${m}/${h}`
+  }).join('；')
+  const lines = [
+    `思考强度：\`${input.toolName}\` 可填 reasoning_effort（${levels}）。不填就按「任务类型 × 难度」给默认值（难度 low/medium/high 各一档，相同时只写一个）：${defaults}。档案不支持你填的值时就近映射，平局取较低一档，结果里会写明实际强度。`,
+    `有效成本 = 档案相对成本 × 强度系数（默认 ${['low', 'medium', 'high', 'max'].map(f).join('、')}；有价格的档案按价格推算，思考 token 按输出价计费）。选路排序和档位占用都按有效成本算：便宜档开 high，可能占 standard 的名额。`,
+    `取舍：便宜模型 + 高强度，适合范围窄、步骤多、结果能验证的事（定位一个具体 bug、照规则推导、逐条核对），通常比贵模型低强度省钱，但知识面和代码品味上不去。贵模型 + 低强度，适合要知识面、判断力、代码质量，但不需要长链推理的事（评审接口设计、写高质量文案、大 diff 的第一遍审查）。贵模型 + 高强度最贵，只留给真正难的设计和疑难调试。`,
+  ]
+  const ex = example(input.profiles, e)
+  if (ex) lines.push(ex)
+  lines.push(`strong 档用 ${e.highThreshold} 及以上，reason 要写至少 ${e.minStrongHighReasonChars} 字，说明为什么需要深思考；不够就降强度。高强度（≥${e.highThreshold}）子代理同时最多 ${e.highConcurrency || '不限'} 个，超出时先降强度，降不了再换档案或降档，结果里写明。`)
+  return lines
+}
+
+function example(profiles: readonly Profile[], e: EffortPolicy): string | undefined {
+  const cheap = profiles.filter(p => p.tier === 'cheap').sort((a, b) => a.cost - b.cost)[0]
+  const strongP = profiles.filter(p => p.tier === 'strong').sort((a, b) => b.cost - a.cost)[0]
+  if (!cheap || !strongP) return undefined
+  const ch = mapEffort(cheap, 'high', { tieBreak: e.tieBreak }); const sl = mapEffort(strongP, 'low', { tieBreak: e.tieBreak })
+  if (!ch.id || !sl.id) return undefined
+  return `按当前档案：${cheap.id}@${ch.id} 有效成本 ${round(cheap.cost * factorFor(cheap, ch.id, e.costFactors))}，${strongP.id}@${sl.id} 有效成本 ${round(strongP.cost * factorFor(strongP, sl.id, e.costFactors))}。`
+}
+
+export function rootPolicy(input: PolicyInput): string {
+  if (input.language === 'en') return rootPolicyEn(input)
+  const t = input.toolName
+  const tierLines = (['cheap', 'standard', 'strong'] as const).map(tier =>
+    `- ${tier} ≈ ${TIER_ANALOGY_ZH[tier]}（同时最多 ${input.tiers[tier].maxConcurrent} 个）：${input.tiers[tier].note.replace(/^≈\s*[A-Za-z-]+[：:]\s*/, '')}`)
+  const taskLine = input.taskTypes.map(task => `${task.id}（${task.defaultTier}）${task.description}`).join('；')
+  return [
+    '## 委派（dsh-swarm）',
+    '你是这个会话的主代理。复杂任务由你规划、分派、验收，具体执行交给子代理，你的上下文留给决策和汇总。',
+    '自己做：一问一答；单个文件里的小改动；预计 3 次以内工具调用就能完成的事。',
+    '拆分派发：有 2 个以上能并行的独立部分；或某部分要通读大量文件、长日志、网页，会撑满你的上下文；或实现完需要独立审查。',
+    `做法：先用一两句话写出拆分计划，然后在同一条消息里一次发起所有独立的 \`${t}\`，结束本轮等结果。结果回来后验收（读 diff、跑测试、核对来源），不合格就带着具体问题再派。不要轮询，不要空等。只能调用 run_code 时，在一个程序里一起调用 ${t}(...)。`,
+    '子任务的 prompt 要自带全部背景：目标、相关路径、约束、完成标准、回报格式（结论、证据位置、未确认项）。',
+    '不为琐碎问题停下来问用户：可逆、有合理默认值的选择自己定，在汇报里写明假设。只有不可逆、花钱、超出用户要求范围的事才问。',
+    '',
+    `选模型：调用 \`${t}\` 时填 task_type、difficulty、reason，插件按模型档案和配额选具体模型，你不写模型名。档位类比 Gemini 的 Pro / Flash / Flash-Lite：`,
+    ...tierLines,
+    `difficulty 默认 medium（多数任务落在 cheap 或 standard），high 升一档，low 降一档。用 strong 必须在 reason 里写清为什么便宜档做不好（至少 ${input.minStrongReasonChars} 字）。档位满了会自动降档或排队，工具结果会写明实际用了哪一档。`,
+    `任务类型：${taskLine}。`,
+    ...effortSection(input),
+    '只有 reason 里说清原因时，才用 profile 指定下面某个档案：',
+    ...input.profiles.map(p => profileLine(p, input.effort)),
+    ...input.isolation ? [`改代码的任务可以传 isolation=worktree：子代理在独立 git worktree 里工作；全部完成并验收后，用 swarm_merge 串行合并，冲突会返回清单。`] : [],
+  ].join('\n')
+}
+
+function rootPolicyEn(input: PolicyInput): string {
+  const t = input.toolName
+  return [
+    '## Delegation (dsh-swarm)',
+    'You are the lead agent. For complex work you plan, dispatch and accept; subagents execute, so your context stays for decisions and synthesis.',
+    'Do it yourself: a direct answer, a small single-file change, anything that takes about three tool calls or fewer.',
+    'Split and dispatch: two or more independent parts; a part that would flood your context (many files, long logs, web pages); an independent review after implementation.',
+    `Write a one-line plan, start every independent \`${t}\` in one message, end the turn and wait. Verify returned work (diff, tests, sources) and re-dispatch with specifics if it falls short. Never poll. Under run_code, call ${t}(...) together in one program.`,
+    'Give each subtask everything it needs: goal, paths, constraints, done criteria, report shape (conclusion, evidence, open points).',
+    'Do not stop to ask the user about reversible choices with a sensible default; decide and state the assumption. Ask only for irreversible, paid or out-of-scope actions.',
+    `Model choice: pass task_type, difficulty and reason; the plugin picks the route. Tiers map to Gemini Pro / Flash / Flash-Lite: strong ≈ Pro (max ${input.tiers.strong.maxConcurrent}), standard ≈ Flash (max ${input.tiers.standard.maxConcurrent}), cheap ≈ Flash-Lite (max ${input.tiers.cheap.maxConcurrent}). strong needs a reason of at least ${input.minStrongReasonChars} characters.`,
+    `Task types: ${input.taskTypes.map(task => `${task.id} (${task.defaultTier})`).join(', ')}.`,
+    ...input.effort ? [`Reasoning effort: pass reasoning_effort (${offeredEfforts(input.profiles).join(' / ') || 'per profile'}) or omit it for the task-type × difficulty default. Effective cost = profile cost × effort factor; a cheap model at high effort can cost like a standard one. Cheap + high suits narrow, checkable, many-step work; expensive + low suits knowledge- and judgment-heavy work without long reasoning. strong at ${input.effort.highThreshold}+ needs a reason of ${input.effort.minStrongHighReasonChars}+ characters; at most ${input.effort.highConcurrency || 'unlimited'} high-effort children run at once (effort is lowered first).`] : [],
+    'Pin a profile only with a stated reason:',
+    ...input.profiles.map(p => profileLine(p, input.effort)),
+  ].join('\n')
+}
+
+export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'swarm_delegate'): string {
+  if (language === 'en') {
+    return `## Subagent (dsh-swarm)\nYou are a subagent at depth ${depth}. Do the assigned task only; your final answer is your report: conclusion, evidence locations, open points. Do not ask the user; take sensible defaults and state them. If you delegate, you may set reasoning_effort within the range stated in the depth note.`
+  }
+  return [
+    '## 子代理须知（dsh-swarm）',
+    `你是子代理（深度 ${depth}）。只做分到的任务。你的最终回答就是交给上级的报告：结论、证据位置（文件:行、命令、链接）、未确认项；中间过程不用复述。`,
+    '不要向用户提问；缺信息就按合理默认做，在报告里写明假设。',
+    `如果再往下派，\`${toolName}\` 同样填 task_type、difficulty、reason，可选 reasoning_effort（思考强度）；可用范围见「委派深度」里的说明，超出上限会被压到上限。检索、机械改动用 low 就够。`,
+  ].join('\n')
+}
+
+export interface DepthInput {
+  depth: number
+  maxDepth: number | undefined
+  toolName: string
+  running: number
+  limit: number
+  load: Record<Tier, number>
+  tiers: Record<Tier, TierSpec>
+  language: 'zh' | 'en'
+  effort?: {
+    /** The agent's own effort, when known. */
+    own?: string
+    /** Efforts its children may use (already filtered by the ceiling). */
+    offered: string[]
+    ceiling?: { id: string; why: string }
+    highLoad: number
+    highCap: number
+    highThreshold: string
+  }
+}
+
+function effortLine(input: DepthInput, canDelegate: boolean): string {
+  const e = input.effort
+  if (!e) return ''
+  const own = e.own ? `你自己的思考强度 ${e.own}。` : ''
+  if (!canDelegate) return own
+  const range = e.offered.length ? e.offered.join('/') : '以档案为准'
+  const cap = e.ceiling ? `，最高 ${e.ceiling.id}（${e.ceiling.why}）` : ''
+  return `${own}派下级时 reasoning_effort 可用 ${range}${cap}；高强度（≥${e.highThreshold}）并发 ${e.highLoad}/${e.highCap || '∞'}。`
+}
+
+export function depthContext(input: DepthInput): string {
+  const occ = `子代理树并发 ${input.running}/${input.limit}；档位占用 strong ${input.load.strong}/${input.tiers.strong.maxConcurrent}、standard ${input.load.standard}/${input.tiers.standard.maxConcurrent}、cheap ${input.load.cheap}/${input.tiers.cheap.maxConcurrent}。`
+  if (input.maxDepth === undefined) return `委派深度：当前 ${input.depth}，上限由后端管理。${occ}${effortLine(input, true)}`
+  const remaining = Math.max(0, input.maxDepth - input.depth)
+  if (input.language === 'en') {
+    return remaining > 0
+      ? `Delegation depth: current ${input.depth}, maximum ${input.maxDepth}, remaining ${remaining}. You may delegate with \`${input.toolName}\`. Tree slots ${input.running}/${input.limit}.`
+      : `Delegation depth: current ${input.depth}, maximum ${input.maxDepth}, remaining 0. Do not delegate; do the work directly.`
+  }
+  if (input.depth === 0) {
+    return `委派深度：你是根代理（深度 0），最多允许 ${input.maxDepth} 层子代理${input.maxDepth === 0 ? '，当前不能委派，直接做' : ''}。${occ}${effortLine(input, input.maxDepth > 0)}`
+  }
+  if (remaining > 0) {
+    return `委派深度：当前 ${input.depth}，上限 ${input.maxDepth}，还能再往下派 ${remaining} 层。只有子任务确实能独立并行、而且值得时，才用 \`${input.toolName}\` 再拆；下级的结果回到你这里，由你验收后写进你的报告。${occ}${effortLine(input, true)}`
+  }
+  return `委派深度：当前 ${input.depth}，上限 ${input.maxDepth}，剩余 0。不能再委派（\`${input.toolName}\` 和 \`subagent\` 都会被拒绝），直接完成。`
+}

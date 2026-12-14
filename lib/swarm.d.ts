@@ -1,0 +1,125 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { SubagentRunEndInfo, SubagentRunInfo } from '@deepseek-ai/dsh-subagent';
+import type { Config } from './config.ts';
+import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
+import type { EffortPolicy } from './effort.ts';
+import { HealthBook, Ledger, LoadTracker } from './state.ts';
+import type { WorktreeEntry } from './isolation.ts';
+import type { FetchLike } from './leaderboard/types.ts';
+export interface DelegateArgs {
+    description: string;
+    prompt: string;
+    task_type: string;
+    difficulty?: Difficulty;
+    reason: string;
+    profile?: string;
+    name?: string;
+    isolation?: 'none' | 'worktree';
+    /** Requested reasoning effort; omitted = default for task type × difficulty. */
+    reasoning_effort?: string;
+}
+export type DelegateResult = {
+    kind: 'activation';
+    name: string;
+    tier: Tier;
+    profile: string;
+    requested_tier: Tier;
+    notes: string[];
+    worktree?: string;
+    branch?: string;
+    effort?: string;
+    requested_effort?: string;
+    effort_source?: 'explicit' | 'default' | 'inherited';
+    effective_cost?: number;
+    accounting_tier?: Tier;
+} | {
+    kind: 'queued';
+    ticket: string;
+    position: number;
+    requested_tier: Tier;
+    notes: string[];
+};
+declare const DEPTH_ORDER_FALLBACK = 121;
+declare const SECTION_ORDER = 9950;
+export declare function depthOf(agent: Agent): number;
+export declare class Swarm {
+    readonly ctx: Context;
+    readonly config: Config;
+    private readonly fetchImpl;
+    profiles: Profile[];
+    warnings: string[];
+    readonly tracker: LoadTracker;
+    readonly health: HealthBook;
+    readonly ledger: Ledger;
+    readonly worktrees: Map<string, WorktreeEntry[]>;
+    private readonly pending;
+    private readonly started;
+    private ready;
+    private seq;
+    readonly taskTypes: TaskType[];
+    readonly effort: EffortPolicy;
+    private readonly routingWarnings;
+    /** Child ids passed to startActivation by swarm_delegate, so subagent/start does not count them twice. */
+    private readonly expecting;
+    private readonly timers;
+    constructor(ctx: Context, config: Config, fetchImpl?: FetchLike);
+    /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
+    loadProfiles(options?: {
+        refreshLeaderboard?: boolean | 'if-stale';
+    }): Promise<string[]>;
+    /** Startup refresh mode: `startup` always fetches; `manual` fetches only when the cache is older than maxAgeDays (> 0). */
+    startupRefresh(): boolean | 'if-stale';
+    start(): void;
+    whenReady(): Promise<void>;
+    /** Re-check one tree's queue after `ms` (queue-then-downgrade and queue timeouts need no child event). */
+    private schedule;
+    dispose(): void;
+    /** Working directory of the tree's root agent: where a relative ledger path is resolved. */
+    ledgerCwd(agent: Agent | undefined): string | undefined;
+    allowedRoutes(): Route[] | undefined;
+    profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined;
+    rootId(agent: Agent): string;
+    maxDepth(): number | undefined;
+    /** The agent's own effort: its recorded/explicit selection, else the profile's model default. */
+    agentEffort(agent: Agent): {
+        id?: string;
+        source: 'selected' | 'model-default' | 'unknown';
+    };
+    /** Highest effort a child of `parent` may run at: depth ceiling and (optionally) the parent's own effort. */
+    effortCeiling(parent: Agent): {
+        id: string;
+        why: string;
+    } | undefined;
+    treeFree(agent: Agent, root: string): {
+        free: number;
+        running: number;
+        limit: number;
+    };
+    policyText(agent: Agent | undefined): string;
+    depthText(agent: Agent | undefined): string;
+    private decide;
+    private effortContext;
+    private record;
+    delegate(args: DelegateArgs, parent: Agent, signal: AbortSignal): Promise<DelegateResult>;
+    private act;
+    private startOn;
+    private runIdOf;
+    cwdOf(agent: Agent): string;
+    private notify;
+    private onSettled;
+    /** Native child observed at start (e.g. via `subagent`): count it under its route's tier. */
+    onChildStart(info: SubagentRunInfo): void;
+    isHigh(effort: string | undefined, profile?: Pick<Profile, 'efforts'>): boolean;
+    onChildEnd(info: SubagentRunEndInfo): void;
+    /** Start queued delegations of one tree in FIFO order while capacity allows. */
+    drain(root: string): void;
+    pendingCount(root?: string): number;
+    /**
+     * Check a native `subagent` call. Returns the problem (a reason pointing at swarm_delegate), or undefined when
+     * the call is fine. `nativeSubagent` decides what happens with it: warn = allow and remind, guard = deny.
+     */
+    guardNative(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined;
+    merge(agent: Agent, names: string[] | undefined, cleanup: boolean): Promise<unknown>;
+}
+export { DEPTH_ORDER_FALLBACK, SECTION_ORDER };

@@ -1,0 +1,90 @@
+/**
+ * Plugin configuration. Vendor neutral: no provider or model name is built in.
+ * Profiles and task-type routing come from the user's profile patch (see
+ * examples/). With no profiles at all, the plugin derives neutral profiles
+ * from the Host subagent model whitelist and warns.
+ */
+import z from '@deepseek-ai/schemastery';
+import type { ProfileInput, SelectionPolicy, TaskType, Tier, TierSpec } from './types.ts';
+import type { EffortPolicy } from './effort.ts';
+export interface IsolationConfig {
+    enabled: boolean;
+    /** Worktree directory, relative to the repository root. Added to .git/info/exclude. */
+    root: string;
+    branchPrefix: string;
+    base: string;
+    /** Commit leftover changes in a worker worktree before merging (done by the Host, not the worker). */
+    commitDirty: boolean;
+}
+export interface LiveBenchConfig {
+    enabled: boolean;
+    /** `manual` refreshes only through /swarm-scores; `startup` also refreshes once when the plugin starts. */
+    refresh: 'manual' | 'startup';
+    /** Cache age limit in days, checked at startup (enabled only): an older cache is re-fetched once; 0 = never expires. */
+    maxAgeDays: number;
+    /** `v2` = LiveBench 2.0 (livebench.ai, current); `v1` = frozen LiveBench 1.0 (last release 2026-06-25). */
+    generation: 'v2' | 'v1';
+    /** Release id; `latest` discovers it from the site and falls back to the newest known release. */
+    release: string;
+    cacheFile: string;
+    /** profile id → LiveBench model names. Matching never guesses beyond exact normalized names. */
+    aliases: Record<string, string[]>;
+    /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
+    fillPrice: boolean;
+    timeoutMs: number;
+}
+export interface Config {
+    enabled: boolean;
+    /** Inject the delegation policy into root agents of every preset. */
+    rootPolicy: boolean;
+    /** Inject depth facts into every agent. */
+    depthContext: boolean;
+    toolName: string;
+    /** Subagent provider used by the swarm_delegate tool. */
+    provider: string;
+    profiles: ProfileInput[];
+    tiers: Record<Tier, TierSpec>;
+    taskTypes: TaskType[];
+    /** Per-task-type overrides merged onto `taskTypes` (so a profile patch need not restate every task type). */
+    routing: Record<string, Partial<Pick<TaskType, 'preferred' | 'fallback' | 'defaultTier' | 'description'>>>;
+    selection: SelectionPolicy;
+    /** Reasoning effort: defaults by task type × difficulty, cost factors, ceilings, high-effort cap. */
+    effort: EffortPolicy;
+    /** Native `subagent` calls: warn = allow but remind (default), guard = deny, allow = untouched. */
+    nativeSubagent: 'warn' | 'guard' | 'allow';
+    /** Native calls without a route inherit the parent's model; when that model is strong, remind (warn) or deny (guard) and point at swarm_delegate. */
+    denyInheritedStrong: boolean;
+    nativeToolNames: string[];
+    queue: {
+        enabled: boolean;
+        maxWaitMs: number;
+        downgradeAfterMs: number;
+    };
+    health: {
+        cooldownMs: number;
+        autoRetry: boolean;
+        maxRetries: number;
+    };
+    isolation: IsolationConfig;
+    ledger: {
+        file: string;
+        keep: number;
+    };
+    catalogAutofill: boolean;
+    leaderboards: {
+        livebench: LiveBenchConfig;
+    };
+    /** Reply language of injected prompt text. */
+    language: 'zh' | 'en';
+}
+/** Vendor-neutral default task types. Profile preferences are left empty on purpose. */
+export declare const DEFAULT_TASK_TYPES: TaskType[];
+export declare const DEFAULT_TIERS: Record<Tier, TierSpec>;
+export declare const Config: z<Config>;
+/** Task types with `routing` overrides applied. Unknown routing keys add nothing (and are reported). */
+export declare function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'routing'>): {
+    taskTypes: TaskType[];
+    warnings: string[];
+};
+/** Merge user `effort.byTask` entries over the built-in table (a patch need not restate every task type). */
+export declare function effectivePolicy(config: Pick<Config, 'effort'>): EffortPolicy;

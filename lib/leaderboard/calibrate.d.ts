@@ -1,0 +1,57 @@
+import type { Profile } from '../types.ts';
+import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts';
+/** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
+export declare function normalizeName(name: string): string;
+export interface MatchResult {
+    matches: Map<string, BoardRow>;
+    warnings: string[];
+}
+export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string): MatchResult;
+/** Percentile rank within the board, scaled to 0–5 (one decimal). */
+export declare function percentileScale(rows: readonly BoardRow[]): Map<string, Record<string, number>>;
+export interface CalibrationReport {
+    applied: Array<{
+        profile: string;
+        model: string;
+        keys: string[];
+    }>;
+    warnings: string[];
+}
+/** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
+export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: {
+    fillPrice: boolean;
+    thresholds: {
+        standard: number;
+        strong: number;
+    };
+}): CalibrationReport;
+export interface CachedSnapshot {
+    savedAt: string;
+    snapshot: BoardSnapshot;
+}
+export declare function readCache(file: string): Promise<CachedSnapshot | undefined>;
+export declare function writeCache(file: string, snapshot: BoardSnapshot): Promise<void>;
+export interface LoadSnapshotResult {
+    snapshot?: BoardSnapshot;
+    fromCache: boolean;
+    warnings: string[];
+    /** Cache age in days when it was found older than maxAgeDays (refresh = 'if-stale'). */
+    staleDays?: number;
+    /** A fetch was attempted and failed; any snapshot returned is the old cache. */
+    refreshFailed?: boolean;
+}
+/** Age of a cache entry in days (savedAt, else snapshot.fetchedAt); undefined when neither parses. */
+export declare function cacheAgeDays(cached: CachedSnapshot, now?: number): number | undefined;
+/**
+ * `refresh`:
+ * - `true`: fetch, fall back to the cache on any failure;
+ * - `false`: read the cache only;
+ * - `'if-stale'`: read the cache; when it is older than `maxAgeDays` (> 0), fetch once and fall back to the old
+ *   cache on failure. A missing cache is not stale: nothing is fetched (manual semantics stay).
+ */
+export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterContext, options: Record<string, unknown>, cacheFile: string, refresh: boolean | 'if-stale', staleness?: {
+    maxAgeDays?: number;
+    now?: number;
+}): Promise<LoadSnapshotResult>;
+/** Adapter registry. Only LiveBench is implemented. */
+export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

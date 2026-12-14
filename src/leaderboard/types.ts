@@ -1,0 +1,54 @@
+/**
+ * Leaderboard adapters turn a public board into per-model scores keyed by our
+ * strength names. They are optional, off by default, cached on disk, and never
+ * overwrite a value the user wrote.
+ */
+import type { Price } from '../types.ts'
+
+/** One model row as the board publishes it, scores 0–100 by board category. */
+export interface BoardRow {
+  model: string
+  scores: Record<string, number>
+  price?: Price
+}
+
+export interface BoardSnapshot {
+  source: string
+  /** Board release or version id. */
+  release: string
+  /** ISO time of the fetch that produced this snapshot. */
+  fetchedAt: string
+  urls: string[]
+  license: string
+  rows: BoardRow[]
+  /** Board category → our strength keys with weights. */
+  mapping: Record<string, Record<string, number>>
+}
+
+export interface FetchLike {
+  (url: string, init?: { signal?: AbortSignal }): Promise<{ ok: boolean; status: number; text(): Promise<string> }>
+}
+
+export interface AdapterContext {
+  fetch: FetchLike
+  timeoutMs: number
+  signal?: AbortSignal
+}
+
+/**
+ * Extension point. Implement `fetchSnapshot` for a new board and register it
+ * in `ADAPTERS`; matching, normalization, caching and calibration are shared.
+ */
+export interface LeaderboardAdapter {
+  readonly id: string
+  readonly title: string
+  readonly homepage: string
+  readonly license: string
+  /** Whether the adapter is implemented; stubs report false and throw. */
+  readonly implemented: boolean
+  fetchSnapshot(ctx: AdapterContext, options: Record<string, unknown>): Promise<BoardSnapshot>
+}
+
+export class NotImplementedAdapterError extends Error {
+  constructor(id: string) { super(`leaderboard adapter "${id}" is an interface stub and is not implemented yet`) }
+}

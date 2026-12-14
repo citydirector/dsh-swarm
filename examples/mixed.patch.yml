@@ -1,0 +1,111 @@
+# 示例：多家混用的**结构示意**，不是能直接用的配置。
+# 写进 profile 的补丁文件（或设置页里 dsh-swarm 的配置），整块替换 dsh-swarm 行的 config。
+#
+# 本文件刻意不写任何真实的 provider id / model id（写死的型号很快会过时）：
+# - 所有 `REPLACE-…` 都是占位名，必须按 DSH 里 `list_subagent_models` 的输出替换：
+#   - route.provider：不带参数调用，列出你配好的 provider id；
+#   - route.model：带 provider=<id> 调用，列出该 provider 下的真实 model id；
+#   - efforts：带 provider=<id> model=<id> 调用，列出该模型实际支持的 effort id。
+#     下面的 efforts 只是示范写法，必须按你所选模型的实际支持情况填写（或删掉，让插件从目录自动补）。
+# - profile id（cheap-fast、strong-a 等）是中性名，可以改成你喜欢的名字，routing 和 aliases 里要同步改。
+# - 设想的结构：两家便宜档、三家标准档、两家强档，分别来自不同供应商，各自写能力档案。
+# - strengths：0–5 的初始估计，不是测出来的数。打开 leaderboards.livebench 后，
+#   `/swarm-scores refresh` 会用 LiveBench 2.0 分数补上没填的项；你手填的值永远优先。
+# - 价格：DSH 模型目录不带价格。这里只写 tier；fillPrice 会从 LiveBench cost.csv 补价格（只补没填的）。
+#
+# 分档类比 Gemini：strong ≈ Pro，standard ≈ Flash，cheap ≈ Flash-Lite（参考 docs/tiers-gemini.md）。
+#
+# 思考强度（reasoning effort）：
+# - efforts 写该模型在 DSH 里支持的 effort id。不写时，dsh-swarm 启动后从 DSH 模型目录
+#   （llm.resolveModelInfo）自动补；目录也没有就不传 effort。
+# - 不同适配器的级别名不同。例如 DeepSeek 原生适配器（llm-deepseek）只有 off / low / high / max，没有 medium：
+#   要 medium 时按 effort.tieBreak（默认 down）映射到 low，结果里会写明。下面 cheap-fast 的 efforts 就是这种写法的示范。
+# - 走 llm-pi-ai 的模型用 pi-ai 的级别名（minimal/low/medium/high/xhigh/max 的子集）。
+#   Gemini 的 thinkingLevel / thinkingBudget 对应关系和「强度可能不生效」的情况见 docs/tiers-gemini.md。
+# - effortCost 可选：各强度的成本系数（medium = 1）。不写时有 price 就按价格推，没有就用 effort.costFactors。
+- id: dsh-swarm
+  config:
+    profiles:
+      - id: cheap-fast
+        label: 便宜快速档（占位，供应商 A）
+        route: { provider: REPLACE-provider-a, model: REPLACE-model-cheap-fast }
+        tier: cheap
+        speed: fast
+        efforts: [off, low, high, max]          # 示范：只有四档、没有 medium 的适配器；按实际模型填写
+        effortCost: { off: 0.3, low: 0.5, high: 2, max: 3.5 }
+        strengths: { chinese: 5, coding: 4, toolUse: 3 }
+        weaknesses: [长程多步骤任务容易中途收工]
+      - id: cheap-cn
+        label: 便宜中文档（占位，供应商 B）
+        route: { provider: REPLACE-provider-b, model: REPLACE-model-cheap-cn }
+        tier: cheap
+        speed: fast
+        strengths: { chinese: 5 }
+      - id: std-cn-writing
+        label: 标准中文长文档（占位，供应商 C）
+        route: { provider: REPLACE-provider-c, model: REPLACE-model-std-cn-writing }
+        tier: standard
+        strengths: { chinese: 5, longContext: 4 }
+      - id: std-code
+        label: 标准编码档（占位，供应商 B）
+        route: { provider: REPLACE-provider-b, model: REPLACE-model-std-code }
+        tier: standard
+        strengths: { chinese: 5, coding: 4 }
+      - id: std-longctx-vision
+        label: 标准长上下文/视觉档（占位，供应商 D）
+        route: { provider: REPLACE-provider-d, model: REPLACE-model-std-longctx-vision }
+        tier: standard
+        efforts: [minimal, low, medium, high]   # 示范：pi-ai 级别名；按实际模型填写
+        strengths: { vision: 5, longContext: 5 }
+      - id: strong-b
+        label: 强档 B（占位，供应商 D）
+        # 写强档前先确认所选型号的 effort 真的生效（有些别名型号各档发的是同一个预算，见 docs/tiers-gemini.md）。
+        route: { provider: REPLACE-provider-d, model: REPLACE-model-strong-b }
+        tier: strong
+        efforts: [low, medium, high]            # 示范；按实际模型填写
+        strengths: { reasoning: 5, longContext: 5, vision: 5 }
+        maxConcurrent: 1
+      - id: strong-a
+        label: 强档 A（占位，供应商 E）
+        route: { provider: REPLACE-provider-e, model: REPLACE-model-strong-a }
+        tier: strong
+        speed: slow
+        strengths: { coding: 5, agentic: 5, reasoning: 5 }
+        weaknesses: [最贵，单任务耗时长]
+        maxConcurrent: 1
+        # efforts 不写：启动时从 DSH 目录补（级别以对应适配器的配置为准）。
+        effortCost: { low: 0.5, medium: 1, high: 3, xhigh: 4, max: 5 }
+    tiers:
+      cheap: { maxConcurrent: 6, note: '≈ Flash-Lite：便宜、快，适合检索、机械改动、摘要' }
+      standard: { maxConcurrent: 4, note: '≈ Flash：日常主力，适合范围清楚的编码、测试、调研' }
+      strong: { maxConcurrent: 2, note: '≈ Pro：最贵最强，只给设计、疑难调试、跨模块推理' }
+    routing:
+      search: { preferred: [cheap-fast], fallback: [cheap-cn] }
+      mechanical-edit: { preferred: [cheap-fast], fallback: [cheap-cn] }
+      summarize: { preferred: [cheap-cn], fallback: [cheap-fast] }
+      code-edit: { preferred: [std-code], fallback: [std-cn-writing, std-longctx-vision] }
+      test: { preferred: [std-code], fallback: [std-cn-writing] }
+      long-read: { preferred: [std-longctx-vision], fallback: [std-cn-writing] }
+      vision: { preferred: [std-longctx-vision], fallback: [strong-b] }
+      chinese-writing: { preferred: [std-cn-writing], fallback: [std-code] }
+      refactor: { preferred: [strong-a], fallback: [strong-b] }
+      debug-hard: { preferred: [strong-a], fallback: [strong-b] }
+      design: { preferred: [strong-b], fallback: [strong-a] }
+    effort:
+      byTask:
+        chinese-writing: { high: high }         # 中文长文的高难度任务给 high
+      highConcurrency: 3
+      onHighFull: lower                         # 超出时先降强度，降不了再换档案
+      ceilingByDepth: { 2: medium, 3: low }
+      childNotAboveParent: true
+    leaderboards:
+      livebench:
+        enabled: true
+        refresh: manual
+        maxAgeDays: 7                           # 启动时缓存超过 7 天就自动重拉一次（失败继续用旧缓存）；0 = 永不过期
+        generation: v2
+        # 档案 id → LiveBench 表里的模型行名。没写别名时按 route.model 完全同名匹配；
+        # 匹配不上会在 /swarm-scores 里告警，不会被乱配。占位名要换成 LiveBench 里的准确名字（或删掉）。
+        aliases:
+          cheap-fast: [REPLACE-livebench-row-cheap-fast]
+          strong-a: [REPLACE-livebench-row-strong-a]
