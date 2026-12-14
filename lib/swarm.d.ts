@@ -46,6 +46,8 @@ export type DelegateResult = {
 };
 declare const DEPTH_ORDER_FALLBACK = 121;
 declare const SECTION_ORDER = 9950;
+/** Longest a delegation waits for the profile load (first-start fetches) before selecting with what it has. */
+export declare const READY_WAIT_MS = 10000;
 export declare function depthOf(agent: Agent): number;
 export declare class Swarm {
     readonly ctx: Context;
@@ -93,12 +95,22 @@ export declare class Swarm {
         refreshLeaderboard?: boolean | 'if-stale';
         refreshPrices?: boolean | 'if-stale';
     }): Promise<string[]>;
-    /** Startup refresh mode: `startup` always fetches; `manual` fetches only when the cache is older than maxAgeDays (> 0). */
+    /**
+     * Startup refresh mode: `startup` always fetches; `manual` fetches when there is no cache yet or it is
+     * older than maxAgeDays (> 0). Enabling a source is the consent to fetch, so a first start needs no
+     * manual refresh.
+     */
     startupRefresh(): boolean | 'if-stale';
     /** Same rule for the price catalog. */
     priceStartupRefresh(): boolean | 'if-stale';
     start(): void;
     whenReady(): Promise<void>;
+    /**
+     * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;
+     * a delegation should not hang on it. Returns false on timeout: selection then uses the synchronous
+     * first view (configured or whitelist profiles), and the load replaces it when it lands.
+     */
+    waitReady(ms?: number): Promise<boolean>;
     /**
      * Apply a due price switch. Called by the timer and, in case the timer was
      * late (sleep, busy loop), before every selection and context assembly.

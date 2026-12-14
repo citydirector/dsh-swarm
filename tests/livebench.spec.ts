@@ -138,11 +138,17 @@ describe('cache and offline fallback', () => {
     const opts = { generation: 'v2', release: '20261106' }
     const online = () => fakeFetch({ [`${base}/table.csv`]: fx('v2-20261106-table.csv'), [`${base}/categories.json`]: fx('v2-20261106-categories.json') })
     const DAY = 86_400_000
-    // Missing cache + if-stale: manual semantics, nothing is fetched.
+    // Missing cache + if-stale: an enabled source fetches once, without waiting for a manual refresh.
     const none = online()
     const missing = await loadSnapshot(liveBenchAdapter, { fetch: none, timeoutMs: 1000 }, opts, cacheFile, 'if-stale', { maxAgeDays: 7 })
-    expect(none.calls).toHaveLength(0)
-    expect(missing.snapshot).toBeUndefined()
+    expect(none.calls.length).toBeGreaterThan(0)
+    expect(missing).toMatchObject({ fromCache: false })
+    expect(missing.warnings.join('\n')).toContain('首次自动拉取')
+    // Missing cache and offline: one attempt, no snapshot, no crash.
+    const offFirst = fakeFetch({})
+    const noCache = await loadSnapshot(liveBenchAdapter, { fetch: offFirst, timeoutMs: 1000 }, opts, join(dir, 'none.json'), 'if-stale', { maxAgeDays: 0 })
+    expect(offFirst.calls.length).toBeGreaterThan(0)
+    expect(noCache.snapshot).toBeUndefined()
     // Seed the cache.
     await loadSnapshot(liveBenchAdapter, { fetch: online(), timeoutMs: 1000 }, opts, cacheFile, true)
     const savedAt = Date.parse(JSON.parse(readFileSync(cacheFile, 'utf8')).savedAt)
@@ -198,7 +204,7 @@ describe('cache and offline fallback', () => {
     // Enabled + manual + maxAgeDays 0: cache only.
     const f3 = fakeFetch({})
     const never = new Swarm(ctx, make({ enabled: true, maxAgeDays: 0 }), f3)
-    expect(never.startupRefresh()).toBe(false)
+    expect(never.startupRefresh()).toBe('if-stale')
     await never.loadProfiles({ refreshLeaderboard: never.startupRefresh() })
     expect(f3.calls).toHaveLength(0)
     // startup: always fetches, as before.

@@ -15,6 +15,8 @@ import type { SwarmStatus } from '../src/status.ts'
 import { PROJECTION_KEY } from '../src/status.ts'
 import { COPY, panelView } from './model.ts'
 import type { Lang, PanelView } from './model.ts'
+import { mountSettings } from './settings.ts'
+import type { Primitives } from './settings.ts'
 
 type Child = unknown
 interface ReactLike {
@@ -142,6 +144,18 @@ export function factory(require: Require) {
           const off = scope.subscribe(read)
           return () => { off(); enabled = true; sync() }
         }), 'dsh-swarm.tab-toggle')
+      },
+    })
+    // Settings page (Plugins row + Settings section). The UI primitives are required only here, so a Host
+    // without them keeps the swarm tab and simply shows no page.
+    ctx.plugin?.({
+      name: 'dsh-swarm-settings',
+      inject: ['slots', 'configForms'],
+      apply(child) {
+        let P: Primitives | undefined
+        try { P = require('@deepseek-ai/dsh-client-ui-primitives/client') as Primitives } catch { return }
+        if (!P?.SettingsForm || !P.SettingsValueField || !P.Switch) return
+        mountSettings(child as never, React as never, P)
       },
     })
   }

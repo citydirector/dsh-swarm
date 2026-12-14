@@ -88,6 +88,8 @@ interface Started {
 
 const DEPTH_ORDER_FALLBACK = 121
 const SECTION_ORDER = 9950
+/** Longest a delegation waits for the profile load (first-start fetches) before selecting with what it has. */
+export const READY_WAIT_MS = 10_000
 
 export function depthOf(agent: Agent): number {
   const runtime = agent.options?.subagentDepth
@@ -186,9 +188,15 @@ export class Swarm {
     const thresholds = this.config.selection.tierThresholds
     const pc = this.config.prices?.litellm
     const wantPrices = options.refreshPrices ?? options.refreshLeaderboard
+    const lb = this.config.leaderboards.livebench
+    // Both sources start together: offline, each waits up to its own timeout, and in series they would add up.
+    const priceRefresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
+    const pricesLoad = pc?.enabled ? loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs }, { url: pc.url }, pc.cacheFile, priceRefresh, { maxAgeDays: pc.maxAgeDays }) : undefined
+    const lbRefresh = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' ? 'if-stale' as const : false
+    const lbLoad = lb.enabled ? loadSnapshot(ADAPTERS.livebench!, { fetch: this.fetchImpl, timeoutMs: lb.timeoutMs },
+      { generation: lb.generation, release: lb.release }, lb.cacheFile, lbRefresh, { maxAgeDays: lb.maxAgeDays }) : undefined
     if (pc?.enabled) {
-      const refresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
-      const res = await loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs }, { url: pc.url }, pc.cacheFile, refresh, { maxAgeDays: pc.maxAgeDays })
+      const res = await pricesLoad!
       warnings.push(...res.warnings)
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM 价格缓存已过期且重新拉取失败'}`)
       if (res.snapshot) {
@@ -201,13 +209,10 @@ export class Swarm {
       warnings.push('价格源未启用（prices.litellm.enabled=false），refresh 没有拉取价格。要启用：在 dsh-swarm 配置里写 prices: { litellm: { enabled: true } }。')
     }
     applyClock(normalized.profiles, this.now(), thresholds)
-    const lb = this.config.leaderboards.livebench
     const unknownTasks = Object.keys(this.config.effort?.byTask ?? {}).filter(k => !this.taskTypes.some(t => t.id === k))
     if (unknownTasks.length) warnings.push(`effort.byTask 里的任务类型 ${unknownTasks.join(', ')} 不存在，已忽略。`)
     if (lb.enabled) {
-      const refresh = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' ? 'if-stale' as const : false
-      const res = await loadSnapshot(ADAPTERS.livebench!, { fetch: this.fetchImpl, timeoutMs: lb.timeoutMs },
-        { generation: lb.generation, release: lb.release }, lb.cacheFile, refresh, { maxAgeDays: lb.maxAgeDays })
+      const res = await lbLoad!
       warnings.push(...res.warnings)
       // A stale cache that could not be refreshed is worth a warning in the Host log, not just an info line.
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiveBench 缓存已过期且重新拉取失败'}`)
@@ -233,19 +238,20 @@ export class Swarm {
     return warnings
   }
 
-  /** Startup refresh mode: `startup` always fetches; `manual` fetches only when the cache is older than maxAgeDays (> 0). */
+  /**
+   * Startup refresh mode: `startup` always fetches; `manual` fetches when there is no cache yet or it is
+   * older than maxAgeDays (> 0). Enabling a source is the consent to fetch, so a first start needs no
+   * manual refresh.
+   */
   startupRefresh(): boolean | 'if-stale' {
-    const lb = this.config.leaderboards.livebench
-    if (lb.refresh === 'startup') return true
-    return lb.maxAgeDays > 0 ? 'if-stale' : false
+    return this.config.leaderboards.livebench.refresh === 'startup' ? true : 'if-stale'
   }
 
   /** Same rule for the price catalog. */
   priceStartupRefresh(): boolean | 'if-stale' {
     const pc = this.config.prices?.litellm
     if (!pc) return false
-    if (pc.refresh === 'startup') return true
-    return pc.maxAgeDays > 0 ? 'if-stale' : false
+    return pc.refresh === 'startup' ? true : 'if-stale'
   }
 
   start(): void {
@@ -254,6 +260,17 @@ export class Swarm {
   }
 
   whenReady(): Promise<void> { return this.ready }
+
+  /**
+   * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;
+   * a delegation should not hang on it. Returns false on timeout: selection then uses the synchronous
+   * first view (configured or whitelist profiles), and the load replaces it when it lands.
+   */
+  async waitReady(ms = READY_WAIT_MS): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), ms); (timer as { unref?: () => void }).unref?.() })
+    try { return await Promise.race([this.ready.then(() => true as const), timeout]) } finally { clearTimeout(timer) }
+  }
 
   // ── price clock ─────────────────────────────────────────────────────────
 
@@ -576,7 +593,7 @@ export class Swarm {
   }
 
   async delegate(args: DelegateArgs, parent: Agent, signal: AbortSignal): Promise<DelegateResult> {
-    await this.ready
+    if (!await this.waitReady()) this.ctx.logger.warn('dsh-swarm: 档案仍在加载（价格表或 LiveBench 拉取中），这次先按已有档案选路')
     const maxDepth = this.maxDepth()
     const depth = depthOf(parent)
     if (maxDepth !== undefined && depth + 1 > maxDepth) {

@@ -1,0 +1,199 @@
+/**
+ * Settings page: field table vs Config, the leaf-path form model, rendering,
+ * slot registration; cache location under $DSH_HOME.
+ */
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { describe, expect, it } from 'vitest'
+import { Config } from '../src/config.ts'
+import { SETTING_FIELDS, SETTING_GROUPS } from '../src/settings-fields.ts'
+import { LeafForm, getPath } from '../client-src/settings-model.ts'
+import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
+import { ROW_KEY, createSettingsPage, mountSettings } from '../client-src/settings.ts'
+import { Ledger } from '../src/state.ts'
+
+const nodeRequire = createRequire(import.meta.url)
+const React = nodeRequire('react') as { createElement(type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): unknown }
+const { renderToStaticMarkup } = nodeRequire('react-dom/server') as { renderToStaticMarkup(e: unknown): string }
+const resolved = () => Config({} as never) as unknown as Record<string, unknown>
+
+function fakeScope(user: Record<string, unknown>, opts: { accept?: boolean } = {}) {
+  const listeners = new Set<() => void>()
+  const calls: Array<{ ops: readonly PathOp[]; rev?: number }> = []
+  let snap: ScopeSnapshot = { status: 'ready', value: Config(user as never), base: resolved(), user, writable: true, revision: 7 }
+  const scope = {
+    getSnapshot: () => snap,
+    subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l) },
+    mutate: async (ops: readonly PathOp[], rev?: number) => {
+      calls.push({ ops, rev })
+      if (opts.accept === false) return false
+      snap = { ...snap, revision: (snap.revision ?? 0) + 1 }
+      for (const l of listeners) l()
+      return true
+    },
+  }
+  /** An outside write (another window, the YAML file): new revision, listeners notified. */
+  const external = (revision: number) => { snap = { ...snap, revision }; for (const l of listeners) l() }
+  return { scope, calls, external }
+}
+
+describe('settings field table', () => {
+  it('covers 17 switches and 11 choices, and every default equals Config\'s', () => {
+    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(17)
+    expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(11)
+    const cfg = resolved()
+    for (const f of SETTING_FIELDS) expect([f.path.join('.'), getPath(cfg, f.path)]).toEqual([f.path.join('.'), f.default])
+    for (const f of SETTING_FIELDS.filter(x => x.kind === 'enum')) expect(f.options).toContain(f.default)
+    expect(new Set(SETTING_FIELDS.map(f => f.path.join('.'))).size).toBe(SETTING_FIELDS.length)
+    expect(SETTING_GROUPS.every(g => g.fields.every(f => f.zh[0] && f.zh[1] && f.en[0] && f.en[1]))).toBe(true)
+  })
+})
+
+describe('leaf-path form model', () => {
+  it('writes only the changed leaf, unsets on reset, skips no-op edits', async () => {
+    const { scope, calls } = fakeScope({ prices: { litellm: { enabled: true, aliases: { a: ['x'] } } } })
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    expect(form.view('prices.litellm.enabled')).toMatchObject({ value: true, overridden: true })
+    expect(form.view('leaderboards.livebench.enabled')).toMatchObject({ value: false, overridden: false })
+    form.edit('leaderboards.livebench.enabled', true)
+    form.reset('prices.litellm.enabled')
+    form.edit('panel.enabled', true) // already the effective value, not stored: nothing to write
+    expect(form.plan()).toEqual([
+      { op: 'set', path: ['leaderboards', 'livebench', 'enabled'], value: true },
+      { op: 'unset', path: ['prices', 'litellm', 'enabled'] },
+    ])
+    expect(form.shell()).toMatchObject({ available: true, writable: true, dirty: true, invalid: false })
+    await form.save()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.rev).toBe(7)
+    expect(form.shell().dirty).toBe(false)
+  })
+
+  it('blocks a save on invalid number or JSON, accepts valid ones, keeps drafts when the Host refuses', async () => {
+    const { scope, calls } = fakeScope({}, { accept: false })
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    form.edit('tiers.cheap.maxConcurrent', '-1')
+    expect(form.view('tiers.cheap.maxConcurrent').invalid).toBe(true)
+    expect(form.shell().invalid).toBe(true)
+    await form.save()
+    expect(calls).toHaveLength(0)
+    form.edit('tiers.cheap.maxConcurrent', '8')
+    form.edit('prices.litellm.aliases', '{"group-x": ["deepseek/deepseek-flash"]}')
+    form.edit('leaderboards.livebench.aliases', '{"x": "not-an-array"}')
+    expect(form.view('leaderboards.livebench.aliases').invalid).toBe(true)
+    form.reset('leaderboards.livebench.aliases')
+    expect(form.plan()).toEqual([
+      { op: 'set', path: ['tiers', 'cheap', 'maxConcurrent'], value: 8 },
+      { op: 'set', path: ['prices', 'litellm', 'aliases'], value: { 'group-x': ['deepseek/deepseek-flash'] } },
+    ])
+    await form.save()
+    expect(calls).toHaveLength(1)
+    expect(form.shell()).toMatchObject({ failed: true, dirty: true })
+    form.discard()
+    expect(form.shell()).toMatchObject({ failed: false, dirty: false })
+  })
+
+  it('fences the save with the revision seen when editing began, and re-reads it after a refusal', async () => {
+    const accepted = fakeScope({})
+    const form = new LeafForm(accepted.scope, SETTING_FIELDS)
+    form.edit('panel.enabled', false)
+    accepted.external(8) // someone else wrote meanwhile
+    form.edit('queue.enabled', false)
+    await form.save()
+    expect(accepted.calls[0]!.rev).toBe(7)
+
+    const refused = fakeScope({}, { accept: false })
+    const f2 = new LeafForm(refused.scope, SETTING_FIELDS)
+    f2.edit('panel.enabled', false)
+    refused.external(9)
+    await f2.save()
+    expect(refused.calls[0]!.rev).toBe(7)
+    await f2.save() // retry after the conflict: checked against the fresh revision, not the stale one
+    expect(refused.calls[1]!.rev).toBe(9)
+    expect(f2.shell()).toMatchObject({ failed: true, dirty: true })
+  })
+
+  it('is unavailable until served and read only without mutate', () => {
+    const form = new LeafForm({ getSnapshot: () => ({ status: 'loading' }), subscribe: () => () => {} }, SETTING_FIELDS)
+    expect(form.shell()).toMatchObject({ available: false, writable: false })
+  })
+})
+
+describe('settings page', () => {
+  const h = React.createElement
+  const P = {
+    SettingsForm: (p: { state: { available: boolean }; children: unknown }) => h('form', { 'data-available': String(p.state.available) }, p.children as never),
+    SettingsValueField: (p: { label: string; text: string; overridden: boolean }) => h('input', { 'data-label': p.label, defaultValue: p.text, 'data-overridden': String(p.overridden) }),
+    // Like the Host's: a button with only an aria-label, no text of its own.
+    Switch: (p: { label: string; checked: boolean; describedBy?: string }) => h('button', { role: 'switch', 'aria-label': p.label, 'aria-checked': String(p.checked), 'aria-describedby': p.describedBy }),
+  }
+
+  it('renders every group and control with labels, choices and the changed badge', () => {
+    const { scope } = fakeScope({ prices: { litellm: { enabled: true } } })
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    let html = ''
+    let summary = ''
+    try {
+      html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form }))
+      summary = renderToStaticMarkup(h(SwarmSettingsPage as never, { view: 'summary', getSwarmSettings: () => form }))
+    } finally { g.document = saved }
+    expect(html).toContain('data-available="true"')
+    expect(html.match(/data-settings-group=/g)).toHaveLength(SETTING_GROUPS.length)
+    expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
+    expect(html).toContain('在线价格（LiteLLM 价格表）')
+    // The switch's name is visible text, not only its aria-label, and its hint is linked.
+    expect(html).toMatch(/aria-label="在线价格（LiteLLM 价格表）"[^>]*aria-describedby="dsh-swarm-setting-prices-litellm-enabled-hint"[^>]*><\/button><span[^>]*>在线价格（LiteLLM 价格表）<\/span>/)
+    expect(html).toContain('id="dsh-swarm-setting-prices-litellm-enabled-hint"')
+    expect(html).toContain('<option value="queue-then-downgrade"')
+    expect(html).toMatch(/data-setting="prices\.litellm\.enabled"[\s\S]*?已改/)
+    expect(summary).toContain('委派策略')
+  })
+
+  it('registers the Plugins row page and a Settings section while the namespace is served', () => {
+    const entries: Array<{ options: Record<string, unknown>; disposed: boolean }> = []
+    const effects: Array<() => void> = []
+    let withdraw = () => {}
+    const { scope } = fakeScope({})
+    const ctx = {
+      slots: {
+        inject: (_n: string, register: () => () => void) => register(),
+        register: (options: Record<string, unknown>) => { const e = { options, disposed: false }; entries.push(e); return () => { e.disposed = true } },
+      },
+      configForms: { whileServed: (ns: readonly string[], register: () => () => void) => { expect(ns).toEqual(['dsh-swarm']); withdraw = register(); return () => withdraw() }, get: () => scope },
+      effect: (fn: () => () => void) => { effects.push(fn()) },
+    }
+    mountSettings(ctx as never, React as never, P)
+    expect(entries.map(e => e.options.name).sort()).toEqual(['plugins.row.config', 'settings.section'])
+    expect(entries.find(e => e.options.name === 'plugins.row.config')!.options.key).toBe(ROW_KEY)
+    const section = entries.find(e => e.options.name === 'settings.section')!
+    expect(section.options.id).toBe('dsh-swarm')
+    expect(typeof (section.options.inject as () => { getSwarmSettings: unknown })().getSwarmSettings).toBe('function')
+    withdraw()
+    expect(entries.every(e => e.disposed)).toBe(true)
+    for (const off of effects) off()
+  })
+})
+
+describe('cache location', () => {
+  it('defaults under $DSH_HOME/.dsh-swarm and expands it, falling back to ~/.dsh', () => {
+    const cfg = resolved() as { prices: { litellm: { cacheFile: string } }; leaderboards: { livebench: { cacheFile: string } } }
+    expect(cfg.prices.litellm.cacheFile).toBe('$DSH_HOME/.dsh-swarm/cache/litellm-prices.json')
+    expect(cfg.leaderboards.livebench.cacheFile).toBe('$DSH_HOME/.dsh-swarm/cache/livebench.json')
+    const saved = process.env.DSH_HOME
+    try {
+      process.env.DSH_HOME = join('D:', 'dsh', 'data')
+      expect(Ledger.expand('$DSH_HOME/.dsh-swarm/cache/x.json')).toBe(join('D:', 'dsh', 'data') + '/.dsh-swarm/cache/x.json')
+      expect(Ledger.expand('${DSH_HOME}/a')).toBe(join('D:', 'dsh', 'data') + '/a')
+      expect(Ledger.expand('$DSH_HOMEX/a')).toBe('$DSH_HOMEX/a')
+      delete process.env.DSH_HOME
+      expect(Ledger.expand('$DSH_HOME/a')).toBe(join(homedir(), '.dsh') + '/a')
+    } finally {
+      if (saved === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = saved
+    }
+  })
+})

@@ -204,8 +204,9 @@ export function cacheAgeDays(cached: CachedSnapshot, now: number = Date.now()): 
  * `refresh`:
  * - `true`: fetch, fall back to the cache on any failure;
  * - `false`: read the cache only;
- * - `'if-stale'`: read the cache; when it is older than `maxAgeDays` (> 0), fetch once and fall back to the old
- *   cache on failure. A missing cache is not stale: nothing is fetched (manual semantics stay).
+ * - `'if-stale'`: read the cache; when there is none yet, or it is older than `maxAgeDays` (> 0), fetch once
+ *   and fall back to the old cache on failure. Callers pass it only for an enabled source, which is the
+ *   consent to fetch, so a first start does not wait for a manual refresh.
  */
 export async function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterContext, options: Record<string, unknown>, cacheFile: string, refresh: boolean | 'if-stale', staleness: { maxAgeDays?: number; now?: number } = {}): Promise<LoadSnapshotResult> {
   const warnings: string[] = []
@@ -219,10 +220,12 @@ export async function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCont
     const age = cached && max > 0 ? cacheAgeDays(cached, staleness.now) : undefined
     if (age !== undefined && age > max) staleDays = Math.round(age * 10) / 10
   }
-  const fetchNow = refresh === true || staleDays !== undefined
+  const firstFetch = refresh === 'if-stale' && !cached
+  const fetchNow = refresh === true || staleDays !== undefined || firstFetch
   let refreshFailed = false
   if (fetchNow) {
     if (staleDays !== undefined) warnings.push(`${adapter.title} 缓存已有 ${staleDays} 天（超过 maxAgeDays=${staleness.maxAgeDays}），自动重新拉取。`)
+    if (firstFetch) warnings.push(`${adapter.title} 还没有本地缓存，首次自动拉取。`)
     try {
       const snapshot = await adapter.fetchSnapshot(ctx, options)
       if (snapshot.rows.length === 0) throw new Error('榜单为空')

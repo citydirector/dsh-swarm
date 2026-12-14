@@ -116,7 +116,15 @@ export class Ledger {
   private writing: Promise<void> = Promise.resolve()
   constructor(private readonly file: string, private readonly keep: number, private readonly warn: (msg: string) => void = () => {}, private readonly onAdd: (record: LedgerRecord) => void = () => {}) {}
 
-  static expand(path: string): string { return path.startsWith('~/') || path === '~' ? homedir() + path.slice(1) : path }
+  /**
+   * `~/…` → user home; `$DSH_HOME/…` → the DSH data directory (`DSH_HOME`, which the Host sets for its
+   * process; `~/.dsh` when unset, the same fallback other DSH plugins use).
+   */
+  static expand(path: string): string {
+    const m = /^\$\{?DSH_HOME\}?(?=$|[\\/])/.exec(path)
+    if (m) return (process.env.DSH_HOME || join(homedir(), '.dsh')) + path.slice(m[0].length)
+    return path.startsWith('~/') || path === '~' ? homedir() + path.slice(1) : path
+  }
 
   /** `~/…` → home; absolute stays; relative → against `cwd` (the tree root agent's working directory), else process.cwd(). */
   static resolvePath(path: string, cwd?: string): string {

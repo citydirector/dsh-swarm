@@ -74,6 +74,10 @@ export declare class Ledger {
     readonly records: LedgerRecord[];
     private writing;
     constructor(file: string, keep: number, warn?: (msg: string) => void, onAdd?: (record: LedgerRecord) => void);
+    /**
+     * `~/…` → user home; `$DSH_HOME/…` → the DSH data directory (`DSH_HOME`, which the Host sets for its
+     * process; `~/.dsh` when unset, the same fallback other DSH plugins use).
+     */
     static expand(path: string): string;
     /** `~/…` → home; absolute stays; relative → against `cwd` (the tree root agent's working directory), else process.cwd(). */
     static resolvePath(path: string, cwd?: string): string;

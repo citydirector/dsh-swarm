@@ -1,0 +1,167 @@
+/**
+ * The dsh-swarm settings page: every switch and choice of the plugin row's
+ * config, grouped, with the label and a one-line explanation in the page
+ * language. The Host does not build forms from a plugin's Config, so the page
+ * registers itself like other plugins do: under the Plugins page's
+ * `plugins.row.config` slot (key `<package>#<row id>`) and as a
+ * `settings.section`, both while the Host serves the row's settings namespace.
+ *
+ * Controls come from @deepseek-ai/dsh-client-ui-primitives (declared in
+ * package.json `dsh.client.inject`), required only when the page mounts, so
+ * the swarm tab keeps working without it. Edits are staged by LeafForm and
+ * saved with one revision-fenced write of the changed leaves only.
+ */
+import { SETTING_FIELDS, SETTING_GROUPS } from '../src/settings-fields.ts'
+import type { SettingField } from '../src/settings-fields.ts'
+import { LeafForm } from './settings-model.ts'
+import type { Scope } from './settings-model.ts'
+
+type Child = unknown
+export interface SettingsReact {
+  createElement(type: unknown, props?: Record<string, unknown> | null, ...children: Child[]): unknown
+  useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, get: () => T, server?: () => T): T
+}
+/** The controls the page uses from the Host's UI primitives. */
+export interface Primitives {
+  SettingsForm: unknown
+  SettingsValueField: unknown
+  Switch: unknown
+  Button?: unknown
+}
+
+export type Lang = 'zh' | 'en'
+export const SETTINGS_NAMESPACE = 'dsh-swarm'
+export const ROW_KEY = 'dsh-swarm#dsh-swarm'
+
+export const SETTINGS_COPY = {
+  zh: {
+    nav: '委派与模型分档',
+    summary: '委派策略、档位、思考强度、在线价格与 LiveBench 的开关',
+    intro: '这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。',
+    overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：要一个对象，值是字符串数组',
+    form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
+  },
+  en: {
+    nav: 'Delegation (swarm)',
+    summary: 'Switches for delegation, tiers, effort, online prices and LiveBench',
+    intro: 'Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.',
+    overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: an object whose values are string arrays',
+    form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
+  },
+} as const
+
+export function pageLang(): Lang {
+  const doc = (globalThis as { document?: { documentElement?: { lang?: string } } }).document
+  return (doc?.documentElement?.lang ?? '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
+}
+
+const S = {
+  intro: { fontSize: 13, opacity: 0.75, margin: '0 0 8px' },
+  group: { margin: '16px 0 6px', fontSize: 14, fontWeight: 600 },
+  row: { padding: '8px 0', borderBottom: '1px solid var(--border-subtle, rgba(127,127,127,.18))' },
+  head: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  label: { fontSize: 13 },
+  hint: { fontSize: 12, opacity: 0.7, marginTop: 4 },
+  badge: { fontSize: 11, opacity: 0.8, padding: '0 6px', borderRadius: 4, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))' },
+  link: { fontSize: 12, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-link, #3b82f6)' },
+  select: { fontSize: 13, padding: '2px 6px', borderRadius: 6, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))', background: 'transparent', color: 'inherit' },
+  textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: 12, padding: 6, borderRadius: 6, border: '1px solid var(--border-subtle, rgba(127,127,127,.35))', background: 'transparent', color: 'inherit', boxSizing: 'border-box', resize: 'vertical' },
+  warn: { fontSize: 12, color: 'var(--text-warning, #b26a00)', marginTop: 4 },
+} as const
+
+export interface PageProps { view?: string; getSwarmSettings(): LeafForm }
+
+export function createSettingsPage(React: SettingsReact, P: Primitives) {
+  const h = React.createElement
+
+  function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean): unknown {
+    const t = SETTINGS_COPY[l]
+    const key = f.path.join('.')
+    const v = form.view(key)
+    const [label, hint] = f[l]
+    const id = 'dsh-swarm-setting-' + key.replace(/\./g, '-')
+    if (f.kind === 'number') {
+      return h('div', { key, style: S.row, 'data-setting': key },
+        h(P.SettingsValueField, { id, label, hint, numeric: true, text: v.text, overridden: v.overridden, invalid: v.invalid, disabled,
+          resetLabel: t.reset, overriddenLabel: t.overridden, invalidLabel: t.invalidNumber,
+          onReset: () => form.reset(key), onEdit: (text: string) => form.edit(key, text) }))
+    }
+    const extras = [
+      v.overridden ? h('span', { key: 'b', style: S.badge }, t.overridden) : null,
+      v.overridden && !disabled ? h('button', { key: 'r', type: 'button', style: S.link, onClick: () => form.reset(key) }, t.reset) : null,
+    ]
+    let input: unknown
+    if (f.kind === 'boolean') {
+      // The Host Switch is a bare button with an aria-label; the visible name sits beside it.
+      input = h('span', { style: S.head },
+        h(P.Switch, { label, checked: v.value === true, disabled, describedBy: id + '-hint', onChange: (value: boolean) => form.edit(key, value) }),
+        h('span', { style: S.label }, label))
+    } else if (f.kind === 'enum') {
+      input = h('label', { style: { ...S.head, ...S.label }, htmlFor: id }, label,
+        h('select', { id, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) },
+          ...(f.options ?? []).map(o => h('option', { key: o, value: o }, o))))
+    } else {
+      input = h('label', { style: S.label, htmlFor: id }, label)
+    }
+    return h('div', { key, style: S.row, 'data-setting': key },
+      h('div', { style: S.head }, input, ...extras),
+      f.kind === 'json' ? h('textarea', { id, style: S.textarea, value: v.text, disabled, spellCheck: false, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) }) : null,
+      f.kind === 'json' && v.invalid ? h('div', { style: S.warn }, t.invalidJson) : null,
+      h('div', { id: id + '-hint', style: S.hint }, hint))
+  }
+
+  function SwarmSettingsPage(props: PageProps): unknown {
+    const l = pageLang()
+    const t = SETTINGS_COPY[l]
+    const form = props.getSwarmSettings()
+    // Hooks first, so the summary view and the page call the same hooks in the same order.
+    React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion)
+    if (props.view === 'summary') return t.summary
+    const shell = form.shell()
+    const disabled = !shell.writable || shell.saving
+    const body = [
+      h('p', { key: 'intro', style: S.intro }, t.intro),
+      ...SETTING_GROUPS.map(g => h('section', { key: g.id, 'data-settings-group': g.id },
+        h('h4', { style: S.group }, l === 'zh' ? g.zh : g.en),
+        ...g.fields.map(f => control(form, f, l, disabled)))),
+    ]
+    return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
+  }
+
+  return { SwarmSettingsPage }
+}
+
+export interface SettingsSlots {
+  inject(name: string, register: () => () => void): () => void
+  register(options: Record<string, unknown>, component: unknown): () => void
+}
+export interface SettingsContext {
+  slots: SettingsSlots
+  configForms: { whileServed(ns: readonly string[], register: () => () => void): () => void; get(ns: string): Scope }
+  effect(fn: () => () => void, label?: string): void
+}
+
+/** Mount the page while the Host serves the namespace; re-register when the page language changes (labels are held by the entry). */
+export function mountSettings(ctx: SettingsContext, React: SettingsReact, P: Primitives): void {
+  const { SwarmSettingsPage } = createSettingsPage(React, P)
+  const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS)
+  const inject = () => ({ getSwarmSettings: () => form })
+  ctx.effect(() => () => form.dispose(), 'dsh-swarm.settings-form')
+  ctx.effect(() => {
+    let dispose = () => {}
+    const register = () => {
+      dispose()
+      dispose = ctx.configForms.whileServed([SETTINGS_NAMESPACE], () => {
+        const section = ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'dsh-swarm', order: 47, label: () => SETTINGS_COPY[pageLang()].nav, inject }, SwarmSettingsPage))
+        const row = ctx.slots.inject('plugins.row.config', () => ctx.slots.register({ name: 'plugins.row.config', key: ROW_KEY, inject }, SwarmSettingsPage))
+        return () => { row(); section() }
+      })
+    }
+    register()
+    const MO = (globalThis as { MutationObserver?: new (cb: () => void) => { observe(t: unknown, o: unknown): void; disconnect(): void } }).MutationObserver
+    const doc = (globalThis as { document?: { documentElement?: unknown } }).document
+    const observer = MO && doc?.documentElement ? new MO(register) : undefined
+    observer?.observe(doc!.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    return () => { observer?.disconnect(); dispose() }
+  }, 'dsh-swarm.settings-page')
+}

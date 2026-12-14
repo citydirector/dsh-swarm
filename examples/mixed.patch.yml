@@ -114,7 +114,7 @@
       livebench:
         enabled: true
         refresh: manual
-        maxAgeDays: 7                           # 启动时缓存超过 7 天就自动重拉一次（失败继续用旧缓存）；0 = 永不过期
+        maxAgeDays: 7                           # 启动时没有缓存、或缓存超过 7 天，就自动拉一次（失败继续用旧缓存）；0 = 缓存永不过期
         generation: v2
         # 档案 id → LiveBench 表里的模型行名。没写别名时先按 route.model 完全同名匹配，
         # 再按名字片段匹配（match: segment，默认）：片段外多余部分最少的那一行唯一时才采用。

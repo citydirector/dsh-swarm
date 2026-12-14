@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
       var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
       var __getOwnPropNames = Object.getOwnPropertyNames;
       var __hasOwnProp = Object.prototype.hasOwnProperty;
+      var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
       var __export = (target, all) => {
         for (var name in all)
           __defProp(target, name, { get: all[name], enumerable: true });
@@ -21,6 +22,7 @@ window.__ModuleLoader__.load({
         return to;
       };
       var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+      var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
     
       // client-src/index.ts
       var index_exports = {};
@@ -139,6 +141,1042 @@ window.__ModuleLoader__.load({
         };
       }
     
+      // src/settings-fields.ts
+      var SETTING_GROUPS = [
+        {
+          id: "general",
+          zh: "总开关",
+          en: "General",
+          fields: [
+            {
+              path: [
+                "enabled"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "启用 dsh-swarm",
+                "关闭后不注入委派策略、不注册 swarm_delegate。"
+              ],
+              en: [
+                "Enable dsh-swarm",
+                "Off: no delegation policy and no swarm_delegate tool."
+              ]
+            },
+            {
+              path: [
+                "rootPolicy"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "给根代理注入委派策略",
+                "让主代理知道什么时候拆分、派给哪一档。"
+              ],
+              en: [
+                "Delegation policy for root agents",
+                "Tells the lead when to split work and which tier to use."
+              ]
+            },
+            {
+              path: [
+                "depthContext"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "注入深度与档位占用",
+                "每次请求附上当前深度、各档占用和价格时段。"
+              ],
+              en: [
+                "Depth and occupancy context",
+                "Adds depth, tier occupancy and price periods to every request."
+              ]
+            },
+            {
+              path: [
+                "language"
+              ],
+              kind: "enum",
+              default: "zh",
+              options: [
+                "zh",
+                "en"
+              ],
+              zh: [
+                "提示语言",
+                "注入提示用的语言。"
+              ],
+              en: [
+                "Prompt language",
+                "Language of the injected prompt text."
+              ]
+            }
+          ]
+        },
+        {
+          id: "guard",
+          zh: "原生 subagent 守卫",
+          en: "Native subagent guard",
+          fields: [
+            {
+              path: [
+                "nativeSubagent"
+              ],
+              kind: "enum",
+              default: "warn",
+              options: [
+                "warn",
+                "guard",
+                "allow"
+              ],
+              zh: [
+                "原生 subagent 调用",
+                "warn 放行并提醒；guard 拦截；allow 不管。"
+              ],
+              en: [
+                "Native subagent calls",
+                "warn: allow and remind; guard: deny; allow: ignore."
+              ]
+            },
+            {
+              path: [
+                "denyInheritedStrong"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "继承 strong 模型时提醒或拦截",
+                "不写模型的原生调用会继承父级模型；父级是 strong 档时按上一项处理。"
+              ],
+              en: [
+                "Inherited strong model",
+                "A native call without a model inherits the parent's; when that is strong, warn or deny as above."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "nativeInheritedHigh"
+              ],
+              kind: "enum",
+              default: "allow",
+              options: [
+                "allow",
+                "deny",
+                "deny-when-full"
+              ],
+              zh: [
+                "继承高强度时",
+                "原生调用继承父级的高思考强度时：allow 放行；deny 拒绝；deny-when-full 高强度名额满时拒绝。"
+              ],
+              en: [
+                "Inherited high effort",
+                "allow; deny; deny-when-full (only when high-effort slots are full)."
+              ]
+            }
+          ]
+        },
+        {
+          id: "routing",
+          zh: "选路与档位",
+          en: "Routing and tiers",
+          fields: [
+            {
+              path: [
+                "selection",
+                "onTierFull"
+              ],
+              kind: "enum",
+              default: "queue-then-downgrade",
+              options: [
+                "queue-then-downgrade",
+                "downgrade",
+                "queue",
+                "reject"
+              ],
+              zh: [
+                "档位满额时",
+                "先排队再降档、立即降档、只排队，或拒绝。"
+              ],
+              en: [
+                "When a tier is full",
+                "Queue then downgrade, downgrade, queue only, or reject."
+              ]
+            },
+            {
+              path: [
+                "tiers",
+                "cheap",
+                "maxConcurrent"
+              ],
+              kind: "number",
+              default: 6,
+              zh: [
+                "cheap 档并发上限",
+                "同时运行的 cheap 档子代理数。"
+              ],
+              en: [
+                "cheap tier limit",
+                "Concurrent cheap-tier children."
+              ]
+            },
+            {
+              path: [
+                "tiers",
+                "standard",
+                "maxConcurrent"
+              ],
+              kind: "number",
+              default: 4,
+              zh: [
+                "standard 档并发上限",
+                "同时运行的 standard 档子代理数。"
+              ],
+              en: [
+                "standard tier limit",
+                "Concurrent standard-tier children."
+              ]
+            },
+            {
+              path: [
+                "tiers",
+                "strong",
+                "maxConcurrent"
+              ],
+              kind: "number",
+              default: 2,
+              zh: [
+                "strong 档并发上限",
+                "同时运行的 strong 档子代理数。"
+              ],
+              en: [
+                "strong tier limit",
+                "Concurrent strong-tier children."
+              ]
+            },
+            {
+              path: [
+                "queue",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "启用排队",
+                "关闭后档位满额时直接降档。"
+              ],
+              en: [
+                "Queueing",
+                "Off: a full tier downgrades at once."
+              ]
+            },
+            {
+              path: [
+                "health",
+                "autoRetry"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "供应商失败时自动改派",
+                "子代理因供应商故障结束时，换一个档案重试。"
+              ],
+              en: [
+                "Retry on provider failure",
+                "Re-dispatch to another profile when a provider fails."
+              ]
+            }
+          ]
+        },
+        {
+          id: "effort",
+          zh: "思考强度",
+          en: "Reasoning effort",
+          fields: [
+            {
+              path: [
+                "effort",
+                "deriveFromPrice"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "按价格推算强度成本",
+                "有价格的档案按输出价推算各强度的成本系数。"
+              ],
+              en: [
+                "Effort cost from price",
+                "Derive effort cost factors from the output price when known."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "costTierAccounting"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "按有效成本占档位",
+                "便宜模型开高强度时，按有效成本占更高一档的名额。"
+              ],
+              en: [
+                "Count tiers by effective cost",
+                "A cheap model at high effort takes a slot of the tier its cost reaches."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "childNotAboveParent"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "子代理强度不高于父级",
+                "下级的思考强度不超过派它的代理。"
+              ],
+              en: [
+                "Child not above parent",
+                "A child's effort never exceeds its parent's."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "parentCapAppliesToRoot"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "根代理也受上一条限制",
+                "打开后根代理的直接下级也不能高于根代理的强度。"
+              ],
+              en: [
+                "Cap applies to root",
+                "Also cap the root agent's direct children."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "onHighFull"
+              ],
+              kind: "enum",
+              default: "lower",
+              options: [
+                "lower",
+                "queue",
+                "reject"
+              ],
+              zh: [
+                "高强度名额满时",
+                "lower 先降强度；queue 排队；reject 拒绝。"
+              ],
+              en: [
+                "When high-effort slots are full",
+                "lower, queue or reject."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "tieBreak"
+              ],
+              kind: "enum",
+              default: "down",
+              options: [
+                "down",
+                "up"
+              ],
+              zh: [
+                "强度就近映射平局时",
+                "档案不支持所填强度时，两边一样近取低一档（down）或高一档（up）。"
+              ],
+              en: [
+                "Effort tie-break",
+                "When the asked effort is unsupported and two are equally near: down or up."
+              ]
+            },
+            {
+              path: [
+                "effort",
+                "highConcurrency"
+              ],
+              kind: "number",
+              default: 3,
+              zh: [
+                "高强度子代理上限",
+                "同一棵树里同时运行的高强度子代理数，0 表示不限。"
+              ],
+              en: [
+                "High-effort children",
+                "Concurrent high-effort children per tree; 0 = unlimited."
+              ]
+            }
+          ]
+        },
+        {
+          id: "prices",
+          zh: "价格与榜单",
+          en: "Prices and leaderboards",
+          fields: [
+            {
+              path: [
+                "prices",
+                "litellm",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "在线价格（LiteLLM 价格表）",
+                "给没有手写价格的档案定价、定档，含峰谷时段。会联网。"
+              ],
+              en: [
+                "Online prices (LiteLLM table)",
+                "Prices and tiers for profiles without a written price, off-peak windows included. Uses the network."
+              ]
+            },
+            {
+              path: [
+                "prices",
+                "litellm",
+                "refresh"
+              ],
+              kind: "enum",
+              default: "manual",
+              options: [
+                "manual",
+                "startup"
+              ],
+              zh: [
+                "价格拉取时机",
+                "manual：没有缓存或缓存过期时拉；startup：每次启动都拉。"
+              ],
+              en: [
+                "When to fetch prices",
+                "manual: when missing or stale; startup: on every start."
+              ]
+            },
+            {
+              path: [
+                "prices",
+                "litellm",
+                "match"
+              ],
+              kind: "enum",
+              default: "segment",
+              options: [
+                "segment",
+                "exact"
+              ],
+              zh: [
+                "价格表名字匹配",
+                "segment 还接受名字片段唯一最贴近的一行；exact 只认同名。"
+              ],
+              en: [
+                "Price name matching",
+                "segment also accepts the unique closest segment match; exact: same name only."
+              ]
+            },
+            {
+              path: [
+                "prices",
+                "litellm",
+                "aliases"
+              ],
+              kind: "json",
+              default: {},
+              zh: [
+                "价格表别名",
+                '档案 id → 价格表里的键，JSON 对象，例如 {"group-deepseek-v4.1-flash": ["deepseek/deepseek-flash"]}。'
+              ],
+              en: [
+                "Price table aliases",
+                "Profile id → table keys, as a JSON object."
+              ]
+            },
+            {
+              path: [
+                "prices",
+                "notice",
+                "leadMinutes"
+              ],
+              kind: "number",
+              default: 15,
+              zh: [
+                "切换前提醒（分钟）",
+                "峰谷切换前这么多分钟起，在运行时上下文提醒主代理重新比对。"
+              ],
+              en: [
+                "Notice before a switch (min)",
+                "Warn the lead this many minutes before a price switch."
+              ]
+            },
+            {
+              path: [
+                "prices",
+                "notice",
+                "afterMinutes"
+              ],
+              kind: "number",
+              default: 30,
+              zh: [
+                "切换后提醒（分钟）",
+                "切换后这么多分钟内，提醒此前看到的成本已过时。"
+              ],
+              en: [
+                "Notice after a switch (min)",
+                "Flag stale costs for this many minutes after a switch."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "LiveBench 能力分",
+                "用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
+              ],
+              en: [
+                "LiveBench scores",
+                "Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "refresh"
+              ],
+              kind: "enum",
+              default: "manual",
+              options: [
+                "manual",
+                "startup"
+              ],
+              zh: [
+                "LiveBench 拉取时机",
+                "manual：没有缓存或缓存过期时拉；startup：每次启动都拉。"
+              ],
+              en: [
+                "When to fetch LiveBench",
+                "manual: when missing or stale; startup: on every start."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "generation"
+              ],
+              kind: "enum",
+              default: "v2",
+              options: [
+                "v2",
+                "v1"
+              ],
+              zh: [
+                "LiveBench 版本",
+                "v2 是当前的 LiveBench 2.0；v1 是已冻结的 1.0。"
+              ],
+              en: [
+                "LiveBench generation",
+                "v2: LiveBench 2.0 (current); v1: frozen 1.0."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "match"
+              ],
+              kind: "enum",
+              default: "segment",
+              options: [
+                "segment",
+                "exact"
+              ],
+              zh: [
+                "LiveBench 名字匹配",
+                "segment 还接受名字片段唯一最贴近的一行；exact 只认同名。"
+              ],
+              en: [
+                "LiveBench name matching",
+                "segment or exact, as for prices."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "fillPrice"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "用 LiveBench 补价格",
+                "档案没有任何价格时，用 LiveBench 的固定价补上。"
+              ],
+              en: [
+                "Price from LiveBench",
+                "Use LiveBench's fixed price when a profile has none."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "livebench",
+                "aliases"
+              ],
+              kind: "json",
+              default: {},
+              zh: [
+                "LiveBench 别名",
+                "档案 id → LiveBench 里的模型名，JSON 对象。"
+              ],
+              en: [
+                "LiveBench aliases",
+                "Profile id → LiveBench model names, as a JSON object."
+              ]
+            },
+            {
+              path: [
+                "catalogAutofill"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "从 DSH 模型目录补全",
+                "补上下文窗口、是否支持看图、可选思考强度。"
+              ],
+              en: [
+                "Fill from the DSH catalog",
+                "Context window, vision and supported efforts."
+              ]
+            }
+          ]
+        },
+        {
+          id: "more",
+          zh: "隔离与面板",
+          en: "Isolation and panel",
+          fields: [
+            {
+              path: [
+                "isolation",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "git worktree 隔离",
+                "改代码的子任务在独立 worktree 里做，之后用 swarm_merge 串行合并。"
+              ],
+              en: [
+                "git worktree isolation",
+                "Code tasks work in their own worktree, merged later with swarm_merge."
+              ]
+            },
+            {
+              path: [
+                "isolation",
+                "commitDirty"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "合并前提交残留改动",
+                "合并前把子代理 worktree 里没提交的改动先提交。"
+              ],
+              en: [
+                "Commit leftovers before merge",
+                "Commit uncommitted worker changes before merging."
+              ]
+            },
+            {
+              path: [
+                "panel",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "会话里的 swarm 标签页",
+                "关闭后标签页隐藏；/swarm-status 不受影响。"
+              ],
+              en: [
+                "swarm tab in conversations",
+                "Off hides the tab; /swarm-status keeps working."
+              ]
+            }
+          ]
+        }
+      ];
+      var SETTING_FIELDS = SETTING_GROUPS.flatMap((g) => g.fields);
+    
+      // client-src/settings-model.ts
+      function getPath(obj, path) {
+        let cur = obj;
+        for (const k of path) {
+          if (cur === null || typeof cur !== "object") return void 0;
+          cur = cur[k];
+        }
+        return cur;
+      }
+      function hasPath(obj, path) {
+        let cur = obj;
+        for (const k of path) {
+          if (cur === null || typeof cur !== "object" || !Object.hasOwn(cur, k)) return false;
+          cur = cur[k];
+        }
+        return true;
+      }
+      var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      function formatValue(field, value) {
+        if (field.kind === "json") return value === void 0 ? "" : JSON.stringify(value, null, 2);
+        if (field.kind === "number") return typeof value === "number" ? String(value) : "";
+        if (field.kind === "boolean") return value === true ? "true" : "false";
+        return typeof value === "string" ? value : "";
+      }
+      function parseText(field, text) {
+        const t = text.trim();
+        switch (field.kind) {
+          case "boolean":
+            return t === "true" ? { value: true } : t === "false" ? { value: false } : void 0;
+          case "enum":
+            return field.options?.includes(t) ? { value: t } : void 0;
+          case "number": {
+            if (t === "") return "clear";
+            const n = Number(t);
+            return Number.isInteger(n) && n >= 0 ? { value: n } : void 0;
+          }
+          case "json": {
+            if (t === "") return "clear";
+            try {
+              const v = JSON.parse(t);
+              if (v === null || typeof v !== "object" || Array.isArray(v)) return void 0;
+              for (const x of Object.values(v)) if (!Array.isArray(x) || x.some((s) => typeof s !== "string")) return void 0;
+              return { value: v };
+            } catch {
+              return void 0;
+            }
+          }
+        }
+      }
+      var keyOf = (f) => f.path.join(".");
+      var LeafForm = class {
+        constructor(scope, fields) {
+          __publicField(this, "scope", scope);
+          __publicField(this, "staged", /* @__PURE__ */ new Map());
+          __publicField(this, "byKey");
+          __publicField(this, "listeners", /* @__PURE__ */ new Set());
+          __publicField(this, "off");
+          __publicField(this, "baselineRevision");
+          __publicField(this, "saving", false);
+          __publicField(this, "failed", false);
+          __publicField(this, "version", 0);
+          /** For React.useSyncExternalStore. */
+          __publicField(this, "subscribe", (listener) => {
+            this.listeners.add(listener);
+            return () => {
+              this.listeners.delete(listener);
+            };
+          });
+          __publicField(this, "getVersion", () => this.version);
+          this.byKey = new Map(fields.map((f) => [keyOf(f), f]));
+          this.off = scope.subscribe(() => this.bump());
+        }
+        snap() {
+          return this.scope.getSnapshot();
+        }
+        effective(f) {
+          const v = getPath(this.snap().value, f.path);
+          return v === void 0 ? f.default : v;
+        }
+        inherited(f) {
+          const v = getPath(this.snap().base, f.path);
+          return v === void 0 ? f.default : v;
+        }
+        stored(f) {
+          return hasPath(this.snap().user, f.path);
+        }
+        view(key) {
+          const f = this.field(key);
+          const s = this.staged.get(key);
+          if (!s) {
+            const value2 = this.effective(f);
+            return { value: value2, text: formatValue(f, value2), overridden: this.stored(f), invalid: false };
+          }
+          if (s.clear) {
+            const value2 = this.inherited(f);
+            return { value: value2, text: formatValue(f, value2), overridden: false, invalid: false };
+          }
+          const parsed = parseText(f, s.text);
+          const value = parsed === void 0 ? this.effective(f) : parsed === "clear" ? this.inherited(f) : parsed.value;
+          return { value, text: s.text, overridden: parsed !== void 0 && parsed !== "clear", invalid: parsed === void 0 };
+        }
+        /** Stage a value (booleans, enums) or draft text (numbers, json). */
+        edit(key, input) {
+          const f = this.field(key);
+          const text = typeof input === "string" && (f.kind === "number" || f.kind === "json") ? input : formatValue(f, input);
+          this.stage(key, { clear: false, text });
+        }
+        /** Stage an unset: the leaf re-inherits the default on save. */
+        reset(key) {
+          this.stage(key, { clear: true, text: "" });
+        }
+        /** The edits a save would send, in staging order; `undefined` entries block the save. */
+        plan() {
+          const out = [];
+          for (const [key, s] of this.staged) {
+            const f = this.field(key);
+            if (s.clear) {
+              if (this.stored(f)) out.push({ op: "unset", path: f.path });
+              continue;
+            }
+            const parsed = parseText(f, s.text);
+            if (parsed === void 0) {
+              out.push(void 0);
+              continue;
+            }
+            if (parsed === "clear") {
+              if (this.stored(f)) out.push({ op: "unset", path: f.path });
+              continue;
+            }
+            if (same(parsed.value, this.effective(f)) && !this.stored(f)) continue;
+            if (same(parsed.value, getPath(this.snap().user, f.path))) continue;
+            out.push({ op: "set", path: f.path, value: parsed.value });
+          }
+          return out;
+        }
+        shell() {
+          const snap = this.snap();
+          const plan = this.plan();
+          return {
+            available: snap.status === void 0 ? snap.value !== void 0 : snap.status === "ready",
+            writable: snap.writable === true && typeof this.scope.mutate === "function",
+            dirty: plan.length > 0,
+            invalid: plan.some((p) => p === void 0),
+            saving: this.saving,
+            failed: this.failed
+          };
+        }
+        async save() {
+          const plan = this.plan();
+          if (!plan.length || this.saving || plan.some((p) => p === void 0) || !this.scope.mutate || this.snap().writable !== true) return;
+          this.saving = true;
+          this.failed = false;
+          this.bump();
+          try {
+            const ok = await this.scope.mutate(plan, this.baselineRevision);
+            if (ok) {
+              this.staged.clear();
+              this.baselineRevision = void 0;
+            } else this.baselineRevision = this.snap().revision;
+            this.failed = !ok;
+          } catch {
+            this.failed = true;
+            this.baselineRevision = this.snap().revision;
+          } finally {
+            this.saving = false;
+            this.bump();
+          }
+        }
+        discard() {
+          if (!this.staged.size && !this.failed) return;
+          this.staged.clear();
+          this.baselineRevision = void 0;
+          this.failed = false;
+          this.bump();
+        }
+        dispose() {
+          this.off();
+          this.listeners.clear();
+        }
+        field(key) {
+          const f = this.byKey.get(key);
+          if (!f) throw new Error(`dsh-swarm settings: no field ${key}`);
+          return f;
+        }
+        stage(key, s) {
+          this.baselineRevision ?? (this.baselineRevision = this.snap().revision);
+          this.staged.set(key, s);
+          this.failed = false;
+          this.bump();
+        }
+        bump() {
+          this.version++;
+          for (const l of this.listeners) l();
+        }
+      };
+    
+      // client-src/settings.ts
+      var SETTINGS_NAMESPACE = "dsh-swarm";
+      var ROW_KEY = "dsh-swarm#dsh-swarm";
+      var SETTINGS_COPY = {
+        zh: {
+          nav: "委派与模型分档",
+          summary: "委派策略、档位、思考强度、在线价格与 LiveBench 的开关",
+          intro: "这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。",
+          overridden: "已改",
+          reset: "恢复默认",
+          invalidNumber: "请填非负整数",
+          invalidJson: "JSON 格式不对：要一个对象，值是字符串数组",
+          form: { unavailable: "配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）", readOnly: "配置只读", saveFailed: "保存没有生效，请检查输入后再试", saving: "保存中…", save: "保存" }
+        },
+        en: {
+          nav: "Delegation (swarm)",
+          summary: "Switches for delegation, tiers, effort, online prices and LiveBench",
+          intro: "Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.",
+          overridden: "Changed",
+          reset: "Reset",
+          invalidNumber: "Enter a whole number ≥ 0",
+          invalidJson: "Invalid JSON: an object whose values are string arrays",
+          form: { unavailable: "Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)", readOnly: "Read only", saveFailed: "The save did not land; check the values and try again", saving: "Saving…", save: "Save" }
+        }
+      };
+      function pageLang() {
+        const doc = globalThis.document;
+        return (doc?.documentElement?.lang ?? "").toLowerCase().startsWith("zh") ? "zh" : "en";
+      }
+      var S = {
+        intro: { fontSize: 13, opacity: 0.75, margin: "0 0 8px" },
+        group: { margin: "16px 0 6px", fontSize: 14, fontWeight: 600 },
+        row: { padding: "8px 0", borderBottom: "1px solid var(--border-subtle, rgba(127,127,127,.18))" },
+        head: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
+        label: { fontSize: 13 },
+        hint: { fontSize: 12, opacity: 0.7, marginTop: 4 },
+        badge: { fontSize: 11, opacity: 0.8, padding: "0 6px", borderRadius: 4, border: "1px solid var(--border-subtle, rgba(127,127,127,.35))" },
+        link: { fontSize: 12, background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--text-link, #3b82f6)" },
+        select: { fontSize: 13, padding: "2px 6px", borderRadius: 6, border: "1px solid var(--border-subtle, rgba(127,127,127,.35))", background: "transparent", color: "inherit" },
+        textarea: { width: "100%", minHeight: 72, fontFamily: "var(--font-mono, monospace)", fontSize: 12, padding: 6, borderRadius: 6, border: "1px solid var(--border-subtle, rgba(127,127,127,.35))", background: "transparent", color: "inherit", boxSizing: "border-box", resize: "vertical" },
+        warn: { fontSize: 12, color: "var(--text-warning, #b26a00)", marginTop: 4 }
+      };
+      function createSettingsPage(React, P) {
+        const h = React.createElement;
+        function control(form, f, l, disabled) {
+          const t = SETTINGS_COPY[l];
+          const key = f.path.join(".");
+          const v = form.view(key);
+          const [label, hint] = f[l];
+          const id = "dsh-swarm-setting-" + key.replace(/\./g, "-");
+          if (f.kind === "number") {
+            return h(
+              "div",
+              { key, style: S.row, "data-setting": key },
+              h(P.SettingsValueField, {
+                id,
+                label,
+                hint,
+                numeric: true,
+                text: v.text,
+                overridden: v.overridden,
+                invalid: v.invalid,
+                disabled,
+                resetLabel: t.reset,
+                overriddenLabel: t.overridden,
+                invalidLabel: t.invalidNumber,
+                onReset: () => form.reset(key),
+                onEdit: (text) => form.edit(key, text)
+              })
+            );
+          }
+          const extras = [
+            v.overridden ? h("span", { key: "b", style: S.badge }, t.overridden) : null,
+            v.overridden && !disabled ? h("button", { key: "r", type: "button", style: S.link, onClick: () => form.reset(key) }, t.reset) : null
+          ];
+          let input;
+          if (f.kind === "boolean") {
+            input = h(
+              "span",
+              { style: S.head },
+              h(P.Switch, { label, checked: v.value === true, disabled, describedBy: id + "-hint", onChange: (value) => form.edit(key, value) }),
+              h("span", { style: S.label }, label)
+            );
+          } else if (f.kind === "enum") {
+            input = h(
+              "label",
+              { style: { ...S.head, ...S.label }, htmlFor: id },
+              label,
+              h(
+                "select",
+                { id, style: S.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(key, e.target.value) },
+                ...(f.options ?? []).map((o) => h("option", { key: o, value: o }, o))
+              )
+            );
+          } else {
+            input = h("label", { style: S.label, htmlFor: id }, label);
+          }
+          return h(
+            "div",
+            { key, style: S.row, "data-setting": key },
+            h("div", { style: S.head }, input, ...extras),
+            f.kind === "json" ? h("textarea", { id, style: S.textarea, value: v.text, disabled, spellCheck: false, onChange: (e) => form.edit(key, e.target.value) }) : null,
+            f.kind === "json" && v.invalid ? h("div", { style: S.warn }, t.invalidJson) : null,
+            h("div", { id: id + "-hint", style: S.hint }, hint)
+          );
+        }
+        function SwarmSettingsPage(props) {
+          const l = pageLang();
+          const t = SETTINGS_COPY[l];
+          const form = props.getSwarmSettings();
+          React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion);
+          if (props.view === "summary") return t.summary;
+          const shell = form.shell();
+          const disabled = !shell.writable || shell.saving;
+          const body = [
+            h("p", { key: "intro", style: S.intro }, t.intro),
+            ...SETTING_GROUPS.map((g) => h(
+              "section",
+              { key: g.id, "data-settings-group": g.id },
+              h("h4", { style: S.group }, l === "zh" ? g.zh : g.en),
+              ...g.fields.map((f) => control(form, f, l, disabled))
+            ))
+          ];
+          return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => {
+            void form.save();
+          }, onDiscard: () => form.discard() }, ...body);
+        }
+        return { SwarmSettingsPage };
+      }
+      function mountSettings(ctx, React, P) {
+        const { SwarmSettingsPage } = createSettingsPage(React, P);
+        const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS);
+        const inject = () => ({ getSwarmSettings: () => form });
+        ctx.effect(() => () => form.dispose(), "dsh-swarm.settings-form");
+        ctx.effect(() => {
+          let dispose = () => {
+          };
+          const register = () => {
+            dispose();
+            dispose = ctx.configForms.whileServed([SETTINGS_NAMESPACE], () => {
+              const section = ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: "dsh-swarm", order: 47, label: () => SETTINGS_COPY[pageLang()].nav, inject }, SwarmSettingsPage));
+              const row = ctx.slots.inject("plugins.row.config", () => ctx.slots.register({ name: "plugins.row.config", key: ROW_KEY, inject }, SwarmSettingsPage));
+              return () => {
+                row();
+                section();
+              };
+            });
+          };
+          register();
+          const MO = globalThis.MutationObserver;
+          const doc = globalThis.document;
+          const observer = MO && doc?.documentElement ? new MO(register) : void 0;
+          observer?.observe(doc.documentElement, { attributes: true, attributeFilter: ["lang"] });
+          return () => {
+            observer?.disconnect();
+            dispose();
+          };
+        }, "dsh-swarm.settings-page");
+      }
+    
       // client-src/index.ts
       var NAMESPACE = "dsh-swarm";
       var VIEW_ID = "dsh-swarm";
@@ -255,6 +1293,20 @@ window.__ModuleLoader__.load({
                   sync();
                 };
               }), "dsh-swarm.tab-toggle");
+            }
+          });
+          ctx.plugin?.({
+            name: "dsh-swarm-settings",
+            inject: ["slots", "configForms"],
+            apply(child) {
+              let P;
+              try {
+                P = require2("@deepseek-ai/dsh-client-ui-primitives/client");
+              } catch {
+                return;
+              }
+              if (!P?.SettingsForm || !P.SettingsValueField || !P.Switch) return;
+              mountSettings(child, React, P);
             }
           });
         }

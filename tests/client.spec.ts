@@ -67,8 +67,10 @@ describe('client bundle (built client/index.js)', () => {
   it('is declared as a web client of this package', () => {
     expect(pkg.dsh.client?.platform).toBe('web')
     expect(pkg.exports['./client']).toBe('./client/index.js')
-    // Only modules the Host's client module table provides; nothing from @deepseek-ai needs an inject entry.
-    expect(readFileSync(bundle, 'utf8')).not.toMatch(/require2?\(["']@deepseek-ai\//)
+    // Only the UI primitives come from @deepseek-ai, declared in dsh.client.inject with the settings service.
+    const deps = readFileSync(bundle, 'utf8').match(/require\d?\(["']@deepseek-ai\/[^"']+/g) ?? []
+    expect([...new Set(deps.map(d => d.replace(/^require\d?\(["']/, '')))]).toEqual(['@deepseek-ai/dsh-client-ui-primitives/client'])
+    expect(pkg.dsh.client?.inject).toEqual(['@deepseek-ai/dsh-client-ui-settings', '@deepseek-ai/dsh-client-ui-primitives'])
   })
 
   it('registers under the package name, takes React from require and mounts the swarm tab', () => {
@@ -111,8 +113,9 @@ describe('client bundle (built client/index.js)', () => {
     const { registration } = load()
     const { ctx, entries, children } = fakeCtx()
     registration.factory(() => undefined).apply(ctx)
-    expect(children).toHaveLength(1)
+    expect(children.map(c => c.name)).toEqual(['dsh-swarm-panel-toggle', 'dsh-swarm-settings'])
     expect(children[0]!.inject).toEqual(['configForms'])
+    expect(children[1]!.inject).toEqual(['slots', 'configForms'])
     let value: { panel?: { enabled?: boolean } } = { panel: { enabled: false } }
     const listeners = new Set<() => void>()
     let withdraw: () => void = () => {}

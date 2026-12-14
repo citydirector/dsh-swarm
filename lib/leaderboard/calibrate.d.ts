@@ -61,8 +61,9 @@ export declare function cacheAgeDays(cached: CachedSnapshot, now?: number): numb
  * `refresh`:
  * - `true`: fetch, fall back to the cache on any failure;
  * - `false`: read the cache only;
- * - `'if-stale'`: read the cache; when it is older than `maxAgeDays` (> 0), fetch once and fall back to the old
- *   cache on failure. A missing cache is not stale: nothing is fetched (manual semantics stay).
+ * - `'if-stale'`: read the cache; when there is none yet, or it is older than `maxAgeDays` (> 0), fetch once
+ *   and fall back to the old cache on failure. Callers pass it only for an enabled source, which is the
+ *   consent to fetch, so a first start does not wait for a manual refresh.
  */
 export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterContext, options: Record<string, unknown>, cacheFile: string, refresh: boolean | 'if-stale', staleness?: {
     maxAgeDays?: number;
