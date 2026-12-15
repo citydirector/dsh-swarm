@@ -14,6 +14,7 @@
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import type { SettingField } from '../src/settings-fields.ts'
 import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
+import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 
@@ -22,10 +23,9 @@ export interface SettingsReact {
   createElement(type: unknown, props?: Record<string, unknown> | null, ...children: Child[]): unknown
   useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, get: () => T, server?: () => T): T
 }
-/** The controls the page uses from the Host's UI primitives. */
+/** The controls the page uses from the Host's UI primitives. Text inputs are drawn here so their type follows the content font size. */
 export interface Primitives {
   SettingsForm: unknown
-  SettingsValueField: unknown
   Switch: unknown
   Button?: unknown
 }
@@ -42,7 +42,7 @@ export const SETTINGS_COPY = {
     summary: '委派策略、档位、思考强度、在线价格与 LiveBench 的开关',
     intro: '这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。',
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：要一个对象，值是字符串数组',
-    more: '说明与建议', advice: '建议：',
+    more: '说明与建议',
     form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
   },
   en: {
@@ -50,7 +50,7 @@ export const SETTINGS_COPY = {
     summary: 'Switches for delegation, tiers, effort, online prices and LiveBench',
     intro: 'Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.',
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: an object whose values are string arrays',
-    more: 'Details and advice', advice: 'Advice: ',
+    more: 'Details and advice',
     form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
   },
 } as const
@@ -78,23 +78,53 @@ const C = {
   warn: 'var(--dsw-alias-state-warn-label, #b26a00)',
 } as const
 
+/**
+ * Type sizes follow the Host's conversation font size (`--dsh-content-font-size`, set on <body> from
+ * Settings → General), so the page reads at the size the user chose. The secondary size is the Host's
+ * own derived token (one or two pixels smaller, never below 13px). Fallbacks are the Host defaults.
+ */
+export const F = {
+  body: 'var(--dsh-content-font-size, 14px)',
+  small: 'var(--dsh-content-font-size-secondary, 13px)',
+  tiny: 'calc(var(--dsh-content-font-size-secondary, 13px) - 1px)',
+  title: 'calc(var(--dsh-content-font-size, 14px) + 1px)',
+  code: 'var(--dsh-code-font-size, 12px)',
+} as const
+
 const S = {
-  intro: { fontSize: 13, color: C.secondary, margin: '0 0 8px' },
-  group: { margin: '16px 0 6px', fontSize: 14, fontWeight: 600 },
+  intro: { fontSize: F.small, color: C.secondary, margin: '0 0 8px', lineHeight: 1.6 },
+  group: { margin: '16px 0 6px', fontSize: F.title, fontWeight: 600 },
   row: { padding: '8px 0', borderBottom: `1px solid ${C.border1}` },
   head: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  label: { fontSize: 13 },
-  hint: { fontSize: 12, color: C.tertiary, marginTop: 4 },
-  badge: { fontSize: 11, color: C.secondary, padding: '0 6px', borderRadius: 4, border: `1px solid ${C.border2}` },
-  link: { fontSize: 12, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.link },
-  select: { fontSize: 13, padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText },
+  label: { fontSize: F.body },
+  hint: { fontSize: F.small, color: C.tertiary, marginTop: 4, lineHeight: 1.5 },
+  badge: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', borderRadius: 4, border: `1px solid ${C.border2}` },
+  link: { fontSize: F.small, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.link },
+  select: { fontSize: F.body, padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText },
   option: { background: C.field, color: C.fieldText },
-  textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: 12, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box', resize: 'vertical' },
-  warn: { fontSize: 12, color: C.warn, marginTop: 4 },
-  more: { marginTop: 4, fontSize: 12, color: C.secondary },
+  number: { fontSize: F.body, width: '6em', padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box' },
+  textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box', resize: 'vertical' },
+  warn: { fontSize: F.small, color: C.warn, marginTop: 4 },
+  more: { marginTop: 4, fontSize: F.small, color: C.secondary },
   summary: { cursor: 'pointer', color: C.link, width: 'fit-content' },
-  para: { margin: '4px 0 0', lineHeight: 1.6 },
 } as const
+
+/**
+ * The details are drawn as a tree, like the output of `tree`: each line hangs off a vertical rule with a
+ * short connector, the last child's rule stops at its own line, and wrapped lines stay indented under
+ * their text. Pseudo-elements cannot be inline styles, so the rules live in one scoped stylesheet
+ * rendered with the page and removed with it.
+ */
+export const TREE_CLASS = 'dsh-swarm-tree'
+const TREE_CSS = [
+  `.${TREE_CLASS}{list-style:none;margin:6px 0 2px;padding:0;line-height:1.6}`,
+  `.${TREE_CLASS} .${TREE_CLASS}{margin:0}`,
+  `.${TREE_CLASS} li{position:relative;padding-left:1.3em}`,
+  `.${TREE_CLASS} li::before{content:'';position:absolute;left:.35em;top:0;bottom:0;border-left:1px solid ${C.border2}}`,
+  `.${TREE_CLASS} li:last-child::before{bottom:auto;height:.8em}`,
+  `.${TREE_CLASS} li::after{content:'';position:absolute;left:.35em;top:.8em;width:.65em;border-top:1px solid ${C.border2}}`,
+  `.${TREE_CLASS} [data-branch]{color:${C.fieldText};font-weight:600}`,
+].join('')
 
 /** The visible name of a choice: its label with the stored value beside it, so the profile patch stays recognisable. */
 export function optionLabel(f: SettingField, option: string, l: Lang): string {
@@ -139,18 +169,10 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const hint = valueHint(f, v.value, cap, l)
     const id = 'dsh-swarm-setting-' + key.replace(/\./g, '-')
     const help = FIELD_HELP[key]?.[l]
-    // Collapsed by default: the one-line hint stays the scan line, the longer text is on demand.
-    const more = help ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
+    // Collapsed by default: the one-line hint stays the scan line, the structured details are on demand.
+    const more = help && help.length > 0 ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
       h('summary', { style: S.summary }, t.more),
-      h('p', { style: S.para }, help.what),
-      help.advice ? h('p', { style: S.para }, t.advice + help.advice) : null) : null
-    if (f.kind === 'number') {
-      return h('div', { key, style: S.row, 'data-setting': key },
-        h(P.SettingsValueField, { id, label, hint, numeric: true, text: v.text, overridden: v.overridden, invalid: v.invalid, disabled,
-          resetLabel: t.reset, overriddenLabel: t.overridden, invalidLabel: t.invalidNumber,
-          onReset: () => form.reset(key), onEdit: (text: string) => form.edit(key, text) }),
-        more)
-    }
+      helpTree(help, key)) : null
     const extras = [
       v.overridden ? h('span', { key: 'b', style: S.badge }, t.overridden) : null,
       v.overridden && !disabled ? h('button', { key: 'r', type: 'button', style: S.link, onClick: () => form.reset(key) }, t.reset) : null,
@@ -165,6 +187,10 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       input = h('label', { style: { ...S.head, ...S.label }, htmlFor: id }, label,
         h('select', { id, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) },
           ...(f.options ?? []).map(o => h('option', { key: o, value: o, style: S.option }, optionLabel(f, o, l)))))
+    } else if (f.kind === 'number') {
+      input = h('label', { style: { ...S.head, ...S.label }, htmlFor: id }, label,
+        h('input', { id, type: 'text', inputMode: 'numeric', style: S.number, value: v.text, disabled, 'aria-invalid': v.invalid || undefined, 'aria-describedby': id + '-hint',
+          onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) }))
     } else {
       input = h('label', { style: S.label, htmlFor: id }, label)
     }
@@ -172,8 +198,16 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       h('div', { style: S.head }, input, ...extras),
       f.kind === 'json' ? h('textarea', { id, style: S.textarea, value: v.text, disabled, spellCheck: false, onChange: (e: { target: { value: string } }) => form.edit(key, e.target.value) }) : null,
       f.kind === 'json' && v.invalid ? h('div', { style: S.warn }, t.invalidJson) : null,
+      f.kind === 'number' && v.invalid ? h('div', { style: S.warn }, t.invalidNumber) : null,
       h('div', { id: id + '-hint', style: S.hint }, hint),
       more)
+  }
+
+  function helpTree(nodes: readonly HelpNode[], key: string): unknown {
+    return h('ul', { className: TREE_CLASS },
+      ...nodes.map((n, i) => typeof n === 'string'
+        ? h('li', { key: `${key}-${i}` }, n)
+        : h('li', { key: `${key}-${i}` }, h('span', { 'data-branch': '' }, n[0]), helpTree(n[1], `${key}-${i}`))))
   }
 
   function SwarmSettingsPage(props: PageProps): unknown {
@@ -188,6 +222,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
     const body = [
+      h('style', { key: 'tree-css' }, TREE_CSS),
       h('p', { key: 'intro', style: S.intro }, t.intro),
       ...SETTING_GROUPS.map(g => h('section', { key: g.id, 'data-settings-group': g.id },
         h('h4', { style: S.group }, l === 'zh' ? g.zh : g.en),

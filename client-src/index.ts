@@ -15,7 +15,7 @@ import type { SwarmStatus } from '../src/status.ts'
 import { PROJECTION_KEY } from '../src/status.ts'
 import { COPY, panelView } from './model.ts'
 import type { Lang, PanelView } from './model.ts'
-import { mountSettings } from './settings.ts'
+import { F, mountSettings } from './settings.ts'
 import type { Primitives } from './settings.ts'
 
 type Child = unknown
@@ -72,24 +72,25 @@ export function createPanel(React: ReactLike) {
   }
 
   const cell = { padding: '4px 8px', borderBottom: '1px solid var(--border, rgba(127,127,127,.2))', whiteSpace: 'nowrap', textAlign: 'left' }
-  const section = { margin: '12px 0 4px', fontSize: 12, fontWeight: 600, opacity: 0.75 }
+  // Type follows the Host's conversation font size, like the rest of the conversation view.
+  const section = { margin: '12px 0 4px', fontSize: F.small, fontWeight: 600, opacity: 0.75 }
 
   function render(view: PanelView, l: Lang): unknown {
     const t = COPY[l]
     if (view.empty) return h('div', { 'data-swarm-panel': 'empty', style: { padding: 16, opacity: 0.7 } }, t.empty)
-    return h('div', { 'data-swarm-panel': 'status', style: { padding: 12, overflow: 'auto', fontSize: 13 } },
+    return h('div', { 'data-swarm-panel': 'status', style: { padding: 12, overflow: 'auto', fontSize: F.body } },
       h('div', { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' } },
         h('strong', null, t.tiers),
         ...view.tiers.map(x => h('span', { key: x.tier, 'data-tier': x.tier, style: x.full ? { color: 'var(--warning, #b7791f)' } : undefined }, `${x.tier} ${x.text}`)),
         h('span', { style: { opacity: 0.7 } }, view.summary.join(' · ')),
-        h('span', { style: { marginLeft: 'auto', opacity: 0.5, fontSize: 12 } }, view.updated)),
+        h('span', { style: { marginLeft: 'auto', opacity: 0.5, fontSize: F.small } }, view.updated)),
       h('div', { style: section }, t.runs),
       view.runs.length === 0
         ? h('div', { style: { opacity: 0.6 } }, t.none)
         : h('table', { style: { borderCollapse: 'collapse', width: '100%' } },
           h('thead', null, h('tr', null, ...t.cols.map((c, i) => h('th', { key: i, style: cell }, c)))),
           h('tbody', null, ...view.runs.map(r => h('tr', { key: r.key, 'data-run': r.key, title: r.title, style: tone[r.tone] },
-            h('td', { style: cell }, r.name, r.native ? h('span', { style: { marginLeft: 6, fontSize: 11, opacity: 0.7 } }, t.native) : null),
+            h('td', { style: cell }, r.name, r.native ? h('span', { style: { marginLeft: 6, fontSize: F.tiny, opacity: 0.7 } }, t.native) : null),
             h('td', { style: cell }, r.profile),
             h('td', { style: { ...cell, maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis' } }, r.model),
             h('td', { style: cell }, r.effort),
@@ -99,7 +100,7 @@ export function createPanel(React: ReactLike) {
       view.warnings.length > 0 ? h('div', { style: section }, t.warnings) : null,
       view.warnings.length > 0 ? h('ul', { style: { margin: 0, paddingLeft: 18 } }, ...view.warnings.map((w, i) => h('li', { key: i, style: { color: 'var(--warning, #b7791f)' } }, w))) : null,
       view.ledger.length > 0 ? h('div', { style: section }, view.ledgerTitle) : null,
-      view.ledger.length > 0 ? h('ul', { style: { margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: 12 } }, ...view.ledger.map((x, i) => h('li', { key: i }, x))) : null)
+      view.ledger.length > 0 ? h('ul', { style: { margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: F.code } }, ...view.ledger.map((x, i) => h('li', { key: i }, x))) : null)
   }
 
   function SwarmTab(props: TabProps): unknown {
@@ -154,7 +155,7 @@ export function factory(require: Require) {
       apply(child) {
         let P: Primitives | undefined
         try { P = require('@deepseek-ai/dsh-client-ui-primitives/client') as Primitives } catch { return }
-        if (!P?.SettingsForm || !P.SettingsValueField || !P.Switch) return
+        if (!P?.SettingsForm || !P.Switch) return
         mountSettings(child as never, React as never, P)
       },
     })

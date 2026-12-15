@@ -9,9 +9,10 @@ import { describe, expect, it } from 'vitest'
 import { Config } from '../src/config.ts'
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
+import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { ROW_KEY, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
+import { ROW_KEY, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -178,6 +179,48 @@ describe('settings page', () => {
     expect(html).toMatch(/<option[^>]*style="[^"]*background:var\(--dsw-alias-bg-layer-3/)
   })
 
+  it('draws the details as a tree, and every size follows the conversation font size', () => {
+    const { scope } = fakeScope({})
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    let html = ''
+    try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
+    // One scoped stylesheet carries the tree rules (connectors are pseudo-elements).
+    expect(html.match(/<style>/g)).toHaveLength(1)
+    expect(html).toContain(`.${TREE_CLASS} li::before`)
+    // A branch heading is followed by its own nested list.
+    expect(html).toMatch(new RegExp(`data-setting-help="nativeSubagent"[\\s\\S]*?<ul class="${TREE_CLASS}"><li><span data-branch="">作用</span><ul class="${TREE_CLASS}"><li>`))
+    // No fixed pixel sizes are left in the page's own text; they all derive from the Host variables.
+    expect(html).not.toMatch(/font-size:\d+px/)
+    expect(html).toContain('font-size:var(--dsh-content-font-size, 14px)')
+    expect(html).toContain('font-size:var(--dsh-content-font-size-secondary, 13px)')
+  })
+
+  it('number fields are plain inputs that stage edits, flag bad input and link their hint', () => {
+    const { scope } = fakeScope({})
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    const render = () => renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form }))
+    try {
+      const id = 'dsh-swarm-setting-tiers-cheap-maxConcurrent'
+      const tag = (html: string) => html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] ?? ''
+      const first = tag(render())
+      for (const a of ['type="text"', 'inputMode="numeric"', 'value="6"', `aria-describedby="${id}-hint"`]) expect(first).toContain(a)
+      form.edit('tiers.cheap.maxConcurrent', 'x')
+      const bad = render()
+      expect(tag(bad)).toContain('aria-invalid="true"')
+      expect(bad).toContain('请填非负整数')
+      form.edit('tiers.cheap.maxConcurrent', '3')
+      expect(render()).toMatch(/data-setting="tiers\.cheap\.maxConcurrent"[\s\S]*?已改/)
+    } finally { g.document = saved }
+  })
+
   it('registers the Plugins row page and a Settings section while the namespace is served', () => {
     const entries: Array<{ options: Record<string, unknown>; disposed: boolean }> = []
     const effects: Array<() => void> = []
@@ -224,11 +267,15 @@ describe('cache location', () => {
 
 describe('value-dependent hints', () => {
   const field = (k: string) => SETTING_FIELDS.find(f => f.path.join('.') === k)!
-  it('every field has details and advice in both languages, and every choice a name', () => {
+  it('every field has a details tree ending in advice in both languages, and every choice a name', () => {
     const keys = SETTING_FIELDS.map(f => f.path.join('.')).sort()
     expect(Object.keys(FIELD_HELP).sort()).toEqual(keys)
+    const leaves = (nodes: readonly HelpNode[]): string[] => nodes.flatMap(n => typeof n === 'string' ? [n] : leaves(n[1]))
     for (const k of keys) for (const l of ['zh', 'en'] as const) {
-      expect([k, l, FIELD_HELP[k]![l].what.length > 0, FIELD_HELP[k]![l].advice.length > 0]).toEqual([k, l, true, true])
+      const tree = FIELD_HELP[k]![l]
+      const last = tree[tree.length - 1]
+      const advice = Array.isArray(last) && last[0] === (l === 'zh' ? '建议' : 'Advice') ? last[1] : []
+      expect([k, l, leaves(tree).every(s => s.trim().length > 0), advice.length > 0]).toEqual([k, l, true, true])
     }
     const enums = SETTING_FIELDS.filter(f => f.kind === 'enum')
     expect(Object.keys(OPTION_LABELS).sort()).toEqual(enums.map(f => f.path.join('.')).sort())
