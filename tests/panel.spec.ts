@@ -22,7 +22,7 @@ import * as plugin from '../src/index.ts'
 import { plainConfig } from '../src/config.ts'
 import type { Swarm } from '../src/swarm.ts'
 import type { Appender } from '../src/panel.ts'
-import { loadHostAppender } from '../src/panel.ts'
+import { loadHostAppender, StatusPublisher } from '../src/panel.ts'
 import type { SwarmStatus } from '../src/status.ts'
 
 const contexts: Context[] = []
@@ -202,5 +202,30 @@ describe('/swarm-status', () => {
     expect(status.runs).toHaveLength(3)
     expect((await command(s, '/swarm-status nope')).kind).toBe('error')
     s.release()
+  })
+})
+
+describe('StatusPublisher lifecycle', () => {
+  const appender: Appender = () => {}
+
+  it('contains a throwing snapshot: one warning, no rejection', async () => {
+    const warnings: string[] = []
+    const pub = new StatusPublisher({ debounceMs: 1, appender, warn: w => warnings.push(w), snapshot: () => { throw new Error('inactive context') } })
+    await expect(pub.publish('root-1')).resolves.toBe(false)
+    await expect(pub.publish('root-1')).resolves.toBe(false)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('inactive context')
+  })
+
+  it('does not take a snapshot when disposed while the appender loads', async () => {
+    let calls = 0
+    let release!: (a: Appender) => void
+    const slow = new Promise<Appender>(r => { release = r })
+    const pub = new StatusPublisher({ debounceMs: 1, appender: slow, warn: () => {}, snapshot: () => { calls++; return undefined } })
+    const pending = pub.publish('root-1')
+    pub.dispose()
+    release(appender)
+    await expect(pending).resolves.toBe(false)
+    expect(calls).toBe(0)
   })
 })

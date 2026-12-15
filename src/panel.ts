@@ -67,7 +67,19 @@ export class StatusPublisher {
       if (!this.warnedLoad) { this.warnedLoad = true; this.options.warn(`dsh-swarm: session panel disabled for this process: ${this.state.error ?? 'appendPluginRecord not exported by @deepseek-ai/dsh-session-store'}. /swarm-status still works.`) }
       return false
     }
-    const snap = this.options.snapshot(root)
+    // The plugin can be disposed while the appender loads; its context is gone by then.
+    if (this.disposed) return false
+    let snap: ReturnType<PublisherOptions['snapshot']>
+    try {
+      snap = this.options.snapshot(root)
+    } catch (error) {
+      // A timer-driven publish has no caller to catch this, so a throw here would be an unhandled rejection.
+      const message = String((error as Error)?.message ?? error)
+      this.state.error = message
+      const k = `${root}\nsnapshot: ${message}`
+      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(`dsh-swarm: panel snapshot for ${root} failed: ${message}`) }
+      return false
+    }
     if (!snap) return false
     const key = statusKey(snap.status)
     if (this.last.get(root) === key) { this.state.skipped++; return false }
