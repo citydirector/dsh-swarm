@@ -72,7 +72,12 @@ window.__ModuleLoader__.load({
           native: "原生",
           warnings: "原生守卫提醒",
           ledger: (n) => `最近分派（${n} 条）`,
-          updated: (s) => `更新于 ${s} 前`
+          updated: (s) => `更新于 ${s} 前`,
+          usage: "子代理用量",
+          usageCols: ["名称", "profile", "调用", "输入", "缓存读/写", "输出", "命中率", "花费"],
+          usageTotal: "合计",
+          unknown: "用量未知",
+          unpriced: (r) => `未计价：${r}`
         },
         en: {
           tab: "swarm",
@@ -88,7 +93,12 @@ window.__ModuleLoader__.load({
           native: "native",
           warnings: "Native guard",
           ledger: (n) => `Recent dispatches (${n})`,
-          updated: (s) => `updated ${s} ago`
+          updated: (s) => `updated ${s} ago`,
+          usage: "Subagent usage",
+          usageCols: ["Name", "Profile", "Calls", "Input", "Cache r/w", "Output", "Hit", "Cost"],
+          usageTotal: "Total",
+          unknown: "usage unknown",
+          unpriced: (r) => `unpriced: ${r}`
         }
       };
       function runView(r, now, lang2) {
@@ -109,6 +119,41 @@ window.__ModuleLoader__.load({
           native: r.source === "native"
         };
       }
+      var num = (n) => n.toLocaleString("en-US");
+      var pct = (h) => h === void 0 ? "-" : `${Math.round(h * 1e3) / 10}%`;
+      var usd = (c) => c === void 0 ? "-" : `$${c < 0.01 && c > 0 ? c.toFixed(4) : c.toFixed(2)}`;
+      function usageRowView(r, lang2) {
+        const t = COPY[lang2];
+        return {
+          key: r.id,
+          name: r.name,
+          profile: r.profile ?? "-",
+          calls: r.unknown ? t.unknown : num(r.calls),
+          input: r.unknown ? "-" : num(r.input),
+          cache: r.unknown ? "-" : `${num(r.cacheRead)} / ${num(r.cacheWrite)}`,
+          output: r.unknown ? "-" : num(r.output),
+          hit: pct(r.hit),
+          cost: usd(r.cost),
+          unknown: r.unknown === true
+        };
+      }
+      function usageView(u, lang2) {
+        if (!u?.rows.length) return void 0;
+        const t = COPY[lang2];
+        const total = {
+          key: "total",
+          name: t.usageTotal,
+          profile: "",
+          calls: num(u.total.calls),
+          input: num(u.total.input),
+          cache: `${num(u.total.cacheRead)} / ${num(u.total.cacheWrite)}`,
+          output: num(u.total.output),
+          hit: pct(u.total.hit),
+          cost: usd(u.total.cost),
+          unknown: false
+        };
+        return { rows: u.rows.map((r) => usageRowView(r, lang2)), total, ...u.total.unpriced.length ? { note: t.unpriced(u.total.unpriced.join(", ")) } : {} };
+      }
       function panelView(status, now, lang2) {
         const t = COPY[lang2];
         if (!status || status.runs.length === 0 && status.ledger.length === 0 && status.warnings.length === 0) {
@@ -128,8 +173,10 @@ window.__ModuleLoader__.load({
           const tier = l.tier && l.tier !== l.requestedTier ? `${l.requestedTier}→${l.tier}` : l.tier ?? l.requestedTier;
           return `${time} ${l.outcome} · ${l.taskType}/${l.difficulty} · ${tier}${l.profile ? ` · ${l.profile}` : ""}${l.effort ? ` · ${l.effort}` : ""}${l.child ? ` → ${l.child}` : ""}`;
         });
+        const usage = usageView(status.usage, lang2);
         return {
           empty: false,
+          ...usage ? { usage } : {},
           summary,
           tiers,
           runs: status.runs.map((r) => runView(r, now, lang2)),
@@ -1893,7 +1940,8 @@ window.__ModuleLoader__.load({
               "关：不联网取价。"
             ]],
             ["关联", [
-              "手写 price 始终优先。"
+              "手写 price 始终优先。",
+              "价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。"
             ]],
             ["建议", [
               "默认关闭。",
@@ -1910,7 +1958,8 @@ window.__ModuleLoader__.load({
               "Off: no online prices."
             ]],
             ["Related", [
-              "A handwritten price always wins."
+              "A handwritten price always wins.",
+              "Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile's written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session's measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page."
             ]],
             ["Advice", [
               "Off by default.",
@@ -2944,6 +2993,41 @@ window.__ModuleLoader__.load({
                 h("td", { style: cell }, r.time)
               )))
             ),
+            view.usage ? h("div", { style: section }, t.usage) : null,
+            view.usage ? h(
+              "table",
+              { "data-swarm-usage": "table", style: { borderCollapse: "collapse", width: "100%", fontSize: F.small } },
+              h("thead", null, h("tr", null, ...t.usageCols.map((c, i) => h("th", { key: i, style: cell }, c)))),
+              h(
+                "tbody",
+                null,
+                ...view.usage.rows.map((r) => h(
+                  "tr",
+                  { key: r.key, "data-usage-row": r.key, style: r.unknown ? tone.done : void 0 },
+                  h("td", { style: cell }, r.name),
+                  h("td", { style: cell }, r.profile),
+                  h("td", { style: cell }, r.calls),
+                  h("td", { style: cell }, r.input),
+                  h("td", { style: cell }, r.cache),
+                  h("td", { style: cell }, r.output),
+                  h("td", { style: cell }, r.hit),
+                  h("td", { style: cell }, r.cost)
+                )),
+                h(
+                  "tr",
+                  { key: "total", "data-usage-row": "total", style: { fontWeight: 600 } },
+                  h("td", { style: cell }, view.usage.total.name),
+                  h("td", { style: cell }, ""),
+                  h("td", { style: cell }, view.usage.total.calls),
+                  h("td", { style: cell }, view.usage.total.input),
+                  h("td", { style: cell }, view.usage.total.cache),
+                  h("td", { style: cell }, view.usage.total.output),
+                  h("td", { style: cell }, view.usage.total.hit),
+                  h("td", { style: cell }, view.usage.total.cost)
+                )
+              )
+            ) : null,
+            view.usage?.note ? h("div", { style: { opacity: 0.7, fontSize: F.small } }, view.usage.note) : null,
             view.warnings.length > 0 ? h("div", { style: section }, t.warnings) : null,
             view.warnings.length > 0 ? h("ul", { style: { margin: 0, paddingLeft: 18 } }, ...view.warnings.map((w, i) => h("li", { key: i, style: { color: "var(--warning, #b7791f)" } }, w))) : null,
             view.ledger.length > 0 ? h("div", { style: section }, view.ledgerTitle) : null,

@@ -90,11 +90,13 @@ export declare function factorFor(profile: Pick<Profile, 'efforts' | 'effortCost
 /**
  * Factors derived from price: thinking is billed as output, so with a 3:1
  * input:output blend, factor(e) = (3·in + out·(1+ratio_e)) / (3·in + out·(1+ratio_medium)).
+ * `in` is the effective input price at cache hit ratio `hit` (list input price when hit = 0).
  */
 export declare function factorsFromPrice(price: {
     input: number;
     output: number;
-}, ratio: Record<string, number>, ids: readonly string[]): Record<string, number>;
+    cacheRead?: number;
+}, ratio: Record<string, number>, ids: readonly string[], hit?: number): Record<string, number>;
 export declare function costBand(cost: number, bands: {
     standard: number;
     strong: number;

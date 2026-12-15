@@ -11,6 +11,9 @@ import type { SwarmStatus } from './status.ts';
 import { StatusPublisher } from './panel.ts';
 import type { Appender } from './panel.ts';
 import type { FetchLike } from './leaderboard/types.ts';
+import { UsageBook } from './usage.ts';
+import type { HitChoice, SessionLike } from './usage.ts';
+import type { UsageStatus } from './status.ts';
 export interface DelegateArgs {
     description: string;
     prompt: string;
@@ -37,6 +40,9 @@ export type DelegateResult = {
     effort_source?: 'explicit' | 'default' | 'inherited';
     effective_cost?: number;
     accounting_tier?: Tier;
+    /** Cache hit ratio the cost was folded with, and where it came from (profiles with a cache-read price only). */
+    cache_hit?: HitChoice;
+    structured?: boolean;
 } | {
     kind: 'queued';
     ticket: string;
@@ -86,9 +92,14 @@ export declare class Swarm {
         changes: PriceChange[];
     } | undefined;
     private disposed;
+    /** Measured subagent token usage: per root session (rows, rolling hit windows) and global per profile. */
+    readonly usage: UsageBook;
+    /** Something was folded since the last save of the global usage file. */
+    private usageDirty;
     constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
         appender?: Appender;
         now?: () => number;
+        sessionOf?: (childId: string) => SessionLike | undefined;
     });
     /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
     loadProfiles(options?: {
@@ -143,6 +154,26 @@ export declare class Swarm {
     ledgerCwd(agent: Agent | undefined): string | undefined;
     allowedRoutes(): Route[] | undefined;
     profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined;
+    /**
+     * Fold new events of this tree's running children (O(new events) per child). Awaited before every routing
+     * decision that can await; never throws (a failed read only warns, routing then uses what was folded).
+     */
+    refreshUsage(root: string): Promise<void>;
+    /**
+     * Child finished: fold its remaining events, mark it ended, then save the global totals if anything was
+     * counted since the last save. Runs detached from the settlement path; failures only warn.
+     */
+    private endUsage;
+    /** Cache hit ratio for one profile in one tree: hand-written values first, then measurements (see chooseHitRatio). */
+    hitFor(root: string, profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice;
+    /**
+     * Profiles as this tree's routing sees them: priced with a cache-read price and a non-zero hit ratio,
+     * cost / tier / effort factors are folded (`withCacheHit`); everything else is the shared object itself.
+     * With no cache price or hit ratio 0 the result is `this.profiles` unchanged.
+     */
+    profilesFor(root: string): Profile[];
+    /** Panel block: per-child tokens and spend of this tree; undefined while no child is followed. */
+    usageStatus(root: string): UsageStatus | undefined;
     rootId(agent: Agent): string;
     maxDepth(): number | undefined;
     /** The agent's own effort: its recorded/explicit selection, else the profile's model default. */

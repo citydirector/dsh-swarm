@@ -107,6 +107,9 @@ export interface LedgerRecord {
   /** Tier slot occupied after effort cost accounting. */
   accountingTier?: string
   highEffort?: boolean
+  /** Cache hit ratio folded into the profile's cost, and its source (user-profile / user-global / session / global / default). */
+  cacheHit?: number
+  cacheHitSource?: string
   outcome: 'started' | 'queued' | 'rejected' | 'retried' | 'queue-started' | 'queue-dropped' | 'native-allowed' | 'native-warned' | 'native-denied'
   notes: string[]
 }

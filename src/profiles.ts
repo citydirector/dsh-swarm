@@ -7,14 +7,14 @@ import type { Price, Profile, ProfileInput, Provenance, Route, SelectionPolicy, 
 import type { EffortPolicy } from './effort.ts'
 import { EFFORT_LEVELS, factorsFromPrice } from './effort.ts'
 import type { PriceSchedule } from './pricing.ts'
-import { scheduleFromInput } from './pricing.ts'
+import { priceOf, scheduleFromInput } from './pricing.ts'
 
 const DEFAULT_COST: Record<Tier, number> = { cheap: 1, standard: 3, strong: 10 }
 
 export const routeKey = (route: Pick<Route, 'provider' | 'model'>): string => `${route.provider}/${route.model}`
 
-import { costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts'
-export { blendedPrice, costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts'
+import { clampHit, costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts'
+export { blendedPrice, clampHit, costFromPrice, effectiveInput, tierFromCost, tierFromPrice } from './price-tier.ts'
 
 export interface NormalizeResult {
   profiles: Profile[]
@@ -39,11 +39,11 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     if (input.price) {
       try { schedule = scheduleFromInput(input.price) } catch (error) {
         warnings.push(`档案 ${input.id} 的 price.periods 无效（${(error as Error).message}），按固定价 ${input.price.input}/${input.price.output} 处理。`)
-        schedule = scheduleFromInput({ input: input.price.input, output: input.price.output })
+        schedule = scheduleFromInput(priceOf(input.price))
       }
       provenance.price = 'user'
     }
-    const base = input.price ? { input: input.price.input, output: input.price.output } : undefined
+    const base = input.price ? priceOf(input.price) : undefined
     let tier: Tier
     if (input.tier) { tier = input.tier; provenance.tier = 'user' }
     else if (base) { tier = tierFromPrice(base, policy.tierThresholds); provenance.tier = 'user' }
@@ -69,6 +69,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     if (input.efforts?.length) provenance.efforts = 'user'
     if (input.defaultEffort) provenance.defaultEffort = 'user'
     if (input.effortCost && Object.keys(input.effortCost).length) provenance.effortCost = 'user'
+    if (typeof input.cacheHitRatio === 'number') provenance.cacheHitRatio = 'user'
     const pinned = input.route.reasoningEffort
     if (pinned && input.efforts?.length && !input.efforts.includes(pinned)) {
       warnings.push(`档案 ${input.id} 的 route.reasoningEffort=${pinned} 不在 efforts 列表里。`)
@@ -91,6 +92,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
       ...input.defaultEffort ? { defaultEffort: input.defaultEffort } : {},
       ...pinned ? { pinnedEffort: pinned } : {},
       ...input.effortCost && Object.keys(input.effortCost).length ? { effortCost: { ...input.effortCost } } : {},
+      ...typeof input.cacheHitRatio === 'number' ? { cacheHitRatio: input.cacheHitRatio } : {},
       provenance,
     })
   }
@@ -195,13 +197,41 @@ function noPriceWarnings(profiles: readonly Profile[]): string[] {
  * `deriveFromPrice`, the remaining keys are derived from the price (thinking is
  * billed as output); the global table covers whatever is left at lookup time.
  */
-export function deriveEffortCosts(profiles: Profile[], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): void {
+export function deriveEffortCosts(profiles: Profile[], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>, hit = 0): void {
   for (const p of profiles) {
     if (!policy.deriveFromPrice || !p.price) continue
     const ids = [...new Set([...EFFORT_LEVELS, ...p.efforts ?? []])]
-    const derived = factorsFromPrice(p.price, policy.thinkingRatio, ids)
+    const derived = factorsFromPrice(p.price, policy.thinkingRatio, ids, hit)
     const user = p.provenance.effortCost === 'user' ? p.effortCost ?? {} : {}
     p.effortCost = { ...derived, ...user }
     if (p.provenance.effortCost !== 'user') p.provenance.effortCost = 'derived'
   }
+}
+
+/** Whether the profile's relative cost was written by hand (`cost:`), not derived from a price. */
+export function userWrittenCost(p: Pick<Profile, 'provenance' | 'priceDriven'>): boolean {
+  return p.provenance.cost === 'user' && p.priceDriven?.cost !== true
+}
+
+/**
+ * A copy of the profile priced at cache hit ratio `hit`: cost and tier where they are derived from the
+ * price, and price-derived effort factors. Returns the profile itself (same reference) when nothing would
+ * change: hit 0, no price, no cache-read price, or a hand-written cost (written values are never folded).
+ * The copy owns its provenance object, so deriving factors on it never touches the shared profile.
+ */
+export function withCacheHit(p: Profile, hit: { ratio: number; source: string; calls?: number }, thresholds: SelectionPolicy['tierThresholds'], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile {
+  const ratio = clampHit(hit.ratio)
+  if (ratio === 0 || !p.price || p.price.cacheRead === undefined || userWrittenCost(p)) return p
+  const costDriven = p.priceDriven?.cost === true || p.provenance.cost === 'leaderboard' || p.provenance.cost === 'online'
+  const tierDriven = p.priceDriven?.tier === true || p.provenance.tier === 'leaderboard' || p.provenance.tier === 'online'
+  const copy: Profile = {
+    ...p,
+    provenance: { ...p.provenance },
+    ...costDriven ? { cost: costFromPrice(p.price, ratio) } : {},
+    ...tierDriven ? { tier: tierFromPrice(p.price, thresholds, ratio) } : {},
+    ...p.effortCost ? { effortCost: { ...p.effortCost } } : {},
+    cacheHit: { ...hit, ratio },
+  }
+  deriveEffortCosts([copy], policy, ratio)
+  return copy
 }

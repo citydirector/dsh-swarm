@@ -11,6 +11,7 @@
  */
 import type { Difficulty, Profile, Tier } from './types.ts'
 import { TIERS, tierIndex } from './types.ts'
+import { effectiveInput } from './price-tier.ts'
 
 export const EFFORT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]
@@ -185,15 +186,17 @@ export function factorFor(profile: Pick<Profile, 'efforts' | 'effortCost'>, id: 
 /**
  * Factors derived from price: thinking is billed as output, so with a 3:1
  * input:output blend, factor(e) = (3·in + out·(1+ratio_e)) / (3·in + out·(1+ratio_medium)).
+ * `in` is the effective input price at cache hit ratio `hit` (list input price when hit = 0).
  */
-export function factorsFromPrice(price: { input: number; output: number }, ratio: Record<string, number>, ids: readonly string[]): Record<string, number> {
-  const base = 3 * price.input + price.output * (1 + (ratio.medium ?? 2))
+export function factorsFromPrice(price: { input: number; output: number; cacheRead?: number }, ratio: Record<string, number>, ids: readonly string[], hit = 0): Record<string, number> {
+  const input = effectiveInput(price, hit)
+  const base = 3 * input + price.output * (1 + (ratio.medium ?? 2))
   const out: Record<string, number> = {}
   if (base <= 0) return out
   for (const id of ids) {
     const r = ratio[id] ?? ratio[id.toLowerCase()]
     if (r === undefined) continue
-    out[id] = Math.round(((3 * price.input + price.output * (1 + r)) / base) * 100) / 100
+    out[id] = Math.round(((3 * input + price.output * (1 + r)) / base) * 100) / 100
   }
   return out
 }

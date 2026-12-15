@@ -778,6 +778,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
       ['关联', [
         '手写 price 始终优先。',
+        '价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。',
       ]],
       ['建议', [
         '默认关闭。',
@@ -795,6 +796,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
       ['Related', [
         'A handwritten price always wins.',
+        'Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile\'s written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session\'s measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page.',
       ]],
       ['Advice', [
         'Off by default.',

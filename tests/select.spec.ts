@@ -88,6 +88,18 @@ describe('select', () => {
     expect(allCheapFull.kind).toBe('queue')
     const cheapDown = select({ taskType: 'search', difficulty: 'medium', reason: 'x' }, ctx({ healthy: p => p.tier !== 'cheap' }))
     expect(cheapDown.kind === 'start' && cheapDown.tier).toBe('standard')
+    // With cheap and standard both down, strong is never chosen on its own.
+    const onlyStrongUp = select({ taskType: 'search', difficulty: 'medium', reason: 'x' }, ctx({ healthy: p => p.tier === 'strong' }))
+    expect(onlyStrongUp.kind).toBe('reject')
+  })
+
+  it('breaks a score tie by the lower effective cost, not by id', () => {
+    const twins = normalizeProfiles([
+      { id: 'a-pricey', route: { provider: 'a', model: 'x' }, tier: 'cheap', strengths: { coding: 3 }, cost: 2 },
+      { id: 'b-cheap', route: { provider: 'b', model: 'y' }, tier: 'cheap', strengths: { coding: 3 }, cost: 1 },
+    ], policy).profiles
+    const d = select({ taskType: 'search', difficulty: 'medium', reason: 'x' }, ctx({ profiles: twins }))
+    expect(d.kind === 'start' && d.profile.id).toBe('b-cheap')
   })
 
   it('respects the Host whitelist and exclusions', () => {

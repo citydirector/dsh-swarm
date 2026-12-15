@@ -74,6 +74,8 @@ export interface PriceInput extends Price {
         label?: string;
         input: number;
         output: number;
+        cacheRead?: number;
+        cacheWrite?: number;
         windows: Array<{
             from: string;
             to: string;
@@ -82,6 +84,13 @@ export interface PriceInput extends Price {
         }>;
     }>;
 }
+/** Price fields of a user or catalog entry; cache prices only when written (absent ≠ 0). */
+export declare function priceOf(p: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+}): Price;
 export declare function normalizeDays(days: ReadonlyArray<number | string> | undefined): number[] | undefined;
 /** Schedule from a user `price` (fixed when it has no periods). Throws on malformed windows. */
 export declare function scheduleFromInput(price: PriceInput): PriceSchedule;
@@ -118,6 +127,8 @@ export declare const LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/li
 export declare const LITELLM_LICENSE = "MIT \u2014 BerriAI/litellm model_prices_and_context_window.json";
 /**
  * Rows with a chat price; `off_peak_pricing` becomes one period with UTC windows.
+ * Cache prices (`cache_read_input_token_cost`, `cache_creation_input_token_cost`) are read when present,
+ * per period: an off-peak cache price applies only off-peak and is not copied to the base price.
  * A row whose windows cannot be read is dropped (and listed in `skipped`):
  * keeping it would price it at the peak rate all week without saying why.
  */

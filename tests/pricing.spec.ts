@@ -39,7 +39,8 @@ describe('price windows', () => {
     expect(rows.find(r => r.model === 'claude-opus-5-5')?.price).toEqual({ input: 4, output: 20 })
     const ds = rows.find(r => r.model === 'deepseek/deepseek-flash')!
     expect(ds.price).toEqual({ input: 0.3, output: 1.2 })
-    expect(ds.periods?.[0]?.price).toEqual({ input: 0.15, output: 0.6 })
+    // The off-peak entry carries cache_read_input_token_cost 3e-9 → 0.003 per million; the base entry has none.
+    expect(ds.periods?.[0]?.price).toEqual({ input: 0.15, output: 0.6, cacheRead: 0.003 })
     expect(ds.source).toContain('api-docs.deepseek.com')
     // Flat shape: hours_utc directly on off_peak_pricing.
     const dash = rows.find(r => r.model === 'dashscope/deepseek-v4.1-flash')!
@@ -49,7 +50,7 @@ describe('price windows', () => {
   it('DeepSeek: peak 01–04 and 06–10 UTC on weekdays, off-peak otherwise; edges are [from, to)', () => {
     const s = deepseek()
     expect(priceAt(s, T(14, 2)).price).toEqual({ input: 0.3, output: 1.2 })
-    expect(priceAt(s, T(14, 5)).price).toEqual({ input: 0.15, output: 0.6 })
+    expect(priceAt(s, T(14, 5)).price).toEqual({ input: 0.15, output: 0.6, cacheRead: 0.003 })
     expect(priceAt(s, T(14, 9, 59)).label).toBe('高峰')
     expect(priceAt(s, T(14, 10)).label).toBe('低谷')
     expect(priceAt(s, T(19, 2)).label).toBe('低谷')
@@ -195,7 +196,7 @@ describe('swarm: clock, context notices, refresh warnings', () => {
     const after = s.priceText()
     expect(after).toContain('价格已在 04:00 UTC（5 分钟前）切换')
     expect(after).toContain('已过时')
-    expect(by()['group-deepseek-v4.1-flash']!.price).toEqual({ input: 0.15, output: 0.6 })
+    expect(by()['group-deepseek-v4.1-flash']!.price).toEqual({ input: 0.15, output: 0.6, cacheRead: 0.003 })
     expect(by()['group-deepseek-v4.1-flash']!.cost).toBe(0.3)
     // 04:40: past the 30-minute notice; plain status line with the next change.
     clock.t = T(14, 4, 40)

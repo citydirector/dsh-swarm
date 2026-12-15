@@ -64,6 +64,43 @@ export interface LedgerRow {
     depth: number;
     note?: string;
 }
+/** Token usage of one child (tokens are disjoint: input = uncached input only). */
+export interface UsageRow {
+    id: string;
+    name: string;
+    profile?: string;
+    calls: number;
+    input: number;
+    cacheRead: number;
+    cacheWrite: number;
+    output: number;
+    reasoning: number;
+    /** USD; absent when no counted route has a price (never estimated). */
+    cost?: number;
+    /** Some routes of this child have no price. */
+    unpriced?: boolean;
+    /** cacheRead / (input + cacheRead + cacheWrite). */
+    hit?: number;
+    /** No local session could be read (external backend). */
+    unknown?: boolean;
+    /** Usage records dropped for malformed counts. */
+    skipped?: number;
+    ended: boolean;
+}
+export interface UsageStatus {
+    total: {
+        calls: number;
+        input: number;
+        cacheRead: number;
+        cacheWrite: number;
+        output: number;
+        reasoning: number;
+        cost: number;
+        hit?: number;
+        unpriced: string[];
+    };
+    rows: UsageRow[];
+}
 export interface SwarmStatus {
     v: typeof STATUS_VERSION;
     /** Tree root agent id. */
@@ -85,6 +122,8 @@ export interface SwarmStatus {
     runs: RunRow[];
     warnings: WarningRow[];
     ledger: LedgerRow[];
+    /** Measured subagent token usage of this tree (optional: older records and trees without children lack it). */
+    usage?: UsageStatus;
 }
 /** Structural check used by the projection fold and the view schema; never throws on foreign data, only reports. */
 export declare function isSwarmStatus(value: unknown): value is SwarmStatus;

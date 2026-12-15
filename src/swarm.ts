@@ -23,7 +23,7 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
-import { autofillFromCatalog, coverageWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey } from './profiles.ts'
+import { autofillFromCatalog, coverageWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
 import type { CatalogReader } from './profiles.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
@@ -42,6 +42,10 @@ import { STATUS_VERSION, compact } from './status.ts'
 import { StatusPublisher } from './panel.ts'
 import type { Appender } from './panel.ts'
 import type { FetchLike } from './leaderboard/types.ts'
+import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTotals, addTotals } from './usage.ts'
+import type { HitChoice, SessionLike } from './usage.ts'
+import type { UsageStatus } from './status.ts'
+import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 
 export interface DelegateArgs {
   description: string
@@ -58,7 +62,9 @@ export interface DelegateArgs {
 
 export type DelegateResult =
   | { kind: 'activation'; name: string; tier: Tier; profile: string; requested_tier: Tier; notes: string[]; worktree?: string; branch?: string
-      effort?: string; requested_effort?: string; effort_source?: 'explicit' | 'default' | 'inherited'; effective_cost?: number; accounting_tier?: Tier }
+      effort?: string; requested_effort?: string; effort_source?: 'explicit' | 'default' | 'inherited'; effective_cost?: number; accounting_tier?: Tier
+      /** Cache hit ratio the cost was folded with, and where it came from (profiles with a cache-read price only). */
+      cache_hit?: HitChoice; structured?: boolean }
   | { kind: 'queued'; ticket: string; position: number; requested_tier: Tier; notes: string[] }
 
 interface Pending {
@@ -140,9 +146,22 @@ export class Swarm {
   /** The last price switch: when it was due (`at`), when it was applied (`seenAt`), what changed. */
   lastSwitch: { at: number; seenAt: number; changes: PriceChange[] } | undefined
   private disposed = false
+  /** Measured subagent token usage: per root session (rows, rolling hit windows) and global per profile. */
+  readonly usage: UsageBook
+  /** Something was folded since the last save of the global usage file. */
+  private usageDirty = false
 
-  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number } = {}) {
+  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined } = {}) {
     this.now = options.now ?? Date.now
+    const usageCfg = config.usage
+    const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => ctx.logger.warn(msg))
+    this.usage = new UsageBook({
+      windowCalls: usageCfg?.windowCalls ?? 50,
+      store,
+      profileOf: route => this.profiles.find(p => routeKey(p.route) === route)?.id,
+      // Local children only: the Agent registry holds their Session. External backends stay undefined (unknown).
+      sessionOf: options.sessionOf ?? (id => ((this.ctx.get('agents') as { get(id: string): unknown } | undefined)?.get(id) as Agent | undefined)?.session as unknown as SessionLike | undefined),
+    })
     this.health = new HealthBook(config.health.cooldownMs)
     this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => ctx.logger.warn(msg), record => this.changed(record.root))
     const panel = config.panel
@@ -427,6 +446,8 @@ export class Swarm {
 
   /** Root agent ended: publish its last state, then free the bookkeeping. */
   forgetRoot(root: string): void {
+    // Release point of session-level usage (rows, rolling hit windows, cursors); global totals stay.
+    this.usage.forgetRoot(root)
     this.runs.delete(root)
     this.rootAgents.delete(root)
     this.publisher?.forget(root)
@@ -453,11 +474,13 @@ export class Swarm {
       tier: r.tier, profile: r.profile, effort: r.effort, child: r.child, note: r.notes[0]?.slice(0, 100),
     }))
     const maxDepth = this.maxDepth()
+    const usage = this.usageStatus(root)
     return {
       v: STATUS_VERSION, root, at: Date.now(), tiers,
       high: { running: this.tracker.highLoad(root), max: this.effort.highConcurrency, threshold: this.effort.highThreshold },
       tree: { running: tree.running, limit: tree.limit, ...maxDepth !== undefined ? { maxDepth } : {} },
       runs: rows, warnings, ledger,
+      ...usage ? { usage } : {},
     }
   }
 
@@ -477,6 +500,93 @@ export class Swarm {
 
   profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined {
     return this.profiles.find(p => p.route.provider === route.provider && p.route.model === route.model)
+  }
+
+  // ── measured usage and cache hit ratio ─────────────────────────────────
+
+  /**
+   * Fold new events of this tree's running children (O(new events) per child). Awaited before every routing
+   * decision that can await; never throws (a failed read only warns, routing then uses what was folded).
+   */
+  async refreshUsage(root: string): Promise<void> {
+    try { if (await this.usage.refresh(root)) { this.usageDirty = true; this.changed(root) } } catch (error) {
+      this.ctx.logger.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+    }
+  }
+
+  /**
+   * Child finished: fold its remaining events, mark it ended, then save the global totals if anything was
+   * counted since the last save. Runs detached from the settlement path; failures only warn.
+   */
+  private async endUsage(childId: string): Promise<void> {
+    const root = this.usage.rootOfChild(childId)
+    try { if (await this.usage.end(childId)) this.usageDirty = true } catch (error) {
+      this.ctx.logger.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+    }
+    if (root) this.changed(root)
+    if (this.usageDirty) { this.usageDirty = false; await this.usage.store.persist() }
+  }
+
+  /** Cache hit ratio for one profile in one tree: hand-written values first, then measurements (see chooseHitRatio). */
+  hitFor(root: string, profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice {
+    const cfg = this.config.usage
+    const win = this.usage.window(root, profile.id)
+    const g = this.usage.store.get(profile.id)
+    return chooseHitRatio({
+      ...typeof profile.cacheHitRatio === 'number' ? { profile: profile.cacheHitRatio } : {},
+      ...typeof cfg?.cacheHitRatio === 'number' ? { global: cfg.cacheHitRatio } : {},
+      ...win ? { session: { calls: win.calls, ratio: win.ratio() } } : {},
+      ...g ? { measured: { calls: g.calls, ratio: hitRatio(g) } } : {},
+      minCalls: cfg?.minCalls ?? 20,
+    })
+  }
+
+  /**
+   * Profiles as this tree's routing sees them: priced with a cache-read price and a non-zero hit ratio,
+   * cost / tier / effort factors are folded (`withCacheHit`); everything else is the shared object itself.
+   * With no cache price or hit ratio 0 the result is `this.profiles` unchanged.
+   */
+  profilesFor(root: string): Profile[] {
+    const thresholds = this.config.selection.tierThresholds
+    let changed = false
+    const out = this.profiles.map((p) => {
+      if (!p.price || p.price.cacheRead === undefined) return p
+      const q = withCacheHit(p, this.hitFor(root, p), thresholds, this.effort)
+      if (q !== p) changed = true
+      return q
+    })
+    return changed ? out : this.profiles
+  }
+
+  /** Panel block: per-child tokens and spend of this tree; undefined while no child is followed. */
+  usageStatus(root: string): UsageStatus | undefined {
+    const children = this.usage.children(root)
+    if (!children.length) return undefined
+    const priceOf = (route: string) => this.profiles.find(p => routeKey(p.route) === route)?.price
+    const total = emptyTotals()
+    let cost = 0
+    const unpriced = new Set<string>()
+    const rows = children.map((c) => {
+      const t = emptyTotals()
+      for (const x of Object.values(c.byRoute)) addTotals(t, x)
+      addTotals(total, t)
+      const priced = priceRoutes(c.byRoute, priceOf)
+      for (const u of priced.unpriced) unpriced.add(u)
+      cost += priced.cost
+      const hit = hitRatio(t)
+      return compact({
+        id: c.id, name: c.name, profile: c.profile, calls: t.calls, input: t.inputTokens, cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
+        output: t.outputTokens, reasoning: t.reasoningTokens,
+        cost: t.calls > 0 && priced.unpriced.length < Object.keys(c.byRoute).length ? round6(priced.cost) : undefined,
+        unpriced: priced.unpriced.length ? true : undefined, hit: hit === undefined ? undefined : round4(hit),
+        unknown: c.unknown ? true : undefined, skipped: c.skipped || undefined, ended: c.ended,
+      })
+    })
+    const hit = hitRatio(total)
+    return {
+      total: compact({ calls: total.calls, input: total.inputTokens, cacheRead: total.cacheReadTokens, cacheWrite: total.cacheWriteTokens, output: total.outputTokens, reasoning: total.reasoningTokens, cost: round6(cost), hit: hit === undefined ? undefined : round4(hit), unpriced: [...unpriced] }),
+      rows,
+    }
   }
 
   // ── tree facts ──────────────────────────────────────────────────────────
@@ -535,7 +645,7 @@ export class Swarm {
     if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover)
     if (!this.config.rootPolicy) return ''
     return rootPolicy({
-      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.profiles,
+      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.profilesFor(this.rootId(agent)),
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
       effort: this.effort, nativeTakeover,
     })
@@ -566,11 +676,13 @@ export class Swarm {
 
   private decide(args: DelegateArgs, parent: Agent, root: string, exclude?: Set<string>, allowDowngrade = false): Decision {
     this.ensurePrices()
+    // Synchronous: callers that can await fold running children first (delegate, act retry). The queue drain
+    // and the settlement auto-retry run synchronously and use the windows as last folded.
     const allowed = this.allowedRoutes()
     // With queuing off there is nothing to wait in, so queue-then-downgrade downgrades at once.
     const downgrade = allowDowngrade || !this.config.queue.enabled
     return select({ taskType: args.task_type, difficulty: args.difficulty ?? 'medium', reason: args.reason ?? '', ...args.profile ? { profile: args.profile } : {}, ...args.reasoning_effort ? { effort: args.reasoning_effort } : {}, ...downgrade ? { allowDowngrade: true } : {} }, {
-      profiles: this.profiles, taskTypes: this.taskTypes, tiers: this.config.tiers, policy: this.config.selection,
+      profiles: this.profilesFor(root), taskTypes: this.taskTypes, tiers: this.config.tiers, policy: this.config.selection,
       ...allowed ? { allowed: (r: Route) => allowed.some(a => a.provider === r.provider && a.model === r.model) } : {},
       healthy: p => this.health.healthy(routeKey(p.route)),
       tierLoad: tier => this.tracker.tierLoad(root, tier),
@@ -615,6 +727,8 @@ export class Swarm {
       }
       return this.startOn(args, parent, root, undefined, 'standard', 'standard', notes, signal, 0, new Set(), effort)
     }
+    // Steps finished by running children count before this routing decision.
+    await this.refreshUsage(root)
     const decision = this.decide(args, parent, root)
     return this.act(decision, args, parent, root, signal, 0, new Set())
   }
@@ -652,6 +766,7 @@ export class Swarm {
       if (isProviderFailure(message) || /MODEL|LLM_|route/i.test(code ?? '')) {
         this.health.markDown(routeKey(decision.profile.route), message)
         if (attempt < this.config.health.maxRetries) {
+          await this.refreshUsage(root)
           const next = this.decide(args, parent, root, tried)
           if (next.kind === 'start') next.notes.unshift(`${decision.profile.id} 启动失败（${message.slice(0, 120)}），改用同类备选。`)
           return this.act(next, args, parent, root, signal, attempt + 1, tried)
@@ -678,6 +793,19 @@ export class Swarm {
         this.worktrees.set(root, [...this.worktrees.get(root) ?? [], worktree])
         prompt += `\n\n[dsh-swarm] 你在独立的 git worktree 里工作：${worktree.path}（分支 ${worktree.branch}）。只改这个目录。完成后尽量在该分支提交；没提交的改动会在合并前由主代理代为提交。最终回答写明：改了哪些文件、测试结果、未完成项。`
       }
+      // Structured reports only where the provider can enforce the schema; otherwise it would refuse the start.
+      let outputSchema: typeof RESULT_SCHEMA | undefined
+      if (this.config.result?.structured === true) {
+        const caps = (() => { try { return (this.ctx.subagents.getProvider(this.config.provider) as { capabilities?: { outputSchema?: boolean } } | undefined)?.capabilities } catch { return undefined } })()
+        if (caps?.outputSchema === true) {
+          outputSchema = RESULT_SCHEMA
+          prompt += structuredPromptSuffix(this.config.language)
+        } else {
+          notes.push(`result.structured 已开启，但子代理提供方 ${this.config.provider} 不支持 outputSchema，这次按普通文本回报。`)
+        }
+      }
+      const hit = profile?.price?.cacheRead !== undefined && !userWrittenCost(profile) ? this.hitFor(root, profile) : undefined
+      if (hit && hit.ratio > 0) notes.push(`缓存命中率 ${Math.round(hit.ratio * 1000) / 1000}（来源 ${hit.source}${hit.calls !== undefined ? `，${hit.calls} 次调用` : ''}）已计入有效成本。`)
       const maxDepth = this.maxDepth()
       const effortId = effort ? effort.id : profile?.pinnedEffort
       const agentOptions = profile
@@ -693,10 +821,12 @@ export class Swarm {
         ...agentOptions ? { agentOptions } : {},
         ...maxDepth !== undefined ? { maxDepth } : {},
         ...worktree ? { cwd: worktree.path } : {},
+        ...outputSchema ? { outputSchema: outputSchema as never } : {},
         signal,
         delivery: 'parent',
       })
       reservation.bind(activation.childId)
+      this.usage.track(root, activation.childId, { name: activation.name, ...profile ? { profileId: profile.id, defaultRoute: routeKey(profile.route) } : {} })
       const started: Started = { childId: activation.childId, name: activation.name, root, parent, args, ...profile ? { profile } : {}, tier, attempt, tried, ...worktree ? { worktree } : {} }
       this.started.set(activation.childId, started)
       const origin = this.queueOrigin.get(args)
@@ -713,6 +843,7 @@ export class Swarm {
         outcome: attempt > 0 ? 'retried' : 'started', requestedTier, tier, child: activation.name, notes,
         ...profile ? { profile: profile.id, route: routeKey(profile.route) } : {},
         ...effortFields(effort, profile),
+        ...hit ? { cacheHit: hit.ratio, cacheHitSource: hit.source } : {},
       })
       return {
         kind: 'activation', name: activation.name, tier, profile: profile?.id ?? '(inherit)', requested_tier: requestedTier, notes,
@@ -721,6 +852,8 @@ export class Swarm {
           ...effort.id ? { effort: effort.id } : {}, requested_effort: effort.requested, effort_source: effort.source,
           ...profile ? { effective_cost: effort.effectiveCost, accounting_tier: effort.accountingTier } : {},
         } : profile?.pinnedEffort ? { effort: profile.pinnedEffort } : {},
+        ...hit ? { cache_hit: hit } : {},
+        ...outputSchema ? { structured: true } : {},
       }
     } catch (error) {
       reservation.release()
@@ -756,6 +889,7 @@ export class Swarm {
   private onSettled(started: Started, result: SubagentResult): void {
     this.started.delete(started.childId)
     this.tracker.end(started.root, started.childId)
+    void this.endUsage(started.childId)
     this.patchRun(started.root, started.childId, { state: 'ended', endedAt: Date.now(), stopReason: result.stopReason })
     const failureText = `${result.diagnostic ?? ''}\n${textOf(result)}`
     const failed = started.profile
@@ -782,7 +916,12 @@ export class Swarm {
     if (!child) {
       // External backend (no local Agent): list it on the panel under its parent's tree; it takes no tier slot.
       const parent = this.ctx.get('agents')?.get(info.parentSessionId) as Agent | undefined
-      if (parent) this.setRun(this.rootId(parent), { id: info.id, name: info.id, source: 'native', state: 'running', model: info.provider, depth: depthOf(parent) + 1, startedAt: Date.now() })
+      if (parent) {
+        const root = this.rootId(parent)
+        this.setRun(root, { id: info.id, name: info.id, source: 'native', state: 'running', model: info.provider, depth: depthOf(parent) + 1, startedAt: Date.now() })
+        // No readable session: its usage is unknown, not zero.
+        this.usage.markUnknown(root, info.id, info.id)
+      }
       return
     }
     const route = currentRoute(child)
@@ -796,6 +935,7 @@ export class Swarm {
       ...profile ? { profile: profile.id, tier: profile.tier } : {}, ...route ? { model: routeKey(route) } : {},
       effort, depth: depthOf(child), startedAt: Date.now(),
     })
+    this.usage.track(root, info.id, { name: (child as { name?: string }).name ?? info.id, ...profile ? { profileId: profile.id } : {}, ...route ? { defaultRoute: routeKey(route) } : {} })
     if (!profile && !high) return
     this.tracker.add(root, info.id, { ...profile ? { tier: profile.tier } : {}, profileId: profile?.id ?? '(native)', ...effort ? { effort } : {}, ...high ? { high: true } : {} })
     this.ledger.add({
@@ -812,6 +952,7 @@ export class Swarm {
 
   onChildEnd(info: SubagentRunEndInfo): void {
     if (this.started.has(info.id)) return
+    void this.endUsage(info.id)
     this.patchRun(undefined, info.id, { state: 'ended', endedAt: Date.now(), stopReason: info.stopReason })
     this.tracker.end(undefined, info.id)
     for (const root of new Set(this.pending.map(p => p.root))) this.drain(root)
@@ -933,3 +1074,6 @@ function effortFields(effort: EffortChoice | undefined, profile: Profile | undef
     effortFactor: effort.factor, ...profile ? { effectiveCost: effort.effectiveCost, accountingTier: effort.accountingTier } : {}, highEffort: effort.high,
   }
 }
+
+const round4 = (v: number) => Math.round(v * 1e4) / 1e4
+const round6 = (v: number) => Math.round(v * 1e6) / 1e6

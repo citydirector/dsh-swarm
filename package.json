@@ -41,7 +41,8 @@
     "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
     "build:client": "node scripts/build-client.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "mutate": "node scripts/mutate.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.20.0"

@@ -110,7 +110,7 @@ function current(schedule: PriceSchedule, at: number): { price: Price; label: st
   return { price: schedule.base, label: schedule.baseLabel }
 }
 
-const keyOf = (c: { price: Price; label: string }) => `${c.label}|${c.price.input}|${c.price.output}`
+const keyOf = (c: { price: Price; label: string }) => `${c.label}|${c.price.input}|${c.price.output}|${c.price.cacheRead ?? ''}|${c.price.cacheWrite ?? ''}`
 
 /**
  * Price at `at`, plus the next change within `horizonDays`. Real zone offsets
@@ -143,7 +143,12 @@ export function schedulePrices(s: PriceSchedule): Array<{ label: string; price: 
 
 export interface PriceInput extends Price {
   label?: string
-  periods?: Array<{ label?: string; input: number; output: number; windows: Array<{ from: string; to: string; days?: Array<number | string>; timezone?: string }> }>
+  periods?: Array<{ label?: string; input: number; output: number; cacheRead?: number; cacheWrite?: number; windows: Array<{ from: string; to: string; days?: Array<number | string>; timezone?: string }> }>
+}
+
+/** Price fields of a user or catalog entry; cache prices only when written (absent ≠ 0). */
+export function priceOf(p: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): Price {
+  return { input: p.input, output: p.output, ...typeof p.cacheRead === 'number' ? { cacheRead: p.cacheRead } : {}, ...typeof p.cacheWrite === 'number' ? { cacheWrite: p.cacheWrite } : {} }
 }
 
 export function normalizeDays(days: ReadonlyArray<number | string> | undefined): number[] | undefined {
@@ -157,7 +162,7 @@ export function normalizeDays(days: ReadonlyArray<number | string> | undefined):
 export function scheduleFromInput(price: PriceInput): PriceSchedule {
   const periods = (price.periods ?? []).map((p, i) => ({
     label: p.label ?? `时段${i + 1}`,
-    price: { input: p.input, output: p.output },
+    price: priceOf(p),
     windows: p.windows.map((w) => {
       parseClock(w.from); parseClock(w.to)
       if (w.timezone && !validZone(w.timezone)) throw new Error(`不认识的时区：${w.timezone}`)
@@ -165,7 +170,7 @@ export function scheduleFromInput(price: PriceInput): PriceSchedule {
       return { from: w.from, to: w.to, ...days ? { days } : {}, ...w.timezone ? { timezone: w.timezone } : {} }
     }),
   })).filter(p => p.windows.length > 0)
-  return { base: { input: price.input, output: price.output }, baseLabel: price.label ?? (periods.length ? '常规' : '固定'), periods, source: 'user' }
+  return { base: priceOf(price), baseLabel: price.label ?? (periods.length ? '常规' : '固定'), periods, source: 'user' }
 }
 
 // ── applying the clock to profiles ──────────────────────────────────────
@@ -228,11 +233,15 @@ const CHAT_MODES = new Set(['chat', 'responses', 'completion'])
 interface LiteLlmEntry {
   input_cost_per_token?: number
   output_cost_per_token?: number
+  cache_read_input_token_cost?: number
+  cache_creation_input_token_cost?: number
   mode?: string
   source?: string
   off_peak_pricing?: {
     input_cost_per_token?: number
     output_cost_per_token?: number
+    cache_read_input_token_cost?: number
+    cache_creation_input_token_cost?: number
     windows?: LiteLlmWindow[]
   } & LiteLlmWindow
 }
@@ -240,8 +249,19 @@ interface LiteLlmEntry {
 /** A window either inside `windows[]` or written directly on `off_peak_pricing` (both shapes occur in the table). */
 interface LiteLlmWindow { hours_utc?: string | string[]; weekdays?: Array<number | string>; weekday_timezone?: string }
 
+/** Cache prices of a catalog entry (USD per million), only the fields the entry has as non-negative numbers. */
+function cachePrices(e: { cache_read_input_token_cost?: number; cache_creation_input_token_cost?: number } | undefined): Pick<Price, 'cacheRead' | 'cacheWrite'> {
+  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  return {
+    ...ok(e?.cache_read_input_token_cost) ? { cacheRead: perMillion(e!.cache_read_input_token_cost!) } : {},
+    ...ok(e?.cache_creation_input_token_cost) ? { cacheWrite: perMillion(e!.cache_creation_input_token_cost!) } : {},
+  }
+}
+
 /**
  * Rows with a chat price; `off_peak_pricing` becomes one period with UTC windows.
+ * Cache prices (`cache_read_input_token_cost`, `cache_creation_input_token_cost`) are read when present,
+ * per period: an off-peak cache price applies only off-peak and is not copied to the base price.
  * A row whose windows cannot be read is dropped (and listed in `skipped`):
  * keeping it would price it at the peak rate all week without saying why.
  */
@@ -253,7 +273,7 @@ export function rowsFromLiteLlm(table: Record<string, unknown>): { rows: BoardRo
     if (model === 'sample_spec' || !e || typeof e !== 'object') continue
     if (typeof e.input_cost_per_token !== 'number' || typeof e.output_cost_per_token !== 'number') continue
     if (e.mode && !CHAT_MODES.has(e.mode)) continue
-    const price = { input: perMillion(e.input_cost_per_token), output: perMillion(e.output_cost_per_token) }
+    const price: Price = { input: perMillion(e.input_cost_per_token), output: perMillion(e.output_cost_per_token), ...cachePrices(e) }
     let periods: PricePeriod[] | undefined
     const op = e.off_peak_pricing
     // `weekdays` / `weekday_timezone` written on off_peak_pricing apply to every window that does not set its own.
@@ -280,7 +300,7 @@ export function rowsFromLiteLlm(table: Record<string, unknown>): { rows: BoardRo
           }
         }
         if (!windows.length) throw new Error('没有可用的时间窗')
-        periods = [{ label: '低谷', price: { input: perMillion(op!.input_cost_per_token ?? e.input_cost_per_token), output: perMillion(op!.output_cost_per_token ?? e.output_cost_per_token) }, windows }]
+        periods = [{ label: '低谷', price: { input: perMillion(op!.input_cost_per_token ?? e.input_cost_per_token), output: perMillion(op!.output_cost_per_token ?? e.output_cost_per_token), ...cachePrices(op) }, windows }]
       } catch (error) {
         skipped.push(`${model}: ${(error as Error).message}`)
         continue

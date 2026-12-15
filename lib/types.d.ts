@@ -25,6 +25,10 @@ export interface Route {
 export interface Price {
     input: number;
     output: number;
+    /** Cache-read input price; missing = billed as `input` (never assumed cheaper). */
+    cacheRead?: number;
+    /** Cache-write (creation) input price; missing = billed as `input`. */
+    cacheWrite?: number;
 }
 /** User price: fixed, or with time-of-use periods (see pricing.ts). */
 export interface ProfilePriceInput extends Price {
@@ -34,6 +38,8 @@ export interface ProfilePriceInput extends Price {
         label?: string;
         input: number;
         output: number;
+        cacheRead?: number;
+        cacheWrite?: number;
         /** `from`/`to` are HH:MM in `timezone` (default UTC); `days` are ISO weekdays 1–7 or mon…sun. */
         windows: Array<{
             from: string;
@@ -65,6 +71,8 @@ export interface ProfileInput {
     defaultEffort?: string;
     /** Cost factor per effort id, relative to medium = 1. Overrides price derivation and the global table. */
     effortCost?: Record<string, number>;
+    /** Hand-written cache hit ratio (0–1) for cost folding; wins over the global setting and measurements. */
+    cacheHitRatio?: number;
     enabled?: boolean;
     /** Set by the plugin for profiles generated from the Host whitelist (not a config field). */
     origin?: 'host-whitelist';
@@ -90,6 +98,14 @@ export interface Profile {
     pinnedEffort?: string;
     /** Per-profile factors (user or derived from price); the global table covers the rest. */
     effortCost?: Record<string, number>;
+    /** Hand-written cache hit ratio (provenance `cacheHitRatio: user`). */
+    cacheHitRatio?: number;
+    /** Cache hit ratio this view was folded with (set on per-decision copies only, see `withCacheHit`). */
+    cacheHit?: {
+        ratio: number;
+        source: string;
+        calls?: number;
+    };
     /** Field-level provenance for tier, cost, contextWindow and each strength (`strengths.coding`). */
     provenance: Record<string, Provenance>;
     /** Price schedule (user or online); `price` holds the price at the last clock tick. */

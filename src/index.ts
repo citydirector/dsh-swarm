@@ -20,6 +20,7 @@ import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
 import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
+import type { SessionLike } from './usage.ts'
 import type { Profile } from './types.ts'
 
 // The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
@@ -29,7 +30,7 @@ export { Swarm } from './swarm.ts'
 export * from './types.ts'
 export { select, rankCandidates, scoreFor, shiftTier } from './select.ts'
 export * from './effort.ts'
-export { normalizeProfiles, autofillFromCatalog } from './profiles.ts'
+export { normalizeProfiles, autofillFromCatalog, withCacheHit, userWrittenCost } from './profiles.ts'
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts'
 export { liveBenchAdapter } from './leaderboard/livebench.ts'
 export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts'
@@ -38,6 +39,10 @@ export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/
 export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmStatus, statusProjection } from './status.ts'
 export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts'
 export { StatusPublisher } from './panel.ts'
+export { UsageBook, UsageStore, HitWindow, chooseHitRatio, foldUsage, hitRatio, priceRoutes, spend, streamUsage, validUsage } from './usage.ts'
+export type { HitChoice, HitSource, UsageTotals, SessionLike } from './usage.ts'
+export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
+export type { UsageRow, UsageStatus } from './status.ts'
 
 export const name = 'dsh-swarm'
 export const inject = ['tools', 'systemPrompt', 'subagents']
@@ -127,7 +132,7 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
   } as unknown as ToolDefinition
 }
 
-export function apply(ctx: Context, input: Config, options: { appender?: Appender } = {}): Swarm | undefined {
+export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined } = {}): Swarm | undefined {
   const config = plainConfig(input)
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
   // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,
@@ -208,9 +213,11 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       // Resolve to undefined: Cordis treats a plugin body's resolved value as an effect.
     }
     ctx.inject(['sessionProjections'], register)
-    ;(ctx as unknown as { on(name: string, cb: (p: { agent?: { id: string } }) => void): void })
-      .on('agent/disposed', ({ agent }) => { if (agent) swarm.forgetRoot(agent.id) })
   }
+  // Root agent gone: release its panel rows and its session-level usage (hit windows, cursors). Registered
+  // with the panel off too, so session-level usage never outlives its root.
+  ;(ctx as unknown as { on(name: string, cb: (p: { agent?: { id: string } }) => void): void })
+    .on('agent/disposed', ({ agent }) => { if (agent) swarm.forgetRoot(agent.id) })
 
   ctx.inject(['commands'], (child: Context) => {
     const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands

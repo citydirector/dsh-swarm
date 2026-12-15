@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for the routing and cost rules: each entry breaks one rule in the source,
+ * runs the spec that is supposed to guard it, and expects that spec to fail.
+ * A mutant that survives (spec still passes) means the rule is not really tested.
+ *
+ * Usage: node scripts/mutate.mjs [--only id,id] [--list]
+ * The source file is restored after every mutant, also on error or Ctrl+C.
+ */
+import { readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const vitest = join(root, 'node_modules', 'vitest', 'vitest.mjs')
+
+/** @type {{ id: string, file: string, find: string, replace: string, spec: string | string[], rule: string }[]} */
+export const MUTANTS = [
+  { id: 'strong-reason', file: 'src/select.ts', find: "requested === 'strong' && reason.length < ctx.policy.minStrongReasonChars", replace: "requested === 'strong' && reason.length < 0", spec: 'tests/select.spec.ts', rule: 'strong needs a long enough reason, otherwise standard' },
+  { id: 'tree-full-queues', file: 'src/select.ts', find: 'if (ctx.treeFree <= 0) {', replace: 'if (ctx.treeFree < 0) {', spec: 'tests/select.spec.ts', rule: 'a full subagent tree queues instead of starting' },
+  { id: 'whitelist', file: 'src/select.ts', find: 'if (ctx.allowed && !ctx.allowed(c.profile.route))', replace: 'if (ctx.allowed && false)', spec: 'tests/select.spec.ts', rule: 'profiles outside the host whitelist are skipped' },
+  { id: 'cooldown', file: 'src/select.ts', find: 'if (!ctx.healthy(c.profile))', replace: 'if (false)', spec: 'tests/select.spec.ts', rule: 'profiles in cooldown are skipped' },
+  { id: 'tier-full', file: 'src/select.ts', find: 'const tierFull = ctx.tierLoad(capTier) >= ctx.tiers[capTier].maxConcurrent', replace: 'const tierFull = ctx.tierLoad(capTier) > ctx.tiers[capTier].maxConcurrent', spec: 'tests/select.spec.ts', rule: 'a tier at its concurrency limit counts as full' },
+  { id: 'no-auto-strong', file: 'src/select.ts', find: "TIERS.slice(i + 1).filter(t => t !== 'strong')", replace: 'TIERS.slice(i + 1).filter(t => true)', spec: 'tests/select.spec.ts', rule: 'routing never escalates into strong on its own' },
+  { id: 'cheaper-first', file: 'src/select.ts', find: 'b.s - a.s || costOf(a.p) - costOf(b.p)', replace: 'b.s - a.s || costOf(b.p) - costOf(a.p)', spec: 'tests/select.spec.ts', rule: 'equal scores prefer the cheaper effective cost' },
+  { id: 'hold-in-tier', file: 'src/select.ts', find: "if (fullMode === 'hold' && capacityBlocked && c.tier !== requested) continue", replace: "if (false) continue", spec: 'tests/select.spec.ts', rule: 'queue-then-downgrade holds the requested tier until allowed to downgrade' },
+  // Cache pricing and measured usage.
+  { id: 'cache-missing-price', file: 'src/price-tier.ts', find: 'if (h === 0 || price.cacheRead === undefined) return price.input', replace: 'if (h === 0) return price.input; if (price.cacheRead === undefined) return (1 - h) * price.input', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a missing cache-read price never makes a model look cheaper' },
+  { id: 'hit-clamp', file: 'src/price-tier.ts', find: 'return Math.min(1, Math.max(0, hit))', replace: 'return hit', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'hit ratios are clamped to [0, 1]' },
+  { id: 'hand-profile-first', file: 'src/usage.ts', find: "if (typeof input.profile === 'number') return", replace: "if (false) return", spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a hand-written profile hit ratio wins' },
+  { id: 'hand-global-first', file: 'src/usage.ts', find: "if (typeof input.global === 'number') return", replace: "if (false) return", spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a hand-written global hit ratio beats measurements' },
+  { id: 'session-min-calls', file: 'src/usage.ts', find: 'if (s && s.calls >= min && s.ratio !== undefined)', replace: 'if (s && s.calls >= 0 && s.ratio !== undefined)', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a session window below minCalls is not used' },
+  { id: 'window-evicts', file: 'src/usage.ts', find: 'while (this.items.length > this.cap) {', replace: 'while (false) {', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'the rolling window keeps only the last N calls' },
+  { id: 'negative-count', file: 'src/usage.ts', find: "typeof v === 'number' && Number.isInteger(v) && v >= 0", replace: "typeof v === 'number' && Number.isInteger(v)", spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a usage record with a negative count is dropped' },
+  { id: 'fold-serial', file: 'src/usage.ts', find: 'const run = c.chain.then(() => this.foldOnce(c), () => this.foldOnce(c))', replace: 'const run = this.foldOnce(c)', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'concurrent refreshes never count an event twice' },
+  { id: 'track-takes-over', file: 'src/usage.ts', find: 'r.children.set(id, { id, name: info.name, ...info.profileId', replace: 'if (!prev) r.children.set(id, { id, name: info.name, ...info.profileId', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a child tracked by swarm replaces the placeholder from an early start event' },
+  { id: 'hand-cost-kept', file: 'src/profiles.ts', find: 'if (ratio === 0 || !p.price || p.price.cacheRead === undefined || userWrittenCost(p)) return p', replace: 'if (ratio === 0 || !p.price || p.price.cacheRead === undefined) return p', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a hand-written cost is never folded with a hit ratio' },
+  { id: 'structured-off', file: 'src/swarm.ts', find: 'if (this.config.result?.structured === true) {', replace: 'if (true) {', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'structured reports stay off unless enabled' },
+]
+
+function runSpec(spec) {
+  const specs = Array.isArray(spec) ? spec : [spec]
+  const r = spawnSync(process.execPath, [vitest, 'run', ...specs], { cwd: root, encoding: 'utf8', timeout: 240000 })
+  return r.status
+}
+
+function main() {
+  const args = process.argv.slice(2)
+  if (args.includes('--list')) { for (const m of MUTANTS) console.log(`${m.id}\t${[m.spec].flat().join(' ')}\t${m.rule}`); return 0 }
+  const onlyArg = args[args.indexOf('--only') + 1]
+  const only = args.includes('--only') && onlyArg ? new Set(onlyArg.split(',')) : undefined
+  const picked = MUTANTS.filter(m => !only || only.has(m.id))
+  if (only) for (const id of only) if (!MUTANTS.some(m => m.id === id)) { console.error(`unknown mutant: ${id}`); return 2 }
+  let current
+  const restore = () => { if (current) { writeFileSync(current.path, current.text); current = undefined } }
+  process.on('SIGINT', () => { restore(); process.exit(130) })
+  const results = []
+  for (const m of picked) {
+    const path = join(root, m.file)
+    const text = readFileSync(path, 'utf8')
+    const hits = text.split(m.find).length - 1
+    if (hits !== 1) { results.push({ m, verdict: `not applicable (${hits} matches)` }); continue }
+    current = { path, text }
+    try {
+      writeFileSync(path, text.replace(m.find, m.replace))
+      const status = runSpec(m.spec)
+      results.push({ m, verdict: status === 0 ? 'SURVIVED' : 'killed' })
+    } finally { restore() }
+  }
+  for (const { m, verdict } of results) console.log(`${verdict.padEnd(10)} ${m.id.padEnd(18)} ${m.rule}`)
+  const bad = results.filter(r => r.verdict !== 'killed')
+  console.log(`${results.length - bad.length}/${results.length} mutants killed`)
+  return bad.length ? 1 : 0
+}
+
+process.exitCode = main()

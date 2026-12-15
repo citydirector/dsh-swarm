@@ -55,6 +55,20 @@ export interface PricesConfig {
         afterMinutes: number;
     };
 }
+/** Cache-aware cost folding and measured usage (see usage.ts). */
+export interface UsageConfig {
+    /**
+     * Hand-written global cache hit ratio (0–1). Optional on purpose: undefined = not written (measurements
+     * may apply), 0 = written as 0 (wins over measurements). A profile's own `cacheHitRatio` wins over it.
+     */
+    cacheHitRatio?: number;
+    /** Measured samples needed before a session window or the global total is used. */
+    minCalls: number;
+    /** Calls kept in each root-session × profile rolling window. */
+    windowCalls: number;
+    /** Global per-profile usage totals; `$DSH_HOME/` and `~/` expand; empty = memory only. */
+    file: string;
+}
 export interface Config {
     enabled: boolean;
     /** Inject the delegation policy into root agents of every preset. */
@@ -104,6 +118,12 @@ export interface Config {
         livebench: LiveBenchConfig;
     };
     prices: PricesConfig;
+    /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
+    usage: UsageConfig;
+    /** Structured child reports through the subagent `outputSchema` (providers that support it). */
+    result: {
+        structured: boolean;
+    };
     /** Reply language of injected prompt text. */
     language: 'zh' | 'en';
 }

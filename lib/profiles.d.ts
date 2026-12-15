@@ -6,7 +6,7 @@
 import type { Profile, ProfileInput, Route, SelectionPolicy } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 export declare const routeKey: (route: Pick<Route, "provider" | "model">) => string;
-export { blendedPrice, costFromPrice, tierFromCost, tierFromPrice } from './price-tier.ts';
+export { blendedPrice, clampHit, costFromPrice, effectiveInput, tierFromCost, tierFromPrice } from './price-tier.ts';
 export interface NormalizeResult {
     profiles: Profile[];
     warnings: string[];
@@ -62,4 +62,17 @@ export declare function autofillFromCatalog(profiles: Profile[], llm: CatalogRea
  * `deriveFromPrice`, the remaining keys are derived from the price (thinking is
  * billed as output); the global table covers whatever is left at lookup time.
  */
-export declare function deriveEffortCosts(profiles: Profile[], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): void;
+export declare function deriveEffortCosts(profiles: Profile[], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>, hit?: number): void;
+/** Whether the profile's relative cost was written by hand (`cost:`), not derived from a price. */
+export declare function userWrittenCost(p: Pick<Profile, 'provenance' | 'priceDriven'>): boolean;
+/**
+ * A copy of the profile priced at cache hit ratio `hit`: cost and tier where they are derived from the
+ * price, and price-derived effort factors. Returns the profile itself (same reference) when nothing would
+ * change: hit 0, no price, no cache-read price, or a hand-written cost (written values are never folded).
+ * The copy owns its provenance object, so deriving factors on it never touches the shared profile.
+ */
+export declare function withCacheHit(p: Profile, hit: {
+    ratio: number;
+    source: string;
+    calls?: number;
+}, thresholds: SelectionPolicy['tierThresholds'], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile;

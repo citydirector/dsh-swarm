@@ -62,6 +62,35 @@ export interface LedgerRow {
   note?: string
 }
 
+/** Token usage of one child (tokens are disjoint: input = uncached input only). */
+export interface UsageRow {
+  id: string
+  name: string
+  profile?: string
+  calls: number
+  input: number
+  cacheRead: number
+  cacheWrite: number
+  output: number
+  reasoning: number
+  /** USD; absent when no counted route has a price (never estimated). */
+  cost?: number
+  /** Some routes of this child have no price. */
+  unpriced?: boolean
+  /** cacheRead / (input + cacheRead + cacheWrite). */
+  hit?: number
+  /** No local session could be read (external backend). */
+  unknown?: boolean
+  /** Usage records dropped for malformed counts. */
+  skipped?: number
+  ended: boolean
+}
+
+export interface UsageStatus {
+  total: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; reasoning: number; cost: number; hit?: number; unpriced: string[] }
+  rows: UsageRow[]
+}
+
 export interface SwarmStatus {
   v: typeof STATUS_VERSION
   /** Tree root agent id. */
@@ -75,6 +104,8 @@ export interface SwarmStatus {
   runs: RunRow[]
   warnings: WarningRow[]
   ledger: LedgerRow[]
+  /** Measured subagent token usage of this tree (optional: older records and trees without children lack it). */
+  usage?: UsageStatus
 }
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -184,6 +215,14 @@ export function formatStatus(status: SwarmStatus, options: { language?: 'zh' | '
     lines.push('')
     lines.push(zh ? '原生守卫提醒：' : 'native guard:')
     for (const w of status.warnings) lines.push(`- ${w.at} ${w.outcome}: ${w.text}`)
+  }
+  if (status.usage?.rows.length) {
+    const u = status.usage
+    const hit = (h: number | undefined) => (h === undefined ? '-' : `${Math.round(h * 1000) / 10}%`)
+    const usd = (c: number | undefined) => (c === undefined ? '-' : `$${c.toFixed(4)}`)
+    lines.push('')
+    lines.push(`${zh ? '子代理用量' : 'subagent usage'}: ${u.total.calls} ${zh ? '次调用' : 'calls'} · in ${u.total.input} · cache ${u.total.cacheRead}/${u.total.cacheWrite} · out ${u.total.output} · ${zh ? '命中率' : 'hit'} ${hit(u.total.hit)} · ${usd(u.total.cost)}${u.total.unpriced.length ? (zh ? `（未计价：${u.total.unpriced.join(', ')}）` : ` (unpriced: ${u.total.unpriced.join(', ')})`) : ''}`)
+    for (const r of u.rows) lines.push(`- ${r.name}${r.profile ? ` (${r.profile})` : ''} · ${r.unknown ? (zh ? '用量未知' : 'usage unknown') : `${r.calls} · in ${r.input} · cache ${r.cacheRead}/${r.cacheWrite} · out ${r.output} · ${hit(r.hit)} · ${usd(r.cost)}`}`)
   }
   const recent = options.recent === undefined ? status.ledger : status.ledger.slice(-options.recent)
   if (recent.length > 0) {

@@ -4,13 +4,14 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { Config, HostConfig } from './config.ts';
 import { Swarm } from './swarm.ts';
 import type { Appender } from './panel.ts';
+import type { SessionLike } from './usage.ts';
 import type { Profile } from './types.ts';
 export { HostConfig as Config };
 export { Swarm } from './swarm.ts';
 export * from './types.ts';
 export { select, rankCandidates, scoreFor, shiftTier } from './select.ts';
 export * from './effort.ts';
-export { normalizeProfiles, autofillFromCatalog } from './profiles.ts';
+export { normalizeProfiles, autofillFromCatalog, withCacheHit, userWrittenCost } from './profiles.ts';
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts';
 export { liveBenchAdapter } from './leaderboard/livebench.ts';
 export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts';
@@ -19,6 +20,10 @@ export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/
 export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmStatus, statusProjection } from './status.ts';
 export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts';
 export { StatusPublisher } from './panel.ts';
+export { UsageBook, UsageStore, HitWindow, chooseHitRatio, foldUsage, hitRatio, priceRoutes, spend, streamUsage, validUsage } from './usage.ts';
+export type { HitChoice, HitSource, UsageTotals, SessionLike } from './usage.ts';
+export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts';
+export type { UsageRow, UsageStatus } from './status.ts';
 export declare const name = "dsh-swarm";
 export declare const inject: string[];
 /** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
@@ -27,6 +32,7 @@ export declare function renderDelegate(value: unknown): string;
 export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
 export declare function apply(ctx: Context, input: Config, options?: {
     appender?: Appender;
+    sessionOf?: (childId: string) => SessionLike | undefined;
 }): Swarm | undefined;
 /** One `/swarm-scores` row: tier and cost with their sources, the price now and the next switch, strengths. */
 export declare function scoreLine(p: Profile): string;

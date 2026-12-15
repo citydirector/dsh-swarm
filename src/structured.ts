@@ -1,0 +1,32 @@
+/**
+ * Structured child reports. When `result.structured` is on and the subagent
+ * provider advertises `capabilities.outputSchema`, swarm_delegate passes
+ * RESULT_SCHEMA as the activation's `outputSchema`: the child must submit its
+ * result through the `structured_output` tool, and the settlement notice carries
+ * it as `Structured result: <json>`. Providers without the capability would
+ * reject the start, so the schema is then left out and the delegation notes say so.
+ */
+
+export const RESULT_STATUSES = ['done', 'partial', 'blocked', 'failed'] as const
+
+/** Object-root JSON Schema of a child's report. Lengths are hints in descriptions, not constraints (a schema miss fails the child). */
+export const RESULT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['status', 'summary'],
+  properties: {
+    status: { type: 'string', enum: [...RESULT_STATUSES], description: 'done 全部完成；partial 部分完成；blocked 被阻塞（写明缺什么）；failed 失败。' },
+    summary: { type: 'string', description: '结论，300 字以内。' },
+    changes: { type: 'array', items: { type: 'string' }, description: '每项一条改动：文件:位置 + 一句话。' },
+    evidence: { type: 'array', items: { type: 'string' }, description: '证据：命令、文件:行、链接。' },
+    unverified: { type: 'array', items: { type: 'string' }, description: '未验证或未确认的事项。' },
+    next: { type: 'string', description: '可选：建议的下一步。' },
+  },
+} as const
+
+/** Appended to the child's prompt when the schema is passed. */
+export function structuredPromptSuffix(language: 'zh' | 'en'): string {
+  return language === 'en'
+    ? '\n\n[dsh-swarm] Submit your final result by calling the structured_output tool (status, summary ≤300 chars, changes, evidence, unverified, optional next). Do not repeat the same content in your final text.'
+    : '\n\n[dsh-swarm] 完成后调用 structured_output 工具交结果：status（done/partial/blocked/failed）、summary（≤300 字）、changes（文件:位置 + 一句话）、evidence（命令/文件:行/链接）、unverified、next（可选）。最终正文不要再重复一遍这些内容。'
+}
