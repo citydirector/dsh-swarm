@@ -48,6 +48,8 @@ export const MUTANTS = [
   { id: 'esc-stop-at-heading', file: 'src/escalation.ts', find: '    if (NEXT_HEADING_RE.test(line)) break', replace: '    if (false) break', spec: 'tests/escalation.spec.ts', rule: 'only items under the escalation heading are counted' },
   { id: 'esc-structured-first', file: 'src/escalation.ts', find: '  if (Array.isArray(list)) return list.length', replace: '  if (false) return list.length', spec: 'tests/escalation.spec.ts', rule: 'a structured escalations list wins over the text' },
   { id: 'esc-batch-rule', file: 'src/escalation.ts', find: '一次提完：相关的操作合并成一条，别一步一申请。', replace: '', spec: 'tests/escalation.spec.ts', rule: 'children are told to batch escalation requests' },
+  { id: 'esc-inline', file: 'src/escalation.ts', find: '  const inline = INLINE_RE.exec(text)', replace: '  const inline = null as RegExpExecArray | null', spec: 'tests/escalation.spec.ts', rule: 'the one-line form of a summarizing report is counted' },
+  { id: 'esc-inline-none', file: 'src/escalation.ts', find: '  if (NONE_RE.test(body)) return 0', replace: '', spec: 'tests/escalation.spec.ts', rule: 'an escalation line that says none counts zero' },
 ]
 
 function runSpec(spec) {

@@ -31,6 +31,9 @@ export function leadEscalationPolicy(language: 'zh' | 'en'): string {
 }
 
 const HEADING_RE = /^[ \t]{0,3}(?:#{1,6}[ \t]*)?(?:\*\*)?(?:提权申请|Escalation requests)(?:\*\*)?[ \t]*[:：]?[ \t]*$/im
+/** One-line form a summarizing report uses: `提权申请：A；B` (label at line start, items split by semicolons). */
+const INLINE_RE = /^[ \t]{0,3}(?:[-*+][ \t]+)?(?:\*\*)?(?:提权申请|Escalation requests)(?:\*\*)?[ \t]*[:：](?:\*\*)?[ \t]*(\S.*)$/im
+const NONE_RE = /^(?:无|没有|暂无|不需要|none|n\/a)\b|^(?:无|没有|暂无|不需要)[。.]?$/i
 const ITEM_RE = /^(?:[-*+]|\d+[.)])[ \t]+\S/
 const NEXT_HEADING_RE = /^[ \t]{0,3}#{1,6}[ \t]/
 
@@ -42,13 +45,19 @@ export function countEscalations(text: string, structured?: unknown): number {
   const list = (structured as { escalations?: unknown } | undefined)?.escalations
   if (Array.isArray(list)) return list.length
   const m = HEADING_RE.exec(text)
-  if (!m) return 0
-  let n = 0
-  for (const line of text.slice(m.index + m[0].length).split(/\r?\n/)) {
-    if (NEXT_HEADING_RE.test(line)) break
-    if (ITEM_RE.test(line)) n++
+  if (m) {
+    let n = 0
+    for (const line of text.slice(m.index + m[0].length).split(/\r?\n/)) {
+      if (NEXT_HEADING_RE.test(line)) break
+      if (ITEM_RE.test(line)) n++
+    }
+    return n
   }
-  return n
+  const inline = INLINE_RE.exec(text)
+  if (!inline) return 0
+  const body = inline[1]!.trim()
+  if (NONE_RE.test(body)) return 0
+  return body.split(/[；;]/).map(s => s.trim()).filter(s => s.length > 1).length
 }
 
 /** Notice to the parent of a settled child whose report carries escalation requests. */

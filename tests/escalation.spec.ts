@@ -37,6 +37,15 @@ describe('countEscalations', () => {
     expect(countEscalations('## 结论\n- a')).toBe(0)
   })
 
+  it('counts the one-line form a summarizing report uses, split by semicolons; none counts zero', () => {
+    const summary = ['结论：第 1 步成功。', '提权申请：向 `D:\\Temp\\x.txt` 写入 `ok`，需要 danger-full-access；运行 `node.exe --version` 并捕获输出，需要 danger-full-access。', '冲突：无。'].join('\n')
+    expect(countEscalations(summary)).toBe(2)
+    expect(countEscalations('**Escalation requests**: run x; write y; push z')).toBe(3)
+    expect(countEscalations('提权申请：无')).toBe(0)
+    expect(countEscalations('提权申请：无。')).toBe(0)
+    expect(countEscalations('- 提权申请：git push origin main')).toBe(1)
+  })
+
   it('a structured escalations array wins over the text', () => {
     expect(countEscalations('## 提权申请\n- a\n- b', { escalations: [{ action: 'x', why: 'y' }] })).toBe(1)
     expect(countEscalations('', { status: 'done' })).toBe(0)
