@@ -15,8 +15,8 @@ import type { SwarmStatus } from '../src/status.ts'
 import { PROJECTION_KEY } from '../src/status.ts'
 import { COPY, panelView } from './model.ts'
 import type { Lang, PanelView } from './model.ts'
-import { F, mountSettings } from './settings.ts'
-import type { Primitives } from './settings.ts'
+import { F, desktopOpener, mountSettings } from './settings.ts'
+import type { DesktopFiles, Primitives } from './settings.ts'
 
 type Child = unknown
 interface ReactLike {
@@ -35,7 +35,7 @@ interface Slots {
 interface ClientContext {
   slots: Slots
   effect(fn: () => () => void, label?: string): void
-  plugin?(plugin: { name: string; inject: string[]; apply(ctx: ClientContext & { configForms: ConfigForms }): void }): void
+  plugin?(plugin: { name: string; inject: string[]; apply(ctx: ClientContext & { configForms: ConfigForms; remote?: { desktopFiles?: DesktopFiles } }): void }): void
 }
 interface ConfigForms {
   whileServed(namespaces: readonly string[], register: (served: ReadonlySet<string>) => () => void): () => void
@@ -171,7 +171,21 @@ export function factory(require: Require) {
         let P: Primitives | undefined
         try { P = require('@deepseek-ai/dsh-client-ui-primitives/client') as Primitives } catch { return }
         if (!P?.SettingsForm || !P.Switch) return
-        mountSettings(child as never, React as never, P)
+        const profiles = mountSettings(child as never, React as never, P)
+        // Optional: on a desktop Host the file list can reveal a path in the file manager. The service is
+        // absent elsewhere, the nested plugin then never starts, and the list only offers to copy the path.
+        child.plugin?.({
+          name: 'dsh-swarm-open-path',
+          inject: ['remote', 'remote.desktopFiles'],
+          apply(desktop) {
+            const files = desktop.remote?.desktopFiles
+            if (!files) return
+            desktop.effect(() => {
+              profiles.setOpener(desktopOpener(files))
+              return () => profiles.setOpener(undefined)
+            }, 'dsh-swarm.open-path')
+          },
+        })
       },
     })
   }

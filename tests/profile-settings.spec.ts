@@ -1,0 +1,795 @@
+/**
+ * Profile cards and file list of the settings page: where each value is said to come from, the path edits
+ * a save sends (changed keys only), adopting an automatic value, the Host-side write, and file paths with
+ * $DSH_HOME and ~ expanded. No network: price and board data come from the fixtures other specs use.
+ */
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { describe, expect, it, vi } from 'vitest'
+import { Config } from '../src/config.ts'
+import { SETTING_FIELDS } from '../src/settings-fields.ts'
+import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, hitSource, parseField } from '../src/profile-fields.ts'
+import type { ProfileOp, ProfileRow, ProfileSettingsData } from '../src/profile-fields.ts'
+import { fileRows, priceInputOf, profileRows, realPath, saveProfileOps, settingsData } from '../src/settings-data.ts'
+import { normalizeProfiles, profilesFromRoutes } from '../src/profiles.ts'
+import { scheduleFromInput } from '../src/pricing.ts'
+import type { FetchLike } from '../src/leaderboard/types.ts'
+import type { ProfileInput } from '../src/types.ts'
+import type { HitChoice } from '../src/usage.ts'
+import { Swarm } from '../src/swarm.ts'
+import { ProfileForm, fetchTransport, keyPath } from '../client-src/profile-model.ts'
+import type { ProfileTransport, SaveReply } from '../client-src/profile-model.ts'
+import { LeafForm } from '../client-src/settings-model.ts'
+import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
+import { createSettingsPage, desktopOpener } from '../client-src/settings.ts'
+
+const nodeRequire = createRequire(import.meta.url)
+const React = nodeRequire('react') as { createElement(type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): unknown }
+const { renderToStaticMarkup } = nodeRequire('react-dom/server') as { renderToStaticMarkup(e: unknown): string }
+
+const defaults = (): Config => Config({} as never) as unknown as Config
+const policy = defaults().selection
+const fx = (p: string) => readFileSync(join(import.meta.dirname, 'fixtures', p), 'utf8')
+const noWait = { wait: async () => {} }
+
+// ── sources ─────────────────────────────────────────────────────────────────
+
+describe('source of a value', () => {
+  it('a written key is hand-written whatever else is known; an unwritten one names its real source', () => {
+    for (const provenance of ['user', 'catalog', 'leaderboard', 'online', 'derived', 'default', undefined] as const) {
+      expect([provenance, fieldSource({ written: true, provenance, origin: 'epoch' })]).toEqual([provenance, 'user'])
+    }
+    expect(fieldSource({ written: false, provenance: 'online' })).toBe('litellm')
+    expect(fieldSource({ written: false, provenance: 'catalog' })).toBe('catalog')
+    expect(fieldSource({ written: false, provenance: 'derived' })).toBe('derived')
+    expect(fieldSource({ written: false, provenance: 'default' })).toBe('default')
+    expect(fieldSource({ written: false })).toBe('default')
+  })
+
+  it('tells the two boards apart, and does not guess when the board is not recorded', () => {
+    expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'epoch' })).toBe('epoch')
+    expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'livebench' })).toBe('livebench')
+    expect(fieldSource({ written: false, provenance: 'leaderboard' })).toBe('leaderboard')
+    // The origin only qualifies a leaderboard value: an online price next to a board record stays LiteLLM.
+    expect(fieldSource({ written: false, provenance: 'online', origin: 'epoch' })).toBe('litellm')
+  })
+
+  it('a value normalization computed from a hand-written price is derived, not hand-written', () => {
+    // Closest wrong answer: provenance says `user`, but the key itself is not in the config.
+    expect(fieldSource({ written: false, provenance: 'user' })).toBe('derived')
+  })
+
+  it('maps cache-hit sources, keeping session and global measurements apart', () => {
+    expect(hitSource('user-profile')).toBe('user')
+    expect(hitSource('user-global')).toBe('user-global')
+    expect(hitSource('session')).toBe('measured-session')
+    expect(hitSource('global')).toBe('measured-global')
+    expect(hitSource('default')).toBe('default')
+    for (const id of ['user', 'litellm', 'epoch', 'livebench', 'catalog', 'measured-session', 'measured-global', 'default'] as const) {
+      expect([id, Boolean(SOURCE_LABELS[id][0]), Boolean(SOURCE_LABELS[id][1])]).toEqual([id, true, true])
+    }
+    expect(new Set(Object.values(SOURCE_LABELS).map(l => l[0])).size).toBe(Object.keys(SOURCE_LABELS).length)
+  })
+})
+
+// ── page data built on the Host ─────────────────────────────────────────────
+
+const globalHit = (p: { id: string; cacheHitRatio?: number }): HitChoice =>
+  p.id === 'b' ? { ratio: 0.6, source: 'global', calls: 40 }
+    : typeof p.cacheHitRatio === 'number' ? { ratio: p.cacheHitRatio, source: 'user-profile' } : { ratio: 0, source: 'default' }
+
+function sample() {
+  const inputs: ProfileInput[] = [
+    { id: 'a', route: { provider: 'p', model: 'm1' }, price: { input: 1, output: 2 }, strengths: { coding: 4 } },
+    { id: 'b', route: { provider: 'p', model: 'm2' } },
+    { id: 'off', route: { provider: 'p', model: 'm3' }, enabled: false, tier: 'strong' },
+  ]
+  const config: Config = { ...defaults(), profiles: inputs }
+  const profiles = normalizeProfiles(inputs, config.selection, { deferCoverage: true }).profiles
+  // What a price source, two boards and the catalog leave on a profile that wrote nothing itself.
+  const b = profiles.find(p => p.id === 'b')!
+  b.price = { input: 0.3, output: 1.2, cacheRead: 0.03 }
+  b.tier = 'cheap'
+  Object.assign(b.provenance, { 'price': 'online', 'tier': 'online', 'cost': 'online', 'strengths.coding': 'leaderboard', 'strengths.reasoning': 'leaderboard', 'strengths.vision': 'catalog', 'efforts': 'catalog' })
+  Object.assign(b.strengths, { coding: 3.1, reasoning: 2.2, vision: 0 })
+  b.efforts = ['low', 'high']
+  const boardOrigins = { b: { 'price': { source: 'litellm', model: 'vendor/m2' }, 'strengths.coding': { source: 'livebench', model: 'm2-live' }, 'strengths.reasoning': { source: 'epoch', model: 'm2-epoch' } } }
+  return { config, profiles, boardOrigins, globalHit }
+}
+
+describe('profile rows', () => {
+  it('one row per config entry, disabled ones included, each field with its source', () => {
+    const rows = profileRows(sample())
+    expect(rows.map(r => [r.id, r.configured])).toEqual([['a', true], ['b', true], ['off', true]])
+    const [a, b, off] = rows as [ProfileRow, ProfileRow, ProfileRow]
+
+    expect(a.fields.route).toEqual({ value: { provider: 'p', model: 'm1' }, source: 'user', written: true })
+    expect(a.fields.enabled).toEqual({ value: true, source: 'default', written: false })
+    expect(a.fields['price.input']).toEqual({ value: 1, source: 'user', written: true })
+    expect(a.fields['price.cacheRead']).toEqual({ source: 'default', written: false })
+    expect(a.fields['strengths.coding']).toEqual({ value: 4, source: 'user', written: true })
+    // Tier and cost follow the hand-written price but are not in the config themselves.
+    expect(a.fields.tier).toMatchObject({ source: 'derived', written: false })
+    expect(a.fields.cost).toMatchObject({ source: 'derived', written: false })
+    expect(a.fields.cacheHitRatio).toEqual({ value: 0, source: 'default', written: false })
+
+    expect(b.fields.tier).toEqual({ value: 'cheap', source: 'litellm', written: false, detail: 'vendor/m2' })
+    expect(b.fields.cost).toMatchObject({ source: 'litellm', written: false })
+    expect(b.fields['price.input']).toEqual({ value: 0.3, source: 'litellm', written: false, detail: 'vendor/m2' })
+    expect(b.fields['price.cacheRead']).toEqual({ value: 0.03, source: 'litellm', written: false, detail: 'vendor/m2' })
+    expect(b.fields['price.cacheWrite']).toEqual({ source: 'default', written: false })
+    expect(b.fields['strengths.coding']).toEqual({ value: 3.1, source: 'livebench', written: false, detail: 'm2-live' })
+    expect(b.fields['strengths.reasoning']).toEqual({ value: 2.2, source: 'epoch', written: false, detail: 'm2-epoch' })
+    expect(b.fields['strengths.vision']).toEqual({ value: 0, source: 'catalog', written: false })
+    expect(b.fields.cacheHitRatio).toEqual({ value: 0.6, source: 'measured-global', written: false, calls: 40 })
+    expect(b.fields.efforts).toEqual({ value: ['low', 'high'], source: 'catalog', written: false })
+    expect(b.fields.maxConcurrent).toEqual({ source: 'default', written: false })
+    expect(b.priceInput).toEqual({ input: 0.3, output: 1.2, cacheRead: 0.03 })
+    expect(b.periods).toEqual([])
+
+    // A disabled entry is not loaded, so only what it wrote is known.
+    expect(off.fields.enabled).toEqual({ value: false, source: 'user', written: true })
+    expect(off.fields.tier).toEqual({ value: 'strong', source: 'user', written: true })
+    expect(off.fields.cost).toEqual({ source: 'default', written: false })
+  })
+
+  it('drops a repeated id, reads the version watch, and marks whitelist profiles as not configured', () => {
+    const s = sample()
+    const twice = profileRows({ ...s, config: { ...s.config, profiles: [...s.config.profiles, { id: 'a', route: { provider: 'p', model: 'other' } }] } })
+    expect(twice.map(r => r.id)).toEqual(['a', 'b', 'off'])
+
+    const watching: Config = { ...s.config, leaderboards: { ...s.config.leaderboards, versions: { ...s.config.leaderboards.versions, watch: { a: { family: 'fam', modelsDev: 'v/x' } } } } }
+    const rows = profileRows({ ...s, config: watching })
+    expect(rows[0]!.watch).toEqual({ modelsDev: 'v/x', family: 'fam' })
+    expect(rows[1]!.watch).toBeUndefined()
+
+    const generated = normalizeProfiles(profilesFromRoutes([{ provider: 'p', model: 'M One' }]), policy, { deferCoverage: true }).profiles
+    const auto = profileRows({ config: { ...defaults(), profiles: [] }, profiles: generated, boardOrigins: {}, globalHit })
+    expect(auto).toHaveLength(1)
+    expect(auto[0]).toMatchObject({ id: 'm-one', configured: false })
+    expect(auto[0]!.fields.route).toEqual({ value: { provider: 'p', model: 'M One' }, source: 'whitelist', written: false })
+  })
+
+  it('a schedule turns back into the hand-written price shape, unless a window has its own weekday zone', () => {
+    const input = { input: 0.3, output: 1.2, cacheRead: 0.03, label: '高峰', periods: [{ label: '低谷', input: 0.15, output: 0.6, windows: [{ from: '16:30', to: '00:30', timezone: 'UTC' }] }] }
+    const schedule = scheduleFromInput(input)
+    expect(priceInputOf(schedule)).toEqual(input)
+    expect(priceInputOf(scheduleFromInput({ input: 1, output: 2 }))).toEqual({ input: 1, output: 2 })
+    const zoned = { ...schedule, periods: [{ ...schedule.periods[0]!, windows: [{ from: '00:00', to: '08:00', dayTimezone: 'Asia/Shanghai' }] }] }
+    expect(priceInputOf(zoned)).toBeUndefined()
+  })
+})
+
+// ── file locations ──────────────────────────────────────────────────────────
+
+describe('file locations', () => {
+  const home = process.env.DSH_HOME!
+
+  it('shows $DSH_HOME paths expanded, with whether each file exists', () => {
+    const patch = join(home, 'profiles', 'p', 'cordis.patch.yml')
+    const rows = fileRows(defaults(), { patch, exists: p => p.endsWith('usage.json'), cwds: [join(home, 'ws1'), join(home, 'ws1'), join(home, 'ws2')] })
+    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'livebench', 'epoch', 'versions'])
+    const by = (id: string) => rows.filter(r => r.id === id)
+    expect(by('home')[0]).toMatchObject({ configured: '$DSH_HOME', path: resolve(home) })
+    expect(by('patch')[0]).toMatchObject({ path: resolve(patch), exists: false })
+    expect(by('usage')[0]).toEqual({ id: 'usage', configured: '$DSH_HOME/.dsh-swarm/usage.json', path: resolve(home, '.dsh-swarm', 'usage.json'), exists: true })
+    expect(by('litellm')[0]).toEqual({ id: 'litellm', configured: '$DSH_HOME/.dsh-swarm/cache/litellm-prices.json', path: resolve(home, '.dsh-swarm', 'cache', 'litellm-prices.json'), exists: false })
+    expect(by('livebench')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'livebench.json'))
+    expect(by('epoch')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'epoch.json'))
+    expect(by('versions')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'versions.json'))
+    // A relative ledger is one file per session directory; a directory seen twice is listed once.
+    expect(by('ledger').map(r => r.path)).toEqual([resolve(home, 'ws1', '.dsh-swarm', 'dispatch.jsonl'), resolve(home, 'ws2', '.dsh-swarm', 'dispatch.jsonl')])
+    expect(realPath('$DSH_HOME')).toBe(resolve(home))
+    expect(realPath('${DSH_HOME}/a.json')).toBe(resolve(home, 'a.json'))
+  })
+
+  it('expands ~, leaves a look-alike variable alone, and says so when there is no file to show', () => {
+    const base = defaults()
+    const usage = (file: string) => fileRows({ ...base, usage: { ...base.usage, file } }, { exists: () => false }).find(r => r.id === 'usage')!
+    expect(usage('~/x.json').path).toBe(resolve(homedir(), 'x.json'))
+    // `$DSH_HOMEX` is not `$DSH_HOME`: it stays a relative name instead of landing in the data directory.
+    expect(usage('$DSH_HOMEX/a.json').path).toBe(resolve('$DSH_HOMEX/a.json'))
+    expect(usage('$DSH_HOMEX/a.json').path).not.toBe(resolve(home, 'a.json'))
+    expect(usage('')).toEqual({ id: 'usage', configured: '', note: 'memory' })
+    const bare = fileRows(base, { exists: () => false })
+    expect(bare.find(r => r.id === 'patch')).toEqual({ id: 'patch', configured: '', note: 'unknown' })
+    expect(bare.filter(r => r.id === 'ledger')).toEqual([{ id: 'ledger', configured: '.dsh-swarm/dispatch.jsonl', note: 'relative' }])
+    const absolute = join(home, 'ledger', 'd.jsonl')
+    expect(fileRows({ ...base, ledger: { ...base.ledger, file: absolute } }, { exists: () => true, cwds: [join(home, 'ws1')] }).filter(r => r.id === 'ledger'))
+      .toEqual([{ id: 'ledger', configured: absolute, path: resolve(absolute), exists: true }])
+  })
+})
+
+// ── path edits on the Host ──────────────────────────────────────────────────
+
+const set = (path: string[], value: unknown): ProfileOp => ({ op: 'set', path, value })
+const unset = (path: string[]): ProfileOp => ({ op: 'unset', path })
+
+describe('applying path edits', () => {
+  const raw = () => ({
+    enabled: true,
+    prices: { litellm: { enabled: true } },
+    profiles: [
+      { id: 'a', route: { provider: 'p', model: 'm1', reasoningEffort: 'high' }, notes: 'keep', strengths: { coding: 4 } },
+      { id: 'b', route: { provider: 'p', model: 'm2' } },
+    ],
+  })
+
+  it('changes only the addressed keys, by profile id, without touching the input', () => {
+    const before = raw()
+    const next = applyProfileOps(before, [
+      set(['profiles', 'b', 'tier'], 'strong'),
+      set(['profiles', 'a', 'strengths', 'reasoning'], 3),
+      unset(['profiles', 'a', 'strengths', 'coding']),
+      set(['profiles', 'a', 'route', 'model'], 'm9'),
+    ])
+    expect(next).toEqual({
+      enabled: true,
+      prices: { litellm: { enabled: true } },
+      profiles: [
+        { id: 'a', route: { provider: 'p', model: 'm9', reasoningEffort: 'high' }, notes: 'keep', strengths: { reasoning: 3 } },
+        { id: 'b', route: { provider: 'p', model: 'm2' }, tier: 'strong' },
+      ],
+    })
+    expect(next.prices).toBe(before.prices)
+    expect(before).toEqual(raw())
+  })
+
+  it('removing the last key of a group removes the group, so a reset leaves nothing behind', () => {
+    const next = applyProfileOps(raw(), [unset(['profiles', 'a', 'strengths', 'coding'])]) as { profiles: Array<Record<string, unknown>> }
+    expect('strengths' in next.profiles[0]!).toBe(false)
+    expect(next.profiles[0]).toEqual({ id: 'a', route: { provider: 'p', model: 'm1', reasoningEffort: 'high' }, notes: 'keep' })
+    // Removing a key that is not there changes nothing.
+    expect(applyProfileOps(raw(), [unset(['profiles', 'b', 'tier'])])).toEqual(raw())
+  })
+
+  it('adds, edits and removes a version-watch entry, pruning only what became empty', () => {
+    const watch = [...WATCH_PATH]
+    const added = applyProfileOps(raw(), [set([...watch, 'a'], { family: 'fam', modelsDev: 'v/x' })])
+    expect(added.leaderboards).toEqual({ versions: { watch: { a: { family: 'fam', modelsDev: 'v/x' } } } })
+    const edited = applyProfileOps(added, [set([...watch, 'a', 'family'], 'fam2'), unset([...watch, 'a', 'modelsDev'])])
+    expect(edited.leaderboards).toEqual({ versions: { watch: { a: { family: 'fam2' } } } })
+    expect('leaderboards' in applyProfileOps(edited, [unset([...watch, 'a'])])).toBe(false)
+    const other = { ...raw(), leaderboards: { livebench: { enabled: true }, versions: { enabled: true, watch: { a: { family: 'f' } } } } }
+    expect(applyProfileOps(other, [unset([...watch, 'a'])]).leaderboards).toEqual({ livebench: { enabled: true }, versions: { enabled: true } })
+  })
+
+  it('appends the entry of a profile that has none yet', () => {
+    const entry = { id: 'x', route: { provider: 'p', model: 'm' }, tier: 'cheap' }
+    expect(applyProfileOps({ enabled: true }, [set(['profiles', 'x'], entry)])).toEqual({ enabled: true, profiles: [entry] })
+    expect((applyProfileOps(raw(), [set(['profiles', 'x'], entry)]).profiles as unknown[]).map(p => (p as { id: string }).id)).toEqual(['a', 'b', 'x'])
+  })
+
+  it('refuses everything outside the profile keys and the version watch', () => {
+    const refused: Array<[ProfileOp[], RegExp]> = [
+      [[set(['enabled'], false)], /只改 profiles/],
+      [[set(['prices', 'litellm', 'enabled'], false)], /只改 profiles/],
+      [[set(['leaderboards', 'versions', 'enabled'], true)], /只改 profiles/],
+      [[set(['profiles'], [])], /不能整体替换/],
+      [[set(['profiles', 'nope', 'tier'], 'cheap')], /不在配置里/],
+      [[set(['profiles', 'a', 'id'], 'z')], /id 不能/],
+      [[set(['profiles', 'a', 'notes'], 'x')], /不改档案的 notes/],
+      [[unset(['profiles', 'a'])], /不删除档案/],
+      [[unset(['profiles', 'a', 'route'])], /必填/],
+      [[set(['profiles', 'a'], { id: 'a', route: { provider: 'p', model: 'm' } })], /已在配置里/],
+      [[set(['profiles', 'x'], { id: 'x' })], /需要 id 和 route/],
+      [[set(['profiles', 'x'], { id: 'y', route: { provider: 'p', model: 'm' } })], /需要 id 和 route/],
+      [[set(['profiles', 'x'], { id: 'x', route: { provider: 'p', model: 'm' }, notes: 'n' })], /不写档案的 notes/],
+      [[set(['profiles', 'a', 'strengths', '__proto__'], 1)], /无效的配置键/],
+      [[set([...WATCH_PATH, 'a', 'huggingface'], { author: 'x' })], /只改 modelsDev、family/],
+      [[set([...WATCH_PATH, 'a'], { modelsDev: 'v/x' })], /需要 family/],
+      [[set([...WATCH_PATH, 'a', 'family'], '  ')], /非空/],
+      [[{ op: 'replace', path: ['profiles', 'a', 'tier'], value: 1 } as unknown as ProfileOp], /无效的修改项/],
+    ]
+    for (const [ops, message] of refused) expect(() => applyProfileOps(raw(), ops), JSON.stringify(ops)).toThrow(message)
+    // An existing watch entry is edited key by key, so keys the page does not show are never dropped.
+    const watched = { ...raw(), leaderboards: { versions: { watch: { a: { family: 'f', huggingface: { author: 'x' } } } } } }
+    expect(() => applyProfileOps(watched, [set([...WATCH_PATH, 'a'], { family: 'g' })])).toThrow(/不能整体覆盖/)
+    // A profiles value that is an expression cannot be edited by path.
+    expect(() => applyProfileOps({ profiles: { __jsExpr: 'load()' } }, [set(['profiles', 'a', 'tier'], 'cheap')])).toThrow(/不是列表/)
+    // A refused edit anywhere in a save refuses the whole save.
+    expect(() => applyProfileOps(raw(), [set(['profiles', 'b', 'tier'], 'strong'), set(['enabled'], false)])).toThrow(/只改 profiles/)
+  })
+})
+
+describe('saving through the config editor', () => {
+  const raw = { enabled: true, profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' } }] }
+  type Change = (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>
+
+  it('makes one edit of the row, changing only the addressed key', async () => {
+    const calls: unknown[] = []
+    const editor = { edit: async (entry: unknown, change: Change) => { calls.push([entry, change(structuredClone(raw), {})]) } }
+    expect(await saveProfileOps(editor, 'ENTRY', [set(['profiles', 'a', 'tier'], 'strong')])).toEqual({ ok: true })
+    expect(calls).toEqual([['ENTRY', { enabled: true, profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' }, tier: 'strong' }] }]])
+  })
+
+  it('reports a refusal with its reason and writes nothing', async () => {
+    let edits = 0
+    const refusing = { edit: async () => { edits++; throw new Error('Configuration entry "dsh-swarm" is overridden') } }
+    expect(await saveProfileOps(refusing, 'ENTRY', [set(['profiles', 'a', 'tier'], 'strong')])).toEqual({ ok: false, error: 'Configuration entry "dsh-swarm" is overridden' })
+    expect(edits).toBe(1)
+    const written: unknown[] = []
+    const editor = { edit: async (_entry: unknown, change: Change) => { written.push(change(structuredClone(raw), {})) } }
+    const bad = await saveProfileOps(editor, 'ENTRY', [set(['profiles', 'a', 'notes'], 'x')])
+    expect(bad.ok).toBe(false)
+    expect(bad.ok === false && bad.error).toContain('不改档案的 notes')
+    expect(written).toEqual([])
+    for (const ops of [[], undefined, 'x', Array.from({ length: 501 }, () => set(['profiles', 'a', 'tier'], 'cheap'))]) {
+      expect((await saveProfileOps(editor, 'ENTRY', ops)).ok).toBe(false)
+    }
+    expect(written).toEqual([])
+    const none = await saveProfileOps(undefined, 'ENTRY', [set(['profiles', 'a', 'tier'], 'strong')])
+    expect(none.ok === false && none.error).toContain('configEditor')
+    expect((await saveProfileOps(editor, undefined, [set(['profiles', 'a', 'tier'], 'strong')])).ok).toBe(false)
+  })
+})
+
+// ── the browser model ───────────────────────────────────────────────────────
+
+const pageData = (): ProfileSettingsData => ({
+  v: 1,
+  routes: [{ provider: 'p', model: 'm1' }, { provider: 'p', model: 'grp/m2' }],
+  strengthKeys: ['coding', 'reasoning', 'math'],
+  files: [
+    { id: 'usage', configured: '$DSH_HOME/.dsh-swarm/usage.json', path: '/data/.dsh-swarm/usage.json', exists: true },
+    { id: 'litellm', configured: '$DSH_HOME/.dsh-swarm/cache/litellm-prices.json', path: '/data/.dsh-swarm/cache/litellm-prices.json', exists: false },
+    { id: 'ledger', configured: '.dsh-swarm/dispatch.jsonl', note: 'relative' },
+  ],
+  profiles: [{
+    id: 'a', label: 'a', configured: true, periods: [],
+    fields: {
+      'route': { value: { provider: 'p', model: 'm1' }, source: 'user', written: true },
+      'enabled': { value: true, source: 'default', written: false },
+      'tier': { value: 'cheap', source: 'litellm', written: false, detail: 'vendor/m1' },
+      'cost': { value: 0.5, source: 'litellm', written: false },
+      'price.input': { value: 0.3, source: 'litellm', written: false, detail: 'vendor/m1' },
+      'price.output': { value: 1.2, source: 'litellm', written: false, detail: 'vendor/m1' },
+      'price.cacheRead': { value: 0.03, source: 'litellm', written: false, detail: 'vendor/m1' },
+      'price.cacheWrite': { source: 'default', written: false },
+      'strengths.coding': { value: 4, source: 'user', written: true },
+      'strengths.reasoning': { value: 3.1, source: 'epoch', written: false, detail: 'm1-epoch' },
+      'cacheHitRatio': { value: 0.6, source: 'measured-global', written: false, calls: 40 },
+      'efforts': { value: ['low', 'high'], source: 'catalog', written: false },
+      'maxConcurrent': { source: 'default', written: false },
+    },
+    priceInput: { input: 0.3, output: 1.2, cacheRead: 0.03, label: '高峰', periods: [{ label: '低谷', input: 0.15, output: 0.6, windows: [{ from: '16:30', to: '00:30' }] }] },
+  }],
+})
+
+function fakeTransport(data: ProfileSettingsData, reply: SaveReply | (() => SaveReply) = { ok: true }) {
+  const saved: Array<readonly ProfileOp[]> = []
+  const counts = { loads: 0 }
+  const transport: ProfileTransport = {
+    load: async () => { counts.loads++; return structuredClone(data) },
+    save: async (ops) => { saved.push(ops); return typeof reply === 'function' ? reply() : reply },
+  }
+  return { transport, saved, counts }
+}
+
+async function formOf(data = pageData(), reply?: SaveReply | (() => SaveReply)) {
+  const fake = fakeTransport(data, reply)
+  const form = new ProfileForm(fake.transport, noWait)
+  await form.refresh()
+  return { form, ...fake }
+}
+
+describe('profile form: what a save sends', () => {
+  it('sends only the keys that changed, and nothing for a written value typed again', async () => {
+    const { form, saved, counts } = await formOf()
+    form.edit('a', 'strengths.coding', '4')
+    expect(form.plan()).toEqual([])
+    expect(form.shell()).toMatchObject({ dirty: false, staged: true, invalid: false })
+    form.edit('a', 'strengths.coding', '4.5')
+    form.edit('a', 'maxConcurrent', '2')
+    const plan = [set(['profiles', 'a', 'strengths', 'coding'], 4.5), set(['profiles', 'a', 'maxConcurrent'], 2)]
+    expect(form.plan()).toEqual(plan)
+    expect(await form.save()).toBe(true)
+    expect(saved).toEqual([plan])
+    expect(form.shell()).toMatchObject({ dirty: false, staged: false })
+    // The data is read again after a save, since the plugin reloads with the new config.
+    expect(counts.loads).toBe(2)
+  })
+
+  it('a reset removes a written key and sends nothing for a key that was never written', async () => {
+    const { form } = await formOf()
+    form.reset('a', 'tier')
+    expect(form.plan()).toEqual([])
+    form.reset('a', 'strengths.coding')
+    expect(form.plan()).toEqual([unset(['profiles', 'a', 'strengths', 'coding'])])
+    expect(form.view('a', 'strengths.coding')).toMatchObject({ resetting: true, written: false })
+    form.unstage('a', 'strengths.coding')
+    expect(form.plan()).toEqual([])
+  })
+
+  it('changes a route by its two leaves, so other route keys stay, and only the leaf that differs', async () => {
+    const { form } = await formOf()
+    form.edit('a', 'route', { provider: 'p', model: 'grp/m2' })
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'route', 'model'], 'grp/m2')])
+    form.edit('a', 'route', { provider: 'p', model: 'm1' })
+    expect(form.plan()).toEqual([])
+    expect(keyPath('price.cacheRead')).toEqual(['price', 'cacheRead'])
+    expect(keyPath('strengths.toolUse')).toEqual(['strengths', 'toolUse'])
+    expect(keyPath('tier')).toEqual(['tier'])
+  })
+
+  it('blocks the save on a value outside its range and accepts the boundary', async () => {
+    const { form, saved } = await formOf()
+    for (const [key, bad, good] of [['cacheHitRatio', '1.01', '1'], ['maxConcurrent', '1.5', '0'], ['strengths.coding', '5.1', '5'], ['cost', '-1', '0'], ['tier', 'mega', 'strong']] as const) {
+      form.edit('a', key, bad)
+      expect([key, form.view('a', key).invalid, form.shell().invalid]).toEqual([key, true, true])
+      expect(await form.save()).toBe(false)
+      form.edit('a', key, good)
+      expect([key, form.view('a', key).invalid, form.shell().invalid]).toEqual([key, false, false])
+      form.unstage('a', key)
+    }
+    expect(saved).toEqual([])
+    expect(parseField('list', 'low, medium/high  low')).toEqual({ value: ['low', 'medium', 'high'] })
+    expect(parseField('number', '')).toBe('clear')
+    expect(parseField('ratio', 'abc')).toBeUndefined()
+  })
+
+  it('keeps the drafts and shows the reason when the Host refuses, also when the request itself fails', async () => {
+    const refused = await formOf(pageData(), { ok: false, error: 'profiles is overridden by a higher layer' })
+    refused.form.edit('a', 'maxConcurrent', '2')
+    expect(await refused.form.save()).toBe(false)
+    expect(refused.form.shell()).toMatchObject({ dirty: true, saving: false, error: 'profiles is overridden by a higher layer' })
+    expect(refused.counts.loads).toBe(1)
+    refused.form.discard()
+    expect(refused.form.shell()).toMatchObject({ dirty: false, staged: false })
+    expect(refused.form.shell().error).toBeUndefined()
+
+    const broken = new ProfileForm({ load: async () => pageData(), save: async () => { throw new Error('network down') } }, noWait)
+    await broken.refresh()
+    broken.edit('a', 'maxConcurrent', '2')
+    expect(await broken.save()).toBe(false)
+    expect(broken.shell()).toMatchObject({ dirty: true, error: 'network down' })
+  })
+})
+
+describe('profile form: making an automatic value hand-written', () => {
+  it('writes the value in effect, although it equals what is shown', async () => {
+    const { form } = await formOf()
+    expect(form.view('a', 'tier')).toMatchObject({ value: 'cheap', source: 'litellm', detail: 'vendor/m1', editable: false, written: false })
+    form.adopt('a', 'tier')
+    expect(form.view('a', 'tier')).toMatchObject({ value: 'cheap', text: 'cheap', source: 'user', editable: true, written: true, staged: true })
+    form.adopt('a', 'strengths.reasoning')
+    form.adopt('a', 'cacheHitRatio')
+    form.adopt('a', 'efforts')
+    expect(form.plan()).toEqual([
+      set(['profiles', 'a', 'tier'], 'cheap'),
+      set(['profiles', 'a', 'strengths', 'reasoning'], 3.1),
+      set(['profiles', 'a', 'cacheHitRatio'], 0.6),
+      set(['profiles', 'a', 'efforts'], ['low', 'high']),
+    ])
+    // Adopting a value that is not set yet opens an empty draft and writes nothing until it is filled in.
+    form.discard()
+    form.adopt('a', 'maxConcurrent')
+    expect(form.view('a', 'maxConcurrent')).toMatchObject({ editable: true, text: '', invalid: false })
+    expect(form.plan()).toEqual([])
+  })
+
+  it('adopts a price whole, with its periods, and applies cleanly to the raw config', async () => {
+    const { form } = await formOf()
+    form.adopt('a', 'price.output')
+    const price = { input: 0.3, output: 1.2, cacheRead: 0.03, label: '高峰', periods: [{ label: '低谷', input: 0.15, output: 0.6, windows: [{ from: '16:30', to: '00:30' }] }] }
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'price'], price)])
+    form.edit('a', 'price.cacheRead', '')
+    form.edit('a', 'price.input', '0.4')
+    const plan = form.plan() as ProfileOp[]
+    expect(plan).toEqual([set(['profiles', 'a', 'price'], { input: 0.4, output: 1.2, label: '高峰', periods: price.periods })])
+    // Both halves together: the entry gains the price and nothing else.
+    const raw = { enabled: true, profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' }, strengths: { coding: 4 } }] }
+    expect(applyProfileOps(raw, plan)).toEqual({ enabled: true, profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' }, strengths: { coding: 4 }, price: { input: 0.4, output: 1.2, label: '高峰', periods: price.periods } }] })
+    form.edit('a', 'price.input', '')
+    expect(form.plan()).toEqual([undefined])
+    expect(form.view('a', 'price.input').invalid).toBe(true)
+  })
+
+  it('edits a hand-written price leaf by leaf, and resetting it removes the whole price', async () => {
+    const data = pageData()
+    const fields = data.profiles[0]!.fields
+    for (const k of ['price.input', 'price.output']) fields[k] = { ...fields[k]!, source: 'user', written: true }
+    fields['price.cacheRead'] = { source: 'default', written: false }
+    const { form } = await formOf(data)
+    expect(form.view('a', 'price.cacheRead').editable).toBe(true)
+    form.edit('a', 'price.cacheRead', '0.05')
+    form.edit('a', 'price.output', '1.2')
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'price', 'cacheRead'], 0.05)])
+    form.reset('a', 'price.input')
+    expect(form.plan()).toEqual([unset(['profiles', 'a', 'price'])])
+    expect(form.view('a', 'price.output').resetting).toBe(true)
+  })
+
+  it('does not adopt a price whose periods the hand-written shape cannot hold', async () => {
+    const data = pageData()
+    const row = data.profiles[0]!
+    delete row.priceInput
+    row.priceBlocked = true
+    const { form } = await formOf(data)
+    expect(form.canAdopt('a', 'price.input')).toBe(false)
+    expect(form.canAdopt('a', 'tier')).toBe(true)
+    form.adopt('a', 'price.input')
+    expect(form.plan()).toEqual([])
+    expect(form.shell().staged).toBe(false)
+  })
+
+  it('writes an entry for every whitelist profile on the first edit, so the set of profiles stays', async () => {
+    const data = pageData()
+    const generated = (id: string, model: string): ProfileRow => ({
+      id, label: id, configured: false, periods: [],
+      fields: { route: { value: { provider: 'p', model }, source: 'whitelist', written: false }, tier: { value: 'standard', source: 'default', written: false } },
+    })
+    data.profiles = [generated('g1', 'm1'), generated('g2', 'grp/m2')]
+    const { form } = await formOf(data)
+    expect(form.plan()).toEqual([])
+    form.reset('g1', 'tier')
+    expect(form.plan()).toEqual([])
+    form.edit('g1', 'tier', 'strong')
+    form.edit('g1', 'strengths.math', '4')
+    expect(form.plan()).toEqual([
+      set(['profiles', 'g1'], { id: 'g1', route: { provider: 'p', model: 'm1' }, tier: 'strong', strengths: { math: 4 } }),
+      set(['profiles', 'g2'], { id: 'g2', route: { provider: 'p', model: 'grp/m2' } }),
+    ])
+    form.discard()
+    form.adopt('g2', 'route')
+    expect((form.plan() as ProfileOp[]).map(op => op.path)).toEqual([['profiles', 'g1'], ['profiles', 'g2']])
+  })
+})
+
+describe('profile form: version watch', () => {
+  const watch = [...WATCH_PATH, 'a']
+
+  it('adds an entry only with a family, then edits and removes it key by key', async () => {
+    const { form } = await formOf()
+    form.edit('a', 'watch.family', '')
+    expect(form.plan()).toEqual([undefined])
+    expect(form.view('a', 'watch.family').invalid).toBe(true)
+    form.edit('a', 'watch.family', ' fam ')
+    form.edit('a', 'watch.modelsDev', 'v/x')
+    expect(form.plan()).toEqual([set(watch, { family: 'fam', modelsDev: 'v/x' })])
+    form.unstage('a', 'watch')
+    expect(form.plan()).toEqual([])
+
+    const data = pageData()
+    data.profiles[0]!.watch = { family: 'fam', modelsDev: 'v/x' }
+    const existing = (await formOf(data)).form
+    existing.edit('a', 'watch.modelsDev', '')
+    expect(existing.plan()).toEqual([unset([...watch, 'modelsDev'])])
+    existing.edit('a', 'watch.family', 'fam2')
+    expect(existing.plan()).toEqual([set([...watch, 'family'], 'fam2'), unset([...watch, 'modelsDev'])])
+    existing.edit('a', 'watch.family', '')
+    expect(existing.plan()).toEqual([undefined])
+    existing.reset('a', 'watch')
+    expect(existing.plan()).toEqual([unset(watch)])
+  })
+})
+
+describe('profile form: reading, files, transport', () => {
+  it('retries a failed read after each delay, then reports the data as unavailable', async () => {
+    const waits: number[] = []
+    let attempts = 0
+    const flaky: ProfileTransport = { load: async () => { if (++attempts < 3) throw new Error('HTTP 404'); return pageData() }, save: async () => ({ ok: true }) }
+    const form = new ProfileForm(flaky, { wait: async (ms) => { waits.push(ms) } })
+    expect(form.shell().status).toBe('loading')
+    await form.refresh([400, 1000, 2000])
+    expect([attempts, waits, form.shell().status]).toEqual([3, [400, 1000], 'ready'])
+
+    const down = new ProfileForm({ load: async () => { throw new Error('HTTP 404') }, save: async () => ({ ok: true }) }, noWait)
+    await down.refresh()
+    expect(down.shell().status).toBe('unavailable')
+    await down.refresh([1, 1])
+    expect(down.shell()).toMatchObject({ status: 'unavailable', dirty: false })
+  })
+
+  it('copies a path, and offers to open one only when the Host can', async () => {
+    const copied: string[] = []
+    const form = new ProfileForm(fakeTransport(pageData()).transport, { wait: () => new Promise<void>(() => {}), copyText: async (text) => { copied.push(text) } })
+    await form.copy('usage:0', '/data/.dsh-swarm/usage.json')
+    expect([copied, form.notice('usage:0')]).toEqual([['/data/.dsh-swarm/usage.json'], 'copied'])
+    const failing = new ProfileForm(fakeTransport(pageData()).transport, { wait: () => new Promise<void>(() => {}), copyText: async () => { throw new Error('denied') } })
+    await failing.copy('k', '/x')
+    expect(failing.notice('k')).toBe('copy-failed')
+
+    expect(form.canOpen()).toBe(false)
+    const requests: unknown[] = []
+    const files = { canOpen: async () => ({ ok: true, value: true }), open: async (request: unknown) => { requests.push(request); return { ok: requests.length === 1 } } }
+    form.setOpener(desktopOpener(files))
+    await vi.waitFor(() => expect(form.canOpen()).toBe(true))
+    await form.reveal('usage:0', '/data/a')
+    expect([requests, form.notice('usage:0')]).toEqual([[{ path: '/data/a', action: 'reveal' }], 'opened'])
+    await form.reveal('usage:0', '/data/b')
+    expect(form.notice('usage:0')).toBe('open-failed')
+    // A Host without a desktop answers ok with value false: no Open control.
+    const headless = new ProfileForm(fakeTransport(pageData()).transport, noWait)
+    headless.setOpener(desktopOpener({ canOpen: async () => ({ ok: true, value: false }), open: async () => ({ ok: true }) }))
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(headless.canOpen()).toBe(false)
+    form.setOpener(undefined)
+    expect(form.canOpen()).toBe(false)
+  })
+
+  it('talks to the two Host routes and turns a non-JSON answer into a refusal', async () => {
+    const calls: Array<{ url: string; init: Record<string, unknown> | undefined }> = []
+    const answers: Array<{ ok: boolean; status: number; json(): Promise<unknown> }> = []
+    const transport = fetchTransport(async (url, init) => { calls.push({ url, init }); return answers.shift()! })
+    answers.push({ ok: true, status: 200, json: async () => pageData() })
+    expect((await transport.load()).profiles).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ url: SETTINGS_ROUTE, init: { credentials: 'same-origin' } })
+    answers.push({ ok: false, status: 404, json: async () => ({}) })
+    await expect(transport.load()).rejects.toThrow('HTTP 404')
+    answers.push({ ok: true, status: 200, json: async () => ({ v: 2, profiles: [], files: [] }) })
+    await expect(transport.load()).rejects.toThrow('unexpected settings data')
+
+    const ops = [set(['profiles', 'a', 'tier'], 'strong')]
+    answers.push({ ok: true, status: 200, json: async () => ({ ok: true }) })
+    expect(await transport.save(ops)).toEqual({ ok: true })
+    expect(calls.at(-1)).toMatchObject({ url: SETTINGS_SAVE_ROUTE, init: { method: 'POST', body: JSON.stringify({ ops }) } })
+    answers.push({ ok: true, status: 200, json: async () => ({ ok: false, error: '档案 a 不在配置里。' }) })
+    expect(await transport.save(ops)).toEqual({ ok: false, error: '档案 a 不在配置里。' })
+    answers.push({ ok: false, status: 404, json: async () => { throw new Error('not json') } })
+    expect(await transport.save(ops)).toEqual({ ok: false, error: 'HTTP 404' })
+  })
+})
+
+// ── the page ────────────────────────────────────────────────────────────────
+
+describe('settings page with profiles', () => {
+  const h = React.createElement
+  const P = {
+    SettingsForm: (p: { state: { available: boolean }; children: unknown }) => h('form', { 'data-available': String(p.state.available) }, p.children as never),
+    Switch: (p: { label: string; checked: boolean }) => h('button', { 'role': 'switch', 'aria-label': p.label, 'aria-checked': String(p.checked) }),
+  }
+  const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+
+  function leafForm() {
+    const snap: ScopeSnapshot = { status: 'ready', value: Config({} as never), base: Config({} as never), user: {}, writable: true, revision: 1 }
+    return new LeafForm({ getSnapshot: () => snap, subscribe: () => () => {}, mutate: async (_ops: readonly PathOp[]) => true }, SETTING_FIELDS)
+  }
+
+  function render(form: LeafForm, profiles: ProfileForm, lang = 'zh-CN'): string {
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang } }
+    try { return renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form, getProfiles: () => profiles })) } finally { g.document = saved }
+  }
+
+  it('draws a card per profile with sources, the file list, and the note on task types and routing', async () => {
+    const { form: profiles } = await formOf()
+    const html = render(leafForm(), profiles)
+    expect(html).toContain('data-swarm-section="profiles"')
+    expect(html).toContain('data-swarm-section="files"')
+    expect(html.match(/data-profile="/g)).toHaveLength(1)
+    expect(html).toContain('LiteLLM 价格 · vendor/m1')
+    expect(html).toContain('Epoch · m1-epoch')
+    expect(html).toContain('实测（全局用量） · 40 次调用')
+    expect(html).toContain('宿主目录')
+    expect(html).toContain('data-adopt="tier"')
+    expect(html).toContain('data-adopt="price"')
+    // The written strength is a control with a reset; the automatic ones are text with the adopt button.
+    expect(html).toMatch(/data-profile-field="strengths\.coding"[\s\S]*?<input[^>]*value="4"[\s\S]*?恢复自动/)
+    expect(html).not.toContain('data-adopt="strengths.coding"')
+    expect(html).toContain('data-adopt="strengths.reasoning"')
+    expect(html).toContain('taskTypes')
+    expect(html).toContain('routing')
+    expect(html).toContain('/data/.dsh-swarm/usage.json')
+    expect(html).toContain('复制路径')
+    expect(html.match(/data-file-exists="true"/g)).toHaveLength(1)
+    expect(html.match(/data-file-exists="false"/g)).toHaveLength(1)
+    expect(html).toContain('相对路径，按每个会话根代理的工作目录解析')
+    expect(html).not.toContain('>打开</button>')
+    // The sections add no settings rows, no second stylesheet and no fixed type size.
+    expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
+    expect(html.match(/<style>/g)).toHaveLength(1)
+    expect(html).not.toMatch(/font-size:\d+px/)
+    expect(html).not.toContain('background:transparent')
+    // English page, same data.
+    const en = render(leafForm(), profiles, 'en')
+    expect(en).toContain('Make hand-written')
+    expect(en).toContain('LiteLLM prices · vendor/m1')
+    expect(en).toContain('File locations')
+  })
+
+  it('shows the Open control when the Host can open paths, for files that exist', async () => {
+    const { form: profiles } = await formOf()
+    profiles.setOpener({ canOpen: async () => true, reveal: async () => true })
+    await vi.waitFor(() => expect(profiles.canOpen()).toBe(true))
+    expect(render(leafForm(), profiles).match(/>打开<\/button>/g)).toHaveLength(1)
+  })
+
+  it('shows a refusal as it came, and holds the profile save while the switches have unsaved edits', async () => {
+    const { form: profiles } = await formOf(pageData(), { ok: false, error: 'profiles is overridden by a higher layer' })
+    profiles.edit('a', 'maxConcurrent', '2')
+    const switches = leafForm()
+    const idle = render(switches, profiles)
+    expect(idle).not.toMatch(/<button[^>]*disabled=""[^>]*>保存档案改动<\/button>/)
+    await profiles.save()
+    expect(render(switches, profiles)).toContain('保存被拒绝：profiles is overridden by a higher layer')
+    switches.edit('panel.enabled', false)
+    const blocked = render(switches, profiles)
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>保存档案改动<\/button>/)
+    expect(blocked).toContain('上面的开关有未保存的改动')
+  })
+
+  it('says so when the profile data cannot be read, and keeps the switches', async () => {
+    const down = new ProfileForm({ load: async () => { throw new Error('HTTP 404') }, save: async () => ({ ok: true }) }, noWait)
+    await down.refresh()
+    const html = render(leafForm(), down)
+    expect(html).toContain('data-profile-state="unavailable"')
+    expect(html).toContain('读不到档案数据')
+    expect(html).not.toContain('data-profile="')
+    expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
+  })
+})
+
+// ── recorded at profile load ────────────────────────────────────────────────
+
+describe('swarm: sources recorded when profiles load', () => {
+  it('records the price row, shows it on the page data, and an adopted price keeps its periods', async () => {
+    const routes = [{ provider: 'gw', model: 'group/deepseek-v4.1-flash' }, { provider: 'gw', model: 'group/opus-5.5' }]
+    const ctx = { logger: { info: () => {}, warn: () => {} }, get: (name: string) => name === 'subagentModelSelection' ? { allowedRoutes: () => routes } : undefined } as never
+    const url = 'https://prices.example/litellm.json'
+    const fetch: FetchLike = (async (u: string) => ({ ok: u === url, status: u === url ? 200 : 404, text: async () => fx('litellm/prices-sample.json') })) as FetchLike
+    const cacheFile = join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'p.json')
+    const config = Config({ catalogAutofill: false, ledger: { file: '' }, prices: { litellm: { enabled: true, url, cacheFile, aliases: { 'group-deepseek-v4.1-flash': ['deepseek/deepseek-flash'] } } } } as never) as never
+    const swarm = new Swarm(ctx, config, fetch)
+    expect(swarm.boardOrigins).toEqual({})
+    await swarm.loadProfiles({ refreshPrices: true })
+    const flashId = 'group-deepseek-v4.1-flash'
+    expect(swarm.boardOrigins[flashId]).toEqual({ price: { source: 'litellm', model: 'deepseek/deepseek-flash' } })
+    expect(swarm.boardOrigins['group-opus-5.5']?.price?.source).toBe('litellm')
+
+    // As the browser receives it.
+    const data = JSON.parse(JSON.stringify(settingsData(swarm))) as ProfileSettingsData
+    expect(data.routes).toEqual(routes)
+    expect(data.profiles.map(p => p.id)).toEqual([flashId, 'group-opus-5.5'])
+    const flash = data.profiles[0]!
+    expect(flash.configured).toBe(false)
+    expect(flash.fields.route).toEqual({ value: routes[0], source: 'whitelist', written: false })
+    expect(flash.fields['price.input']).toEqual({ value: 0.3, source: 'litellm', written: false, detail: 'deepseek/deepseek-flash' })
+    expect(flash.fields.tier).toMatchObject({ source: 'litellm', written: false })
+    expect(flash.periods.map(p => p.label)).toEqual(['低谷'])
+    expect(data.files.find(f => f.id === 'ledger')).toEqual({ id: 'ledger', configured: '', note: 'memory' })
+    expect(data.files.find(f => f.id === 'litellm')).toMatchObject({ configured: cacheFile, path: resolve(cacheFile) })
+
+    // Adopt the online price in the page model, apply the save to an empty raw config, and load it again.
+    const form = new ProfileForm({ load: async () => data, save: async () => ({ ok: true }) }, noWait)
+    await form.refresh()
+    form.adopt(flashId, 'price.input')
+    const plan = form.plan() as ProfileOp[]
+    expect(plan.map(op => op.path)).toEqual([['profiles', flashId], ['profiles', 'group-opus-5.5']])
+    const next = applyProfileOps({}, plan) as { profiles: ProfileInput[] }
+    expect(next.profiles[1]).toEqual({ id: 'group-opus-5.5', route: routes[1] })
+    const written = normalizeProfiles(next.profiles, policy, { deferCoverage: true }).profiles[0]!
+    expect(written.provenance.price).toBe('user')
+    expect(written.schedule?.base).toEqual({ input: 0.3, output: 1.2 })
+    expect(written.schedule?.periods.map(p => p.label)).toEqual(['低谷'])
+    expect(written.schedule?.periods[0]?.price).toMatchObject({ input: 0.15, output: 0.6 })
+    swarm.dispose()
+  })
+
+  it('records which board wrote a strength, and nothing for a strength the user wrote', async () => {
+    const base = 'https://livebench.ai/data/20261106'
+    const net: Record<string, string> = { [`${base}/table.csv`]: fx('livebench/v2-20261106-table.csv'), [`${base}/categories.json`]: fx('livebench/v2-20261106-categories.json') }
+    const fetch = (async (u: string) => { const body = net[u]; return { ok: body !== undefined, status: body !== undefined ? 200 : 404, text: async () => body ?? '' } }) as FetchLike
+    const ctx = { logger: { info: () => {}, warn: () => {} }, get: () => undefined } as never
+    const config = Config({
+      catalogAutofill: false, ledger: { file: '' },
+      profiles: [{ id: 'opus', route: { provider: 'p', model: 'claude-opus-5.5' }, strengths: { reasoning: 4 } }],
+      leaderboards: { livebench: { enabled: true, release: '20261106', cacheFile: join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'lb.json') } },
+    } as never) as never
+    const swarm = new Swarm(ctx, config, fetch)
+    await swarm.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
+    const origin = swarm.boardOrigins.opus?.['strengths.coding']
+    expect(origin?.source).toBe('livebench')
+    expect(origin?.model).toMatch(/^claude-opus-5\.5/)
+    expect(swarm.boardOrigins.opus?.['strengths.reasoning']).toBeUndefined()
+    const row = profileRows(swarm).find(r => r.id === 'opus')!
+    expect(row.fields['strengths.coding']).toMatchObject({ source: 'livebench', written: false, detail: origin?.model })
+    expect(row.fields['strengths.reasoning']).toEqual({ value: 4, source: 'user', written: true })
+    swarm.dispose()
+  })
+})

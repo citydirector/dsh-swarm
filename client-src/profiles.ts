@@ -1,0 +1,361 @@
+/**
+ * The settings page's two data sections: one card per model profile, and the list of files the plugin
+ * reads and writes. Every profile value is shown with its source. A hand-written value is a control; an
+ * automatic one is text with a button that stages its current value as hand-written. The cards have their
+ * own save, separate from the switches above them: profiles are not volatile config, so they go through
+ * the plugin's Host route instead of the shared configuration form.
+ *
+ * Render functions only (no hooks): the page subscribes to the ProfileForm and calls them. Colours, type
+ * sizes and the Switch come from the page, so both sections follow the Host theme and font size.
+ */
+import { PRICE_KEYS, SOURCE_LABELS, fieldKind } from '../src/profile-fields.ts'
+import type { FileRow, ProfileFieldKind, ProfileRow } from '../src/profile-fields.ts'
+import { TIERS } from '../src/types.ts'
+import type { Notice, ProfileFieldView, ProfileForm, RouteValue } from './profile-model.ts'
+
+type Lang = 'zh' | 'en'
+type H = (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
+type TextEvent = { target: { value: string } }
+
+/** Theme tokens of the page (see settings.ts): colours and type sizes as CSS values. */
+export interface SectionTokens {
+  C: { border1: string; border2: string; field: string; fieldText: string; secondary: string; tertiary: string; link: string; warn: string }
+  F: { body: string; small: string; tiny: string; title: string; code: string }
+  Switch: unknown
+}
+
+export const PROFILE_COPY = {
+  zh: {
+    title: '模型档案',
+    intro: '每张卡片是一个模型档案，每个值后面标着来源。手写的值可以直接改；自动来的值点「改为手写」，把当前值写进配置。档案的改动在这一节单独保存，保存后插件重新加载。',
+    generated: '配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。',
+    routing: '任务类型写在 dsh-swarm 配置的 taskTypes 键；各任务类型的首选、备选档案和默认档位写在 routing 键（键名是任务类型 id）。这两项本页不编辑，写法见插件的 examples/。',
+    unavailable: '读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。',
+    loading: '正在读取档案…',
+    none: '没有档案：配置里没有写，宿主白名单也是空的。',
+    refresh: '刷新',
+    adopt: '改为手写', reset: '恢复自动', cancel: '取消', notSet: '未设置', resetting: '保存后恢复自动值', removing: '保存后删除',
+    on: '开', off: '关', disabled: '已停用', auto: '自动生成',
+    route: '路由', enabled: '启用', tier: '档位', cost: '相对成本', price: '价格（美元/百万 token）',
+    priceKeys: { input: '输入', output: '输出', cacheRead: '缓存读', cacheWrite: '缓存写' },
+    strengths: '能力分（0–5）', cacheHitRatio: '缓存命中率（0–1）', efforts: '思考强度列表', maxConcurrent: '并发上限',
+    effortsHint: '用逗号或空格分隔，从低到高。', maxHint: '这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。',
+    calls: (n: number) => `${n} 次调用`,
+    periods: '峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）', now: '当前时段',
+    priceBlocked: '这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。',
+    routeReadOnly: '宿主没有提供子代理模型白名单，路由请在配置文件里改。', routeOutside: '（不在白名单里）',
+    addStrength: '添加能力分…', watch: '版本监测', addWatch: '添加版本监测', removeWatch: '删除版本监测',
+    watchFamily: 'family（型号基名）', watchModelsDev: 'modelsDev（提供方 id/模型 id）',
+    watchHint: '写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。',
+    invalid: { number: '请填不小于 0 的数', ratio: '请填 0 到 1 之间的数', natural: '请填非负整数', score: '请填 0 到 5 之间的数', text: '必填', other: '填写不对' },
+    save: '保存档案改动', saving: '保存中…', discard: '放弃', hasInvalid: '有填写不对的项，改好才能保存。',
+    blocked: '上面的开关有未保存的改动，请先保存或放弃。', failed: '保存被拒绝：',
+    files: '文件位置', filesIntro: '插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。',
+    fileNames: { home: 'DSH 数据目录（$DSH_HOME）', patch: '当前 profile 的配置补丁（cordis.patch.yml）', usage: '全局用量累计（usage.json）', ledger: '调度台账', litellm: 'LiteLLM 价格缓存', livebench: 'LiveBench 缓存', epoch: 'Epoch 缓存', versions: '版本监测缓存' },
+    exists: '存在', missing: '不存在',
+    notes: { memory: '没有配置文件，只记在内存里。', relative: '相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。', unknown: '宿主没有报告这个路径。' },
+    written: '配置写法：', copy: '复制路径', open: '打开',
+    notices: { 'copied': '已复制', 'copy-failed': '复制失败', 'opened': '已打开', 'open-failed': '打不开' },
+  },
+  en: {
+    title: 'Model profiles',
+    intro: 'One card per model profile; every value shows its source. Hand-written values can be edited in place; for an automatic value, "Make hand-written" writes its current value into the config. Profile edits are saved in this section on their own, and saving reloads the plugin.',
+    generated: 'The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles.',
+    routing: 'Task types live under the taskTypes key of the dsh-swarm config; preferred and fallback profiles and the default tier per task type live under routing (keyed by task type id). Neither is edited on this page; see the plugin examples/.',
+    unavailable: 'Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.',
+    loading: 'Loading profiles…',
+    none: 'No profiles: the config has none and the Host whitelist is empty.',
+    refresh: 'Refresh',
+    adopt: 'Make hand-written', reset: 'Back to automatic', cancel: 'Cancel', notSet: 'Not set', resetting: 'Automatic again after saving', removing: 'Removed after saving',
+    on: 'On', off: 'Off', disabled: 'Disabled', auto: 'Generated',
+    route: 'Route', enabled: 'Enabled', tier: 'Tier', cost: 'Relative cost', price: 'Price (USD per million tokens)',
+    priceKeys: { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheWrite: 'Cache write' },
+    strengths: 'Strengths (0–5)', cacheHitRatio: 'Cache hit ratio (0–1)', efforts: 'Reasoning efforts', maxConcurrent: 'Concurrency cap',
+    effortsHint: 'Separate with commas or spaces, least to greatest.', maxHint: 'Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.',
+    calls: (n: number) => `${n} calls`,
+    periods: 'Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)', now: 'Now',
+    priceBlocked: 'This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.',
+    routeReadOnly: 'The Host reports no subagent model whitelist; change the route in the config file.', routeOutside: ' (not in the whitelist)',
+    addStrength: 'Add a strength…', watch: 'Version watch', addWatch: 'Add version watch', removeWatch: 'Remove version watch',
+    watchFamily: 'family (model base name)', watchModelsDev: 'modelsDev (provider id/model id)',
+    watchHint: 'Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.',
+    invalid: { number: 'Enter a number ≥ 0', ratio: 'Enter a number from 0 to 1', natural: 'Enter a whole number ≥ 0', score: 'Enter a number from 0 to 5', text: 'Required', other: 'Not valid' },
+    save: 'Save profile changes', saving: 'Saving…', discard: 'Discard', hasInvalid: 'Some values are not valid; fix them to save.',
+    blocked: 'The switches above have unsaved changes; save or discard them first.', failed: 'The save was refused: ',
+    files: 'File locations', filesIntro: 'Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.',
+    fileNames: { home: 'DSH data directory ($DSH_HOME)', patch: 'Config patch of the active profile (cordis.patch.yml)', usage: 'Global usage totals (usage.json)', ledger: 'Dispatch ledger', litellm: 'LiteLLM price cache', livebench: 'LiveBench cache', epoch: 'Epoch cache', versions: 'Version-watch cache' },
+    exists: 'Exists', missing: 'Missing',
+    notes: { memory: 'No file configured; kept in memory only.', relative: 'Relative path, resolved against each session\'s root working directory; no session has used it in this run.', unknown: 'The Host did not report this path.' },
+    written: 'In the config: ', copy: 'Copy path', open: 'Open',
+    notices: { 'copied': 'Copied', 'copy-failed': 'Copy failed', 'opened': 'Opened', 'open-failed': 'Could not open' },
+  },
+} as const
+
+/** Element ids of the two sections, for the page's jump links. */
+export const PROFILES_ANCHOR = 'dsh-swarm-profiles'
+export const FILES_ANCHOR = 'dsh-swarm-files'
+
+const routeText = (r: RouteValue | undefined): string => r ? `${r.provider}/${r.model}` : ''
+
+export function createProfileSections(h: H, tokens: SectionTokens) {
+  const { C, F } = tokens
+  const field = { fontSize: F.body, padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box' }
+  const S = {
+    title: { margin: '20px 0 6px', fontSize: F.title, fontWeight: 600 },
+    intro: { fontSize: F.small, color: C.secondary, margin: '0 0 8px', lineHeight: 1.6 },
+    card: { border: `1px solid ${C.border1}`, borderRadius: 8, padding: '8px 12px', margin: '8px 0' },
+    head: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', paddingBottom: 4 },
+    cardTitle: { fontSize: F.body, fontWeight: 600 },
+    sub: { fontSize: F.small, color: C.tertiary },
+    row: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', padding: '4px 0', borderTop: `1px solid ${C.border1}` },
+    name: { fontSize: F.body, minWidth: '9em' },
+    indent: { fontSize: F.body, minWidth: '8em', paddingLeft: '1em', boxSizing: 'border-box' },
+    value: { fontSize: F.body },
+    badge: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: 'nowrap' },
+    link: { fontSize: F.small, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.link },
+    input: { ...field, width: '6em' },
+    wide: { ...field, width: '18em', maxWidth: '100%' },
+    select: { ...field },
+    option: { background: C.field, color: C.fieldText },
+    hint: { fontSize: F.small, color: C.tertiary, lineHeight: 1.5, flexBasis: '100%' },
+    warn: { fontSize: F.small, color: C.warn },
+    path: { fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, wordBreak: 'break-all' },
+    button: { ...field, padding: '2px 12px', cursor: 'pointer' },
+    actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0' },
+  } as const
+
+  type Copy = typeof PROFILE_COPY[Lang]
+
+  function badge(v: ProfileFieldView, l: Lang, t: Copy): unknown {
+    const parts = [SOURCE_LABELS[v.source][l === 'zh' ? 0 : 1]]
+    if (v.detail) parts.push(v.detail)
+    if (v.calls !== undefined) parts.push(t.calls(v.calls))
+    return h('span', { key: 'source', style: S.badge, 'data-source': v.source }, parts.join(' · '))
+  }
+
+  function shown(kind: ProfileFieldKind | undefined, value: unknown, t: Copy): string {
+    if (value === undefined || value === null) return t.notSet
+    if (kind === 'boolean') return value === true ? t.on : t.off
+    if (kind === 'route') return routeText(value as RouteValue)
+    if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : t.notSet
+    return String(value)
+  }
+
+  function invalidText(kind: ProfileFieldKind | undefined, t: Copy): string {
+    return kind === 'number' || kind === 'ratio' || kind === 'natural' || kind === 'score' || kind === 'text' ? t.invalid[kind] : t.invalid.other
+  }
+
+  /** The control of one typed field: a select for the tier, a text input otherwise (switches are drawn by `fieldRow`). */
+  function control(form: ProfileForm, id: string, key: string, label: string, v: ProfileFieldView, disabled: boolean, reactKey = 'control'): unknown {
+    const kind = fieldKind(key)
+    const dom = `dsh-swarm-profile-${id}-${key}`.replace(/[^A-Za-z0-9_-]+/g, '-')
+    if (kind === 'tier') {
+      return h('select', { key: reactKey, id: dom, 'aria-label': label, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: TextEvent) => form.edit(id, key, e.target.value) },
+        ...TIERS.map(o => h('option', { key: o, value: o, style: S.option }, o)))
+    }
+    const numeric = kind === 'number' || kind === 'ratio' || kind === 'natural' || kind === 'score'
+    return h('input', {
+      key: reactKey, id: dom, type: 'text', inputMode: numeric ? 'decimal' : 'text', 'aria-label': label, style: numeric ? S.input : S.wide, value: v.text, disabled,
+      spellCheck: false, 'aria-invalid': v.invalid || undefined, onChange: (e: TextEvent) => form.edit(id, key, e.target.value),
+    })
+  }
+
+  /** Links after a value: reset a written key, cancel a draft, or adopt an automatic value. */
+  function actions(form: ProfileForm, row: ProfileRow, key: string, v: ProfileFieldView, disabled: boolean, t: Copy, resetKey = key): unknown[] {
+    if (disabled) return []
+    const written = row.fields[key]?.written === true
+    const draft = form.hasDraft(row.id, key)
+    return [
+      v.editable && written && !v.resetting ? h('button', { key: 'reset', type: 'button', style: S.link, onClick: () => form.reset(row.id, resetKey) }, t.reset) : null,
+      draft ? h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, key) }, t.cancel) : null,
+      !v.editable && !v.resetting && form.canAdopt(row.id, key) ? h('button', { key: 'adopt', type: 'button', style: S.link, 'data-adopt': key, onClick: () => form.adopt(row.id, key) }, t.adopt) : null,
+    ]
+  }
+
+  function fieldRow(form: ProfileForm, row: ProfileRow, key: string, label: string, disabled: boolean, l: Lang, t: Copy, opts: { hint?: string; indent?: boolean } = {}): unknown {
+    const v = form.view(row.id, key)
+    const kind = fieldKind(key)
+    const state = row.fields[key]
+    // A switch is always a control: flipping it is the edit. Flipping an unwritten switch back to its
+    // automatic value drops the draft, so the default is not written into the config.
+    const direct = kind === 'boolean'
+    const toggle = (value: boolean): void => {
+      if (state?.written !== true && value === state?.value) form.unstage(row.id, key)
+      else form.edit(row.id, key, value)
+    }
+    const body = v.resetting ? h('span', { key: 'value', style: S.sub }, t.resetting)
+      : direct ? h(tokens.Switch, { key: 'control', label, checked: v.value === true, disabled, onChange: toggle })
+        : v.editable ? control(form, row.id, key, label, v, disabled)
+          : h('span', { key: 'value', style: S.value }, shown(kind, v.value, t))
+    return h('div', { key, style: S.row, 'data-profile-field': key },
+      h('span', { key: 'name', style: opts.indent ? S.indent : S.name }, label),
+      body,
+      v.resetting ? null : badge(v, l, t),
+      ...actions(form, row, key, direct ? { ...v, editable: true } : v, disabled, t),
+      v.invalid ? h('span', { key: 'invalid', style: S.warn }, invalidText(kind, t)) : null,
+      opts.hint ? h('div', { key: 'hint', style: S.hint }, opts.hint) : null)
+  }
+
+  function routeRow(form: ProfileForm, row: ProfileRow, routes: readonly RouteValue[] | null, disabled: boolean, l: Lang, t: Copy): unknown {
+    const v = form.view(row.id, 'route')
+    const current = v.value as RouteValue | undefined
+    let body: unknown
+    if (!v.editable || routes === null) body = h('span', { key: 'value', style: S.value }, shown('route', current, t))
+    else {
+      const list = routes
+      const listed = list.findIndex(r => r.provider === current?.provider && r.model === current?.model)
+      // The option value is the list position: model ids may contain any character, including `/`.
+      const options = list.map((r, i) => h('option', { key: String(i), value: String(i), style: S.option }, routeText(r)))
+      if (listed < 0 && current) options.unshift(h('option', { key: 'current', value: '-1', style: S.option }, routeText(current) + t.routeOutside))
+      body = h('select', {
+        key: 'control', 'aria-label': t.route, style: S.select, value: String(listed), disabled,
+        onChange: (e: TextEvent) => { const pick = list[Number(e.target.value)]; if (pick) form.edit(row.id, 'route', pick) },
+      }, ...options)
+    }
+    return h('div', { key: 'route', style: S.row, 'data-profile-field': 'route' },
+      h('span', { key: 'name', style: S.name }, t.route),
+      body,
+      badge(v, l, t),
+      // A route cannot be reset (it is required); a generated profile's route is adopted like any automatic value.
+      !disabled && form.hasDraft(row.id, 'route') ? h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'route') }, t.cancel) : null,
+      !disabled && !v.editable && routes !== null ? h('button', { key: 'adopt', type: 'button', style: S.link, 'data-adopt': 'route', onClick: () => form.adopt(row.id, 'route') }, t.adopt) : null,
+      routes === null ? h('div', { key: 'hint', style: S.hint }, t.routeReadOnly) : null)
+  }
+
+  /** The four prices on one row: they share a source and are adopted or reset together. */
+  function priceRow(form: ProfileForm, row: ProfileRow, disabled: boolean, l: Lang, t: Copy): unknown {
+    const views = PRICE_KEYS.map(k => ({ k, v: form.view(row.id, `price.${k}`) }))
+    const first = views[0]!.v
+    const written = row.fields['price.input']?.written === true
+    const cells = first.resetting ? [h('span', { key: 'value', style: S.sub }, t.resetting)] : views.flatMap(({ k, v }) => [
+      h('span', { key: `${k}-name`, style: S.sub }, t.priceKeys[k]),
+      first.editable ? control(form, row.id, `price.${k}`, `${t.price} ${t.priceKeys[k]}`, v, disabled, `${k}-control`) : h('span', { key: `${k}-value`, style: S.value }, shown('number', v.value, t)),
+    ])
+    const invalid = views.find(x => x.v.invalid)
+    const periods = row.periods.map(p => `${p.label} ${p.input}/${p.output} · ${p.windows.join('; ')}`)
+    return h('div', { key: 'price', style: S.row, 'data-profile-field': 'price' },
+      h('span', { key: 'name', style: S.name }, t.price),
+      ...cells,
+      first.resetting ? null : badge(first, l, t),
+      !disabled && written && !first.resetting ? h('button', { key: 'reset', type: 'button', style: S.link, onClick: () => form.reset(row.id, 'price') }, t.reset) : null,
+      !disabled && form.hasDraft(row.id, 'price') ? h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'price') }, t.cancel) : null,
+      !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, 'price.input') ? h('button', { key: 'adopt', type: 'button', style: S.link, 'data-adopt': 'price', onClick: () => form.adopt(row.id, 'price.input') }, t.adopt) : null,
+      invalid ? h('span', { key: 'invalid', style: S.warn }, t.invalid.number) : null,
+      periods.length > 0 ? h('div', { key: 'periods', style: S.hint, 'data-profile-periods': '' }, `${t.periods}：${row.baseLabel ?? ''} ${shown('number', row.fields['price.input']?.value, t)}/${shown('number', row.fields['price.output']?.value, t)}；${periods.join('；')}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ''}`) : null,
+      row.priceBlocked ? h('div', { key: 'blocked', style: S.hint }, t.priceBlocked) : null)
+  }
+
+  function strengthRows(form: ProfileForm, row: ProfileRow, known: readonly string[], disabled: boolean, l: Lang, t: Copy): unknown[] {
+    const keys = [...Object.keys(row.fields).filter(k => k.startsWith('strengths.')), ...form.added(row.id, 'strengths.')]
+    const free = known.filter(k => !keys.includes(`strengths.${k}`))
+    return [
+      h('div', { key: 'strengths', style: S.row, 'data-profile-field': 'strengths' },
+        h('span', { key: 'name', style: S.name }, t.strengths),
+        free.length > 0 && !disabled ? h('select', {
+          key: 'add', 'aria-label': t.addStrength, style: S.select, value: '',
+          onChange: (e: TextEvent) => { if (e.target.value) form.edit(row.id, `strengths.${e.target.value}`, '') },
+        }, h('option', { key: '', value: '', style: S.option }, t.addStrength), ...free.map(k => h('option', { key: k, value: k, style: S.option }, k))) : null),
+      ...keys.map(k => fieldRow(form, row, k, k.slice('strengths.'.length), disabled, l, t, { indent: true })),
+    ]
+  }
+
+  function watchRow(form: ProfileForm, row: ProfileRow, disabled: boolean, t: Copy): unknown {
+    const family = form.view(row.id, 'watch.family')
+    const dev = form.view(row.id, 'watch.modelsDev')
+    const open = row.watch !== undefined || form.hasDraft(row.id, 'watch')
+    let body: unknown[]
+    if (!open) body = disabled ? [] : [h('button', { key: 'add', type: 'button', style: S.link, onClick: () => form.edit(row.id, 'watch.family', '') }, t.addWatch)]
+    else if (family.resetting) body = [h('span', { key: 'value', style: S.sub }, t.removing), disabled ? null : h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'watch') }, t.cancel)]
+    else {
+      body = [
+        h('span', { key: 'family-name', style: S.sub }, t.watchFamily),
+        control(form, row.id, 'watch.family', t.watchFamily, family, disabled, 'family'),
+        h('span', { key: 'dev-name', style: S.sub }, t.watchModelsDev),
+        h('input', { key: 'dev', type: 'text', 'aria-label': t.watchModelsDev, style: S.wide, value: dev.text, disabled, spellCheck: false, onChange: (e: TextEvent) => form.edit(row.id, 'watch.modelsDev', e.target.value) }),
+        disabled ? null : row.watch !== undefined
+          ? h('button', { key: 'remove', type: 'button', style: S.link, onClick: () => form.reset(row.id, 'watch') }, t.removeWatch)
+          : h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'watch') }, t.cancel),
+        family.invalid ? h('span', { key: 'invalid', style: S.warn }, t.invalid.text) : null,
+        h('div', { key: 'hint', style: S.hint }, t.watchHint),
+      ]
+    }
+    return h('div', { key: 'watch', style: S.row, 'data-profile-field': 'watch' }, h('span', { key: 'name', style: S.name }, t.watch), ...body)
+  }
+
+  function card(form: ProfileForm, row: ProfileRow, routes: readonly RouteValue[] | null, known: readonly string[], disabled: boolean, l: Lang, t: Copy): unknown {
+    const enabled = form.view(row.id, 'enabled').value !== false
+    return h('div', { key: row.id, style: S.card, 'data-profile': row.id },
+      h('div', { key: 'head', style: S.head },
+        h('span', { key: 'title', style: S.cardTitle }, row.label),
+        row.label !== row.id ? h('span', { key: 'id', style: S.sub }, row.id) : null,
+        enabled ? null : h('span', { key: 'off', style: S.badge }, t.disabled),
+        row.configured ? null : h('span', { key: 'auto', style: S.badge }, t.auto)),
+      fieldRow(form, row, 'enabled', t.enabled, disabled, l, t),
+      routeRow(form, row, routes, disabled, l, t),
+      fieldRow(form, row, 'tier', t.tier, disabled, l, t),
+      fieldRow(form, row, 'cost', t.cost, disabled, l, t),
+      priceRow(form, row, disabled, l, t),
+      ...strengthRows(form, row, known, disabled, l, t),
+      fieldRow(form, row, 'cacheHitRatio', t.cacheHitRatio, disabled, l, t),
+      fieldRow(form, row, 'efforts', t.efforts, disabled, l, t, { hint: t.effortsHint }),
+      fieldRow(form, row, 'maxConcurrent', t.maxConcurrent, disabled, l, t, { hint: t.maxHint }),
+      watchRow(form, row, disabled, t))
+  }
+
+  /**
+   * The profile cards with their own save bar. `blocked` = the switches above have unsaved edits: saving
+   * here would move the row's revision under them, so the profile save waits until they are saved or dropped.
+   */
+  function profilesSection(form: ProfileForm, l: Lang, blocked: boolean): unknown {
+    const t = PROFILE_COPY[l]
+    const shell = form.shell()
+    const data = form.snapshot()
+    const head = h('h4', { key: 'title', style: S.title }, t.title, ' ',
+      h('button', { key: 'refresh', type: 'button', style: S.link, disabled: shell.saving, onClick: () => { void form.refresh() } }, t.refresh))
+    const note = h('p', { key: 'routing', style: S.intro, 'data-profile-routing-note': '' }, t.routing)
+    if (shell.status !== 'ready' || !data) {
+      return h('section', { key: 'profiles', id: PROFILES_ANCHOR, 'data-swarm-section': 'profiles' }, head,
+        h('p', { key: 'state', style: S.intro, 'data-profile-state': shell.status }, shell.status === 'loading' ? t.loading : t.unavailable), note)
+    }
+    const disabled = shell.saving
+    return h('section', { key: 'profiles', id: PROFILES_ANCHOR, 'data-swarm-section': 'profiles' }, head,
+      h('p', { key: 'intro', style: S.intro }, t.intro),
+      data.profiles.some(r => !r.configured) ? h('p', { key: 'generated', style: S.intro, 'data-profile-generated': '' }, t.generated) : null,
+      data.profiles.length === 0 ? h('p', { key: 'none', style: S.intro }, t.none) : null,
+      ...data.profiles.map(row => card(form, row, data.routes, data.strengthKeys, disabled, l, t)),
+      h('div', { key: 'actions', style: S.actions, 'data-profile-actions': '' },
+        h('button', { key: 'save', type: 'button', style: S.button, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => { void form.save() } }, shell.saving ? t.saving : t.save),
+        shell.staged || shell.error !== undefined ? h('button', { key: 'discard', type: 'button', style: S.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
+        shell.invalid ? h('span', { key: 'invalid', style: S.warn }, t.hasInvalid) : null,
+        blocked && shell.dirty ? h('span', { key: 'blocked', style: S.warn }, t.blocked) : null),
+      shell.error !== undefined ? h('div', { key: 'error', style: S.warn, role: 'alert', 'data-profile-error': '' }, t.failed + shell.error) : null,
+      note)
+  }
+
+  function fileRow(form: ProfileForm, row: FileRow, index: number, t: Copy): unknown {
+    const key = `${row.id}:${index}`
+    const notice: Notice | undefined = form.notice(key)
+    const path = row.path
+    return h('div', { key, style: S.row, 'data-file': row.id },
+      h('span', { key: 'name', style: S.name }, t.fileNames[row.id]),
+      path === undefined ? null : h('span', { key: 'state', style: row.exists ? S.badge : { ...S.badge, color: C.warn }, 'data-file-exists': String(row.exists === true) }, row.exists ? t.exists : t.missing),
+      path === undefined ? null : h('button', { key: 'copy', type: 'button', style: S.link, onClick: () => { void form.copy(key, path) } }, t.copy),
+      path !== undefined && row.exists && form.canOpen() ? h('button', { key: 'open', type: 'button', style: S.link, onClick: () => { void form.reveal(key, path) } }, t.open) : null,
+      notice ? h('span', { key: 'notice', style: S.sub, role: 'status' }, t.notices[notice]) : null,
+      path === undefined ? null : h('div', { key: 'path', style: { ...S.path, flexBasis: '100%' } }, path),
+      row.note ? h('div', { key: 'note', style: S.hint }, t.notes[row.note]) : null,
+      row.configured !== '' && row.configured !== path ? h('div', { key: 'written', style: S.hint }, t.written + row.configured) : null)
+  }
+
+  function filesSection(form: ProfileForm, l: Lang): unknown {
+    const t = PROFILE_COPY[l]
+    const data = form.snapshot()
+    if (!data) return null
+    return h('section', { key: 'files', id: FILES_ANCHOR, 'data-swarm-section': 'files' },
+      h('h4', { key: 'title', style: S.title }, t.files),
+      h('p', { key: 'intro', style: S.intro }, t.filesIntro),
+      ...data.files.map((row, i) => fileRow(form, row, i, t)))
+  }
+
+  return { profilesSection, filesSection }
+}

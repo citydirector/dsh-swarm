@@ -1,9 +1,11 @@
 /**
  * The settings page's field table, shared by the browser page and the tests.
  * Paths address the plugin row's config; defaults mirror `Config` and are
- * checked against it in tests/settings.spec.ts. Profiles and task-type
- * routing are not edited here: they are lists better kept in the profile
- * patch, where examples/ shows their shape.
+ * checked against it in tests/settings.spec.ts. Model profiles are lists of
+ * entries, so the page edits them in cards with their own data and save
+ * (profile-fields.ts, settings-data.ts). Task types and task-type routing
+ * are not edited on the page: they stay in the profile patch, where
+ * examples/ shows their shape.
  */
 export type SettingKind = 'boolean' | 'enum' | 'number' | 'json'
 
@@ -72,6 +74,22 @@ export const SETTING_GROUPS: SettingGroup[] = [
         en: [
           "Depth and occupancy context",
           "Adds depth, tier occupancy and price periods to every request."
+        ]
+      },
+      {
+        path: [
+          "escalation",
+          "relay"
+        ],
+        kind: "boolean",
+        default: true,
+        zh: [
+          "提权申请转交",
+          "子代理用 swarm_escalate 一次登记被拒绝的操作，结束时清单逐层交给上级。不放宽任何权限。"
+        ],
+        en: [
+          "Relay escalation requests",
+          "Children register denied operations once with swarm_escalate; the list goes up when they finish. Grants no access."
         ]
       },
       {
@@ -839,6 +857,16 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "false": [
       "不再附上深度、占用和价格时段；峰谷切换提醒也随之关闭。",
       "No depth/load/price context; price-switch notices stop too."
+    ]
+  },
+  "escalation.relay": {
+    "true": [
+      "注册 swarm_escalate：子代理一次登记被拒绝的提权需求，结束时清单逐层并给上级，主代理收到一条带完整清单的提醒。",
+      "swarm_escalate is registered: children list denied operations once, and the lead gets one notice with the full list."
+    ],
+    "false": [
+      "不注册 swarm_escalate，子代理结束时也不转交清单；提权需求只留在子代理自己的报告里。",
+      "No swarm_escalate tool and no relay; requests stay in each child's own report."
     ]
   },
   "language": {

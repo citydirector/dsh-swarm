@@ -1,0 +1,136 @@
+/**
+ * Model-profile settings shared by the Host half and the browser page: what the page shows for each
+ * profile, where every value came from, and the path edits a save sends. The browser bundle includes
+ * this file, so it imports no Node module.
+ */
+import type { ProfilePriceInput, Provenance, Route } from './types.ts';
+import type { HitSource } from './usage.ts';
+/** Exact Host routes of the settings page (below the Host's authenticated `/api` channel). */
+export declare const SETTINGS_ROUTE = "/api/dsh-swarm/settings";
+export declare const SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
+/** Where an effective value came from, as the page names it. */
+export type SourceId = 'user' | 'user-global' | 'litellm' | 'livebench' | 'epoch' | 'leaderboard' | 'catalog' | 'whitelist' | 'measured-session' | 'measured-global' | 'derived' | 'default';
+export declare const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]>;
+/** The external row a field was filled from: source id (`litellm`, `livebench`, `epoch`) and the matched model name. */
+export interface FieldOrigin {
+    source: string;
+    model: string;
+}
+/**
+ * Source of a profile field. A key written in the config is `user` whatever else is known. Normalization
+ * also records `user` for a tier or cost it computed from a hand-written price; that value is not in the
+ * config, so it is `derived` here and the page offers to write it.
+ */
+export declare function fieldSource(input: {
+    written: boolean;
+    provenance?: Provenance | undefined;
+    origin?: string | undefined;
+}): SourceId;
+/** Source of a cache hit ratio (see `chooseHitRatio`). */
+export declare function hitSource(source: HitSource): SourceId;
+export interface FieldState {
+    /** Effective value; absent = nothing is in effect. */
+    value?: unknown;
+    source: SourceId;
+    /** The key is in the plugin row's config: it can be edited in place and reset. */
+    written: boolean;
+    /** Matched row of an external source, or the config key a derived value comes from. */
+    detail?: string;
+    /** Sample size behind a measured value. */
+    calls?: number;
+}
+/** One time-of-use period, read only on the page. */
+export interface PeriodRow {
+    label: string;
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    windows: string[];
+}
+export declare const PRICE_KEYS: readonly ["input", "output", "cacheRead", "cacheWrite"];
+export type PriceKey = typeof PRICE_KEYS[number];
+/**
+ * One profile card. Field keys: `route`, `enabled`, `tier`, `cost`, `price.<PriceKey>`, `strengths.<key>`,
+ * `cacheHitRatio`, `efforts`, `maxConcurrent`.
+ */
+export interface ProfileRow {
+    id: string;
+    label: string;
+    /** false = generated from the Host whitelist: the config has no entry yet. */
+    configured: boolean;
+    fields: Record<string, FieldState>;
+    periods: PeriodRow[];
+    /** Name of the price outside every period. */
+    baseLabel?: string;
+    /** The period in effect when the data was read, when the schedule has periods. */
+    now?: {
+        label: string;
+        input: number;
+        output: number;
+    };
+    /** The effective price schedule in the shape a hand-written `price:` takes. */
+    priceInput?: ProfilePriceInput;
+    /** A schedule exists but a hand-written `price:` cannot express it, so adopting it would drop the periods. */
+    priceBlocked?: boolean;
+    /** `leaderboards.versions.watch[id]`, when written. */
+    watch?: {
+        modelsDev?: string;
+        family?: string;
+    };
+}
+export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | 'livebench' | 'epoch' | 'versions';
+export interface FileRow {
+    id: FileId;
+    /** The path as the config has it (`$DSH_HOME/…`, `~/…`, relative); empty when the config names none. */
+    configured: string;
+    /** Absolute path after expansion; absent when it cannot be known here (see `note`). */
+    path?: string;
+    exists?: boolean;
+    /** `memory`: no file is written; `relative`: resolved per session against the root agent's directory; `unknown`: the Host did not report it. */
+    note?: 'memory' | 'relative' | 'unknown';
+}
+export interface ProfileSettingsData {
+    v: 1;
+    profiles: ProfileRow[];
+    /** Host subagent model whitelist; null = the Host reports none (routes are then read only). */
+    routes: Route[] | null;
+    files: FileRow[];
+    /** Strength keys offered when adding a score. */
+    strengthKeys: string[];
+}
+export type ProfileFieldKind = 'tier' | 'number' | 'ratio' | 'natural' | 'score' | 'list' | 'boolean' | 'route' | 'text';
+export declare function fieldKind(key: string): ProfileFieldKind | undefined;
+/** Draft text of a value. Routes are chosen from a list and have no text form. */
+export declare function formatField(kind: ProfileFieldKind, value: unknown): string;
+/**
+ * Parse draft text. `clear` = empty (the key is not written); `undefined` = not acceptable, which blocks
+ * a save. The bounds mirror the profile schema in config.ts, which the Host checks again on save.
+ */
+export declare function parseField(kind: ProfileFieldKind, text: string): {
+    value: unknown;
+} | 'clear' | undefined;
+/**
+ * One edit of the plugin row's raw config. Paths start with `profiles`, followed by the profile **id**
+ * (not its index, so a list that changed meanwhile is still addressed correctly), or with
+ * `leaderboards.versions.watch.<profile id>`.
+ */
+export type ProfileOp = {
+    op: 'set';
+    path: readonly string[];
+    value: unknown;
+} | {
+    op: 'unset';
+    path: readonly string[];
+};
+export declare const WATCH_PATH: readonly ["leaderboards", "versions", "watch"];
+/** Profile keys the page may write. Everything else in a profile stays in the config file. */
+export declare const PROFILE_KEYS: readonly string[];
+export declare const WATCH_KEYS: readonly string[];
+/**
+ * Apply the page's edits to the row's raw config and return the next raw config. Only the addressed keys
+ * change: nothing is resolved against the schema, so defaults and values filled by price sources or boards
+ * are never copied in. Throws (in the plugin's prompt language, Chinese) on any path outside the profile
+ * keys and the version watch; value ranges are left to the Host, which validates the result against Config.
+ */
+export declare function applyProfileOps(config: Record<string, unknown>, ops: readonly ProfileOp[]): Record<string, unknown>;

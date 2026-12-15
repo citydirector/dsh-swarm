@@ -119,6 +119,42 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
     ],
   },
+  'escalation.relay': {
+    zh: [
+      ['作用', [
+        '子代理遇到需要更高权限的操作（工作区外读写、被沙箱拦下的命令、联网等）时，不逐条申请，而是用 swarm_escalate 工具一次登记；它结束时由 dsh-swarm 把清单交给上级。',
+      ]],
+      ['取值', [
+        '开：注册 swarm_escalate 工具；主代理和子代理的委派策略里各加一段提权说明；子代理结束时，清单并入仍在运行的上级的清单，到主代理时发一条带完整清单的提醒。',
+        '关：不注册这个工具，策略里不加提权说明，子代理结束时也不转交任何清单。',
+      ]],
+      ['不受影响', [
+        '任何权限都不会因此放宽：清单只是告诉上级有哪些操作被拒绝，是否执行仍由主代理按它自己的审批流程决定。',
+        '与所用的审批插件无关。',
+      ]],
+      ['建议', [
+        '一般保持开启：子代理的权限在派出时已固定，没有这条通道，被拒绝的操作只能靠读报告发现。',
+        '不派子代理，或子代理从不需要更高权限时，关掉可以少一个工具和一段提示。',
+      ]],
+    ],
+    en: [
+      ['What it does', [
+        'When a subagent needs wider access for an operation (writes outside the workspace, a command the sandbox blocked, network access), it registers all such operations once with the swarm_escalate tool instead of asking one by one; dsh-swarm hands the list to its parent when it finishes.',
+      ]],
+      ['Values', [
+        'On: the swarm_escalate tool is registered; the lead and child delegation policies each gain an escalation paragraph; when a child finishes, its list is merged into a still-running parent\'s list, and the lead receives one notice with the full list.',
+        'Off: the tool is not registered, the policies carry no escalation paragraph, and nothing is relayed when a child finishes.',
+      ]],
+      ['Not affected', [
+        'No access is widened: the list only tells the parent which operations were denied, and the lead still decides through its own approval path.',
+        'Independent of the approval plugin in use.',
+      ]],
+      ['Advice', [
+        'Keep it on: a subagent\'s access is fixed when it starts, and without this channel a denied operation is only found by reading reports.',
+        'Turn it off to save one tool and one prompt paragraph when you do not delegate, or when children never need wider access.',
+      ]],
+    ],
+  },
   'language': {
     zh: [
       ['作用', [

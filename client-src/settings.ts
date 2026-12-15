@@ -10,6 +10,10 @@
  * package.json `dsh.client.inject`), required only when the page mounts, so
  * the swarm tab keeps working without it. Edits are staged by LeafForm and
  * saved with one revision-fenced write of the changed leaves only.
+ *
+ * Below the switches the page shows the model profiles as cards and the files
+ * the plugin uses (profiles.ts). Their data comes from the plugin's Host route
+ * and their edits are staged by ProfileForm, with a save of their own.
  */
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
 import type { SettingField } from '../src/settings-fields.ts'
@@ -17,6 +21,9 @@ import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
+import { ProfileForm, RELOAD_DELAYS, fetchTransport } from './profile-model.ts'
+import type { PathOpener, ProfileTransport } from './profile-model.ts'
+import { FILES_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, createProfileSections } from './profiles.ts'
 
 type Child = unknown
 export interface SettingsReact {
@@ -40,7 +47,8 @@ export const SETTINGS_COPY = {
   zh: {
     nav: '委派与模型分档',
     summary: '委派策略、档位、思考强度、在线价格与 LiveBench 的开关',
-    intro: '这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。',
+    intro: '开关和数值在这里改，保存后插件重新加载。模型档案（路由、档位、价格、能力分等）在下面的「模型档案」一节逐张卡片改，单独保存；任务类型和按任务类型的路由仍写在配置文件里。',
+    jump: '跳到：',
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值',
     more: '说明与建议',
     form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
@@ -48,7 +56,8 @@ export const SETTINGS_COPY = {
   en: {
     nav: 'Delegation (swarm)',
     summary: 'Switches for delegation, tiers, effort, online prices and LiveBench',
-    intro: 'Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.',
+    intro: 'Switches and numbers are edited here; saving reloads the plugin. Model profiles (route, tier, price, strengths and more) are edited card by card in the Model profiles section below, with a save of their own; task types and task-type routing stay in the config file.',
+    jump: 'Jump to: ',
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values',
     more: 'Details and advice',
     form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
@@ -134,7 +143,7 @@ export function optionLabel(f: SettingField, option: string, l: Lang): string {
 
 /** DSH's subagent capacity as the page sees it; undefined while that namespace is not served. */
 export interface HostCap { subscribe(listener: () => void): () => void; get(): number | undefined }
-export interface PageProps { view?: string; getSwarmSettings(): LeafForm; getHostCap?(): HostCap }
+export interface PageProps { view?: string; getSwarmSettings(): LeafForm; getHostCap?(): HostCap; getProfiles?(): ProfileForm }
 
 /** The explanation for the current value: per-value text for switches and choices, live numbers for limits. */
 export function valueHint(f: SettingField, value: unknown, cap: number | undefined, l: Lang): string {
@@ -160,6 +169,16 @@ export function valueHint(f: SettingField, value: unknown, cap: number | undefin
 
 export function createSettingsPage(React: SettingsReact, P: Primitives) {
   const h = React.createElement
+  const sections = createProfileSections(h, { C, F, Switch: P.Switch })
+
+  /** A link that scrolls to a section of this page; a hash link would be taken by the Host's router. */
+  function jump(anchor: string, label: string): unknown {
+    const go = (): void => {
+      const doc = (globalThis as { document?: { getElementById?(id: string): { scrollIntoView?(options?: unknown): void } | null } }).document
+      doc?.getElementById?.(anchor)?.scrollIntoView?.({ block: 'start' })
+    }
+    return h('button', { key: anchor, type: 'button', style: S.link, onClick: go }, label)
+  }
 
   function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean, cap: number | undefined): unknown {
     const t = SETTINGS_COPY[l]
@@ -218,17 +237,24 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion)
     const host = props.getHostCap?.()
     const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP)
+    const profiles = props.getProfiles?.()
+    React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION)
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
     const body = [
       h('style', { key: 'tree-css' }, TREE_CSS),
       h('p', { key: 'intro', style: S.intro }, t.intro),
+      profiles ? h('p', { key: 'jump', style: S.intro }, t.jump, jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
       ...SETTING_GROUPS.map(g => h('section', { key: g.id, 'data-settings-group': g.id },
         h('h4', { style: S.group }, l === 'zh' ? g.zh : g.en),
         ...g.fields.map(f => control(form, f, l, disabled, cap)))),
     ]
-    return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
+    const switches = h(P.SettingsForm, { key: 'switches', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
+    if (!profiles) return switches
+    // The profile sections sit beside the Host form, not inside it: they have their own save, and a key
+    // press in one of their inputs must not submit the switches.
+    return h('div', { 'data-swarm-settings': '' }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.filesSection(profiles, l))
   }
 
   return { SwarmSettingsPage }
@@ -236,6 +262,21 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
 
 const NO_SUBSCRIBE = (): (() => void) => () => {}
 const NO_CAP = (): number | undefined => undefined
+const NO_VERSION = (): number => 0
+
+/** The part of the Client Remote's `desktopFiles` the file list uses (served by desktop Hosts). */
+export interface DesktopFiles {
+  canOpen(): Promise<{ ok: boolean; value?: unknown }>
+  open(request: { path: string; action?: 'reveal' }): Promise<{ ok: boolean }>
+}
+
+/** Reveal a path in the Host's file manager. `canOpen` is false on a Host without a desktop, and the Open control is then not drawn. */
+export function desktopOpener(files: DesktopFiles): PathOpener {
+  return {
+    canOpen: async () => { const r = await files.canOpen(); return r.ok === true && r.value === true },
+    reveal: async path => (await files.open({ path, action: 'reveal' })).ok === true,
+  }
+}
 
 export interface SettingsSlots {
   inject(name: string, register: () => () => void): () => void
@@ -247,17 +288,29 @@ export interface SettingsContext {
   effect(fn: () => () => void, label?: string): void
 }
 
-/** Mount the page while the Host serves the namespace; re-register when the page language changes (labels are held by the entry). */
-export function mountSettings(ctx: SettingsContext, React: SettingsReact, P: Primitives): void {
+/**
+ * Mount the page while the Host serves the namespace; re-register when the page language changes (labels
+ * are held by the entry). Returns the profile form, so the caller can hand it the Host's file opener.
+ */
+export function mountSettings(ctx: SettingsContext, React: SettingsReact, P: Primitives, options: { transport?: ProfileTransport } = {}): ProfileForm {
   const { SwarmSettingsPage } = createSettingsPage(React, P)
-  const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS)
+  const scope = ctx.configForms.get(SETTINGS_NAMESPACE)
+  const form = new LeafForm(scope, SETTING_FIELDS)
+  const profiles = new ProfileForm(options.transport ?? fetchTransport())
   const hostScope = ctx.configForms.get(HOST_SUBAGENT_NAMESPACE)
   const hostCap: HostCap = {
     subscribe: listener => hostScope.subscribe(listener),
     get: () => { const v = getPath(hostScope.getSnapshot().value, ['maxActiveSubagents']); return typeof v === 'number' ? v : undefined },
   }
-  const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap })
+  const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap, getProfiles: () => profiles })
   ctx.effect(() => () => form.dispose(), 'dsh-swarm.settings-form')
+  ctx.effect(() => {
+    // The profile data follows the row's config: read it now, and again after every config change, since
+    // the plugin reloads then and its route answers again a moment later.
+    void profiles.refresh(RELOAD_DELAYS)
+    const off = scope.subscribe(() => profiles.refreshSoon())
+    return () => { off(); profiles.dispose() }
+  }, 'dsh-swarm.settings-profiles')
   ctx.effect(() => {
     let dispose = () => {}
     const register = () => {
@@ -275,4 +328,5 @@ export function mountSettings(ctx: SettingsContext, React: SettingsReact, P: Pri
     observer?.observe(doc!.documentElement, { attributes: true, attributeFilter: ['lang'] })
     return () => { observer?.disconnect(); dispose() }
   }, 'dsh-swarm.settings-page')
+  return profiles
 }

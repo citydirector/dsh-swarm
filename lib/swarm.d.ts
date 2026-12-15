@@ -14,6 +14,7 @@ import type { FetchLike } from './leaderboard/types.ts';
 import { UsageBook } from './usage.ts';
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts';
 import type { UsageStatus } from './status.ts';
+import type { FieldOrigin } from './profile-fields.ts';
 import { EscalationBook } from './escalation.ts';
 export interface DelegateArgs {
     description: string;
@@ -103,6 +104,12 @@ export declare class Swarm {
     private readonly escalationRoots;
     /** Version-watch messages of the last profile load, shown in every tree's panel next to the guard reminders. */
     versionNotices: WarningRow[];
+    /**
+     * Which external source filled each automatically written field at the last profile load: profile id →
+     * field (`price`, `strengths.<key>`) → source id and matched row. A record for the settings page only;
+     * routing never reads it.
+     */
+    boardOrigins: Record<string, Record<string, FieldOrigin>>;
     constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
         appender?: Appender;
         now?: () => number;
@@ -180,6 +187,13 @@ export declare class Swarm {
     private endUsage;
     /** Cache hit ratio for one profile in one tree: hand-written values first, then measurements (see chooseHitRatio). */
     hitFor(root: string, profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice;
+    /**
+     * Cache hit ratio outside any tree, as the settings page shows it: hand-written values first, then the
+     * global measured total. A session window needs a tree root, which a settings page does not have.
+     */
+    globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice;
+    /** Working directories of the tree roots seen so far: where a relative `ledger.file` is written. */
+    ledgerCwds(): string[];
     /**
      * Profiles as this tree's routing sees them: priced with a cache-read price and a non-zero hit ratio,
      * cost / tier / effort factors are folded (`withCacheHit`); everything else is the shared object itself.

@@ -73,6 +73,14 @@ export const MUTANTS = [
   { id: 'watch-missing-row', file: 'src/leaderboard/calibrate.ts', find: '    if (served && !aliased) {', replace: '    if (false) {', spec: 'tests/versions.spec.ts', rule: 'a watched profile takes the row of its served release or no row' },
   { id: 'watch-alias-conflict', file: 'src/leaderboard/calibrate.ts', find: 'if (served && !isServed(exact, served)) {', replace: 'if (false) {', spec: 'tests/versions.spec.ts', rule: 'an alias naming another release than the served one is not applied unless pinned' },
   { id: 'watch-date-order', file: 'src/leaderboard/calibrate.ts', find: 'if (a.date && b.date) return a.date < b.date ? -1 : a.date > b.date ? 1 : 0', replace: '', spec: 'tests/versions.spec.ts', rule: 'versions with known release dates are ordered by date, not by token' },
+  // Session panel publisher lifecycle.
+  { id: 'panel-dispose-race', file: 'src/panel.ts', find: '    // The plugin can be disposed while the appender loads; its context is gone by then.\n    if (this.disposed) return false\n', replace: '', spec: 'tests/panel.spec.ts', rule: 'a publisher disposed while the appender loads takes no snapshot' },
+  { id: 'panel-snapshot-throw', file: 'src/panel.ts', find: '      snap = this.options.snapshot(root)\n    } catch (error) {', replace: '      snap = this.options.snapshot(root)\n    } catch (error) {\n      throw error', spec: 'tests/panel.spec.ts', rule: 'a throwing snapshot is contained with one warning' },
+  // Settings page: profile cards and file list.
+  { id: 'src-written-wins', file: 'src/profile-fields.ts', find: "  if (input.written) return 'user'", replace: "  if (false) return 'user'", spec: 'tests/profile-settings.spec.ts', rule: 'a key written in the config is shown as hand-written whatever its provenance' },
+  { id: 'save-changed-only', file: 'client-src/profile-model.ts', find: '    if (state.written && same(parsed.value, state.value)) return []', replace: '    if (false) return []', spec: 'tests/profile-settings.spec.ts', rule: 'a written value typed again unchanged is not sent' },
+  { id: 'adopt-writes', file: 'client-src/profile-model.ts', find: '    if (state.written && same(parsed.value, state.value)) return []', replace: '    if (same(parsed.value, state.value)) return []', spec: 'tests/profile-settings.spec.ts', rule: 'adopting an automatic value writes it although it equals the value in effect' },
+  { id: 'path-expand', file: 'src/settings-data.ts', find: '  return resolve(Ledger.expand(configured))', replace: '  return resolve(configured)', spec: 'tests/profile-settings.spec.ts', rule: 'file rows show $DSH_HOME and ~ expanded' },
 ]
 
 function runSpec(spec) {

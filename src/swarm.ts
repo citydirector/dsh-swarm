@@ -49,6 +49,7 @@ import type { FetchLike } from './leaderboard/types.ts'
 import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTotals, addTotals } from './usage.ts'
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts'
 import type { UsageStatus } from './status.ts'
+import type { FieldOrigin } from './profile-fields.ts'
 import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 import { EscalationBook, countEscalations, escalationListNotice, escalationMergedNotice, escalationNotice, normalizeRequests } from './escalation.ts'
 
@@ -161,6 +162,12 @@ export class Swarm {
   private readonly escalationRoots = new Map<string, string>()
   /** Version-watch messages of the last profile load, shown in every tree's panel next to the guard reminders. */
   versionNotices: WarningRow[] = []
+  /**
+   * Which external source filled each automatically written field at the last profile load: profile id →
+   * field (`price`, `strengths.<key>`) → source id and matched row. A record for the settings page only;
+   * routing never reads it.
+   */
+  boardOrigins: Record<string, Record<string, FieldOrigin>> = {}
 
   constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}) {
     this.now = options.now ?? Date.now
@@ -206,6 +213,7 @@ export class Swarm {
   /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
   async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale'; refreshVersions?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const warnings: string[] = [...this.routingWarnings]
+    const origins: Record<string, Record<string, FieldOrigin>> = {}
     let inputs = this.config.profiles
     if (inputs.length === 0) {
       const routes = this.allowedRoutes()
@@ -255,6 +263,7 @@ export class Swarm {
         if (res.snapshot.skipped?.length) warnings.push(`LiteLLM 价格表里 ${res.snapshot.skipped.length} 个条目的峰谷时段无法解析，已丢弃（不按峰时价误用）：${res.snapshot.skipped.slice(0, 3).join('；')}${res.snapshot.skipped.length > 3 ? ' 等' : ''}。`)
         const report = applyOnlinePrices(normalized.profiles, res.snapshot, pc.aliases, { segment: pc.match === 'segment', label: `LiteLLM 价格表（${res.snapshot.release}）` })
         warnings.push(...report.warnings)
+        for (const a of report.applied) (origins[a.profile] ??= {}).price = { source: 'litellm', model: a.model }
         for (const a of report.applied) warnings.push(`价格：${a.profile} ← ${a.model}（${a.how === 'segment' ? '按名字片段唯一匹配，不对请写 prices.litellm.aliases' : a.how === 'alias' ? '别名' : '同名'}${a.periods ? '，含峰谷时段' : ''}）`)
       }
     } else if (wantPrices === true) {
@@ -304,6 +313,8 @@ export class Swarm {
       const label = source.id === 'epoch' ? 'Epoch' : 'LiveBench'
       warnings.push(...report.warnings)
       versionNotices.push(...report.versionNotices)
+      // Sources run in calibration order, so a key both boards provide ends up recorded under the one that won.
+      for (const a of report.applied) for (const k of a.keys) (origins[a.profile] ??= {})[k === 'price' ? 'price' : `strengths.${k}`] = { source: source.id, model: a.model }
       for (const a of report.applied) warnings.push(`${label} ${source.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}${a.how === 'segment' ? `；按名字片段唯一匹配，不对请写 leaderboards.${source.id}.aliases` : ''}）`)
     }
     deriveEffortCosts(normalized.profiles, this.effort)
@@ -311,6 +322,7 @@ export class Swarm {
     warnings.push(...coverageWarnings(normalized.profiles, this.config.selection, { prices: this.config.catalogAutofill }))
     if (this.disposed) return warnings
     this.profiles = normalized.profiles
+    this.boardOrigins = origins
     // A reload rebuilds the profiles; keep a recent switch notice so it is not lost to a refresh.
     const after = (this.config.prices?.notice.afterMinutes ?? 30) * 60_000
     if (this.lastSwitch && this.now() - this.lastSwitch.seenAt >= after) this.lastSwitch = undefined
@@ -622,6 +634,30 @@ export class Swarm {
       ...g ? { measured: { calls: g.calls, ratio: hitRatio(g) } } : {},
       minCalls: cfg?.minCalls ?? 20,
     })
+  }
+
+  /**
+   * Cache hit ratio outside any tree, as the settings page shows it: hand-written values first, then the
+   * global measured total. A session window needs a tree root, which a settings page does not have.
+   */
+  globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice {
+    const cfg = this.config.usage
+    const g = this.usage.store.get(profile.id)
+    return chooseHitRatio({
+      ...typeof profile.cacheHitRatio === 'number' ? { profile: profile.cacheHitRatio } : {},
+      ...typeof cfg?.cacheHitRatio === 'number' ? { global: cfg.cacheHitRatio } : {},
+      ...g ? { measured: { calls: g.calls, ratio: hitRatio(g) } } : {},
+      minCalls: cfg?.minCalls ?? 20,
+    })
+  }
+
+  /** Working directories of the tree roots seen so far: where a relative `ledger.file` is written. */
+  ledgerCwds(): string[] {
+    const out = new Set<string>()
+    for (const agent of this.rootAgents.values()) {
+      try { out.add(this.cwdOf(agent)) } catch { /* the agent is gone */ }
+    }
+    return [...out]
   }
 
   /**

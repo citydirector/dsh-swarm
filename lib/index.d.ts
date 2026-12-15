@@ -29,6 +29,9 @@ export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts';
 export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, escalationMergedNotice, normalizeRequests } from './escalation.ts';
 export type { EscalationItem } from './escalation.ts';
 export type { UsageRow, UsageStatus } from './status.ts';
+export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts';
+export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts';
+export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts';
 export declare const name = "dsh-swarm";
 export declare const inject: string[];
 /** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */

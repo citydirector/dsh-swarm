@@ -245,6 +245,22 @@ window.__ModuleLoader__.load({
             },
             {
               path: [
+                "escalation",
+                "relay"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "提权申请转交",
+                "子代理用 swarm_escalate 一次登记被拒绝的操作，结束时清单逐层交给上级。不放宽任何权限。"
+              ],
+              en: [
+                "Relay escalation requests",
+                "Children register denied operations once with swarm_escalate; the list goes up when they finish. Grants no access."
+              ]
+            },
+            {
+              path: [
                 "language"
               ],
               kind: "enum",
@@ -1003,6 +1019,16 @@ window.__ModuleLoader__.load({
             "No depth/load/price context; price-switch notices stop too."
           ]
         },
+        "escalation.relay": {
+          "true": [
+            "注册 swarm_escalate：子代理一次登记被拒绝的提权需求，结束时清单逐层并给上级，主代理收到一条带完整清单的提醒。",
+            "swarm_escalate is registered: children list denied operations once, and the lead gets one notice with the full list."
+          ],
+          "false": [
+            "不注册 swarm_escalate，子代理结束时也不转交清单；提权需求只留在子代理自己的报告里。",
+            "No swarm_escalate tool and no relay; requests stay in each child's own report."
+          ]
+        },
         "language": {
           "zh": [
             "委派策略和深度文字用中文。",
@@ -1423,6 +1449,42 @@ window.__ModuleLoader__.load({
             ["Advice", [
               "Keep it on so agents can see occupancy and avoid over-dispatching.",
               "Turn it off only to save prompt length when you do not use price notices."
+            ]]
+          ]
+        },
+        "escalation.relay": {
+          zh: [
+            ["作用", [
+              "子代理遇到需要更高权限的操作（工作区外读写、被沙箱拦下的命令、联网等）时，不逐条申请，而是用 swarm_escalate 工具一次登记；它结束时由 dsh-swarm 把清单交给上级。"
+            ]],
+            ["取值", [
+              "开：注册 swarm_escalate 工具；主代理和子代理的委派策略里各加一段提权说明；子代理结束时，清单并入仍在运行的上级的清单，到主代理时发一条带完整清单的提醒。",
+              "关：不注册这个工具，策略里不加提权说明，子代理结束时也不转交任何清单。"
+            ]],
+            ["不受影响", [
+              "任何权限都不会因此放宽：清单只是告诉上级有哪些操作被拒绝，是否执行仍由主代理按它自己的审批流程决定。",
+              "与所用的审批插件无关。"
+            ]],
+            ["建议", [
+              "一般保持开启：子代理的权限在派出时已固定，没有这条通道，被拒绝的操作只能靠读报告发现。",
+              "不派子代理，或子代理从不需要更高权限时，关掉可以少一个工具和一段提示。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "When a subagent needs wider access for an operation (writes outside the workspace, a command the sandbox blocked, network access), it registers all such operations once with the swarm_escalate tool instead of asking one by one; dsh-swarm hands the list to its parent when it finishes."
+            ]],
+            ["Values", [
+              "On: the swarm_escalate tool is registered; the lead and child delegation policies each gain an escalation paragraph; when a child finishes, its list is merged into a still-running parent's list, and the lead receives one notice with the full list.",
+              "Off: the tool is not registered, the policies carry no escalation paragraph, and nothing is relayed when a child finishes."
+            ]],
+            ["Not affected", [
+              "No access is widened: the list only tells the parent which operations were denied, and the lead still decides through its own approval path.",
+              "Independent of the approval plugin in use."
+            ]],
+            ["Advice", [
+              "Keep it on: a subagent's access is fixed when it starts, and without this channel a denied operation is only found by reading reports.",
+              "Turn it off to save one tool and one prompt paragraph when you do not delegate, or when children never need wider access."
             ]]
           ]
         },
@@ -3089,6 +3151,959 @@ window.__ModuleLoader__.load({
         }
       };
     
+      // src/types.ts
+      var TIERS = ["cheap", "standard", "strong"];
+    
+      // src/profile-fields.ts
+      var SETTINGS_ROUTE = "/api/dsh-swarm/settings";
+      var SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
+      var SOURCE_LABELS = {
+        "user": ["手写", "Hand-written"],
+        "user-global": ["手写（全局 usage.cacheHitRatio）", "Hand-written (global usage.cacheHitRatio)"],
+        "litellm": ["LiteLLM 价格", "LiteLLM prices"],
+        "livebench": ["LiveBench", "LiveBench"],
+        "epoch": ["Epoch", "Epoch"],
+        "leaderboard": ["榜单", "Leaderboard"],
+        "catalog": ["宿主目录", "Host catalog"],
+        "whitelist": ["宿主白名单", "Host whitelist"],
+        "measured-session": ["实测（本会话用量）", "Measured (this session)"],
+        "measured-global": ["实测（全局用量）", "Measured (global usage)"],
+        "derived": ["推导", "Derived"],
+        "default": ["默认值", "Default"]
+      };
+      var PRICE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
+      function fieldKind(key) {
+        if (key === "tier") return "tier";
+        if (key === "cost" || key.startsWith("price.")) return "number";
+        if (key === "cacheHitRatio") return "ratio";
+        if (key === "maxConcurrent") return "natural";
+        if (key.startsWith("strengths.")) return "score";
+        if (key === "efforts") return "list";
+        if (key === "enabled") return "boolean";
+        if (key === "route") return "route";
+        if (key === "watch.family" || key === "watch.modelsDev") return "text";
+        return void 0;
+      }
+      function formatField(kind, value) {
+        if (value === void 0 || value === null) return "";
+        if (kind === "list") return Array.isArray(value) ? value.join(", ") : "";
+        if (kind === "boolean") return value === true ? "true" : "false";
+        if (kind === "route") return "";
+        return typeof value === "number" || typeof value === "string" ? String(value) : "";
+      }
+      function parseField(kind, text) {
+        const t = text.trim();
+        if (kind === "boolean") return t === "true" ? { value: true } : t === "false" ? { value: false } : void 0;
+        if (kind === "route") return void 0;
+        if (t === "") return "clear";
+        if (kind === "tier") return TIERS.includes(t) ? { value: t } : void 0;
+        if (kind === "text") return { value: t };
+        if (kind === "list") {
+          const items = [...new Set(t.split(/[\s,，、\/]+/).filter((s) => s.length > 0))];
+          return items.length > 0 ? { value: items } : "clear";
+        }
+        const n = Number(t);
+        if (!Number.isFinite(n) || n < 0) return void 0;
+        if (kind === "ratio" && n > 1) return void 0;
+        if (kind === "score" && n > 5) return void 0;
+        if (kind === "natural" && !Number.isInteger(n)) return void 0;
+        return { value: n };
+      }
+      var WATCH_PATH = ["leaderboards", "versions", "watch"];
+    
+      // client-src/profile-model.ts
+      var RELOAD_DELAYS = [400, 1e3, 2e3, 4e3];
+      var NOTICE_MS = 2e3;
+      var REQUIRED_PRICE = ["input", "output"];
+      var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      function keyPath(key) {
+        for (const head of ["price", "strengths"]) if (key.startsWith(`${head}.`)) return [head, key.slice(head.length + 1)];
+        return [key];
+      }
+      function defaultWait(ms) {
+        const timer = globalThis.setTimeout;
+        return typeof timer === "function" ? new Promise((resolve) => {
+          timer(() => resolve(), ms);
+        }) : Promise.resolve();
+      }
+      function defaultCopy(text) {
+        const clipboard = globalThis.navigator?.clipboard;
+        return clipboard && typeof clipboard.writeText === "function" ? clipboard.writeText(text) : Promise.reject(new Error("clipboard is not available"));
+      }
+      var ProfileForm = class {
+        constructor(transport, options = {}) {
+          __publicField(this, "transport", transport);
+          __publicField(this, "data");
+          __publicField(this, "status", "loading");
+          /** profile id → field key → draft. Extra keys: `price` (reset of the whole price) and `watch` (removal of the watch entry). */
+          __publicField(this, "staged", /* @__PURE__ */ new Map());
+          __publicField(this, "listeners", /* @__PURE__ */ new Set());
+          __publicField(this, "notices", /* @__PURE__ */ new Map());
+          __publicField(this, "wait");
+          __publicField(this, "copyText");
+          __publicField(this, "opener");
+          __publicField(this, "openable", false);
+          __publicField(this, "saving", false);
+          __publicField(this, "error");
+          __publicField(this, "version", 0);
+          /** Bumped by every read, so a slower earlier read cannot overwrite a later one. */
+          __publicField(this, "generation", 0);
+          __publicField(this, "scheduled", 0);
+          __publicField(this, "disposed", false);
+          /** For React.useSyncExternalStore. */
+          __publicField(this, "subscribe", (listener) => {
+            this.listeners.add(listener);
+            return () => {
+              this.listeners.delete(listener);
+            };
+          });
+          __publicField(this, "getVersion", () => this.version);
+          this.wait = options.wait ?? defaultWait;
+          this.copyText = options.copyText ?? defaultCopy;
+        }
+        snapshot() {
+          return this.data;
+        }
+        row(id) {
+          return this.data?.profiles.find((r) => r.id === id);
+        }
+        // ── reading ───────────────────────────────────────────────────────────────
+        /** Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. */
+        async refresh(retryDelays = []) {
+          const generation = ++this.generation;
+          const stale = () => generation !== this.generation || this.disposed;
+          for (let attempt = 0; ; attempt++) {
+            try {
+              const data = await this.transport.load();
+              if (stale()) return;
+              this.data = data;
+              this.status = "ready";
+              this.bump();
+              return;
+            } catch {
+              if (stale()) return;
+              const delay = retryDelays[attempt];
+              if (delay === void 0) {
+                this.status = "unavailable";
+                this.bump();
+                return;
+              }
+              await this.wait(delay);
+              if (stale()) return;
+            }
+          }
+        }
+        /** Read again shortly, once for a burst of calls: the row's config changed, so the plugin is reloading. */
+        refreshSoon() {
+          const ticket = ++this.scheduled;
+          void this.wait(RELOAD_DELAYS[0] ?? 0).then(() => {
+            if (ticket !== this.scheduled || this.saving || this.disposed) return;
+            return this.refresh(RELOAD_DELAYS);
+          });
+        }
+        // ── drafts ────────────────────────────────────────────────────────────────
+        drafts(id) {
+          let d = this.staged.get(id);
+          if (!d) {
+            d = /* @__PURE__ */ new Map();
+            this.staged.set(id, d);
+          }
+          return d;
+        }
+        stage(id, key, s) {
+          this.drafts(id).set(key, s);
+          this.error = void 0;
+          this.bump();
+        }
+        /** What the Host reported for a field; the watch entry is config only, so its keys are always hand-written. */
+        state(row, key) {
+          if (key === "watch.family" || key === "watch.modelsDev") {
+            const value = key === "watch.family" ? row.watch?.family : row.watch?.modelsDev;
+            return { ...value !== void 0 ? { value } : {}, source: value !== void 0 ? "user" : "default", written: value !== void 0 };
+          }
+          return row.fields[key] ?? { source: "default", written: false };
+        }
+        priceWritten(row) {
+          return row.fields["price.input"]?.written === true;
+        }
+        view(id, key) {
+          const row = this.row(id);
+          const kind = fieldKind(key);
+          if (!row || !kind) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: false, invalid: false, resetting: false };
+          const state = this.state(row, key);
+          const drafts = this.staged.get(id);
+          const isPrice = key.startsWith("price.");
+          const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== void 0 ? { calls: state.calls } : {} };
+          const whole = isPrice ? drafts?.get("price") : key.startsWith("watch.") ? drafts?.get("watch") : void 0;
+          const s = drafts?.get(key);
+          if (whole?.clear || s?.clear) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: true, invalid: false, resetting: true };
+          if (!s) {
+            const editable = state.written || isPrice && this.priceWritten(row);
+            return { value: state.value, text: formatField(kind, state.value), source: state.source, ...extra, editable, written: state.written, staged: false, invalid: false, resetting: false };
+          }
+          if (kind === "route") return { value: s.value ?? state.value, text: "", source: "user", editable: true, written: true, staged: true, invalid: s.value === void 0, resetting: false };
+          const parsed = parseField(kind, s.text);
+          const required = key === "watch.family" || isPrice && REQUIRED_PRICE.includes(key.slice("price.".length));
+          const invalid = parsed === void 0 || parsed === "clear" && required;
+          const value = parsed === void 0 || parsed === "clear" ? state.value : parsed.value;
+          return { value, text: s.text, source: "user", editable: true, written: parsed !== void 0 && parsed !== "clear", staged: true, invalid, resetting: false };
+        }
+        /** Stage a draft: text for typed fields, a boolean for the switch, a route for the route list. */
+        edit(id, key, input) {
+          if (typeof input === "object") this.stage(id, key, { clear: false, text: "", value: { provider: input.provider, model: input.model } });
+          else this.stage(id, key, { clear: false, text: typeof input === "boolean" ? String(input) : input });
+        }
+        /** Whether an automatic value can be written by hand as it stands. */
+        canAdopt(id, key) {
+          const row = this.row(id);
+          if (!row) return false;
+          return !(key.startsWith("price.") && row.priceBlocked === true);
+        }
+        /**
+         * Make an automatic value hand-written: its current value becomes the draft, and saving writes it. A
+         * price is adopted whole (all four prices; its periods are added on save), because `price` needs input
+         * and output together and a hand-written price replaces the online one entirely.
+         */
+        adopt(id, key) {
+          const row = this.row(id);
+          if (!row || !this.canAdopt(id, key)) return;
+          if (key === "route") {
+            const current = this.state(row, "route").value;
+            if (current) this.edit(id, "route", current);
+            return;
+          }
+          const keys = key.startsWith("price.") ? PRICE_KEYS.map((k) => `price.${k}`) : [key];
+          const drafts = this.drafts(id);
+          if (key.startsWith("price.")) drafts.delete("price");
+          for (const k of keys) {
+            const kind = fieldKind(k);
+            if (kind === void 0 || kind === "route") continue;
+            drafts.set(k, { clear: false, text: formatField(kind, this.state(row, k).value) });
+          }
+          this.error = void 0;
+          this.bump();
+        }
+        /**
+         * Stage the removal of a hand-written key, so its automatic value returns. `price.input` and
+         * `price.output` cannot be removed alone: resetting either removes the whole hand-written price.
+         * `watch` removes the profile's version-watch entry.
+         */
+        reset(id, key) {
+          const drafts = this.drafts(id);
+          const priceKey = key.startsWith("price.") ? key.slice("price.".length) : void 0;
+          if (key === "price" || priceKey !== void 0 && REQUIRED_PRICE.includes(priceKey)) {
+            for (const k of PRICE_KEYS) drafts.delete(`price.${k}`);
+            this.stage(id, "price", { clear: true, text: "" });
+          } else if (key === "watch") {
+            drafts.delete("watch.family");
+            drafts.delete("watch.modelsDev");
+            this.stage(id, "watch", { clear: true, text: "" });
+          } else this.stage(id, key, { clear: true, text: "" });
+        }
+        /** Drop one draft (`price` and `watch` drop the whole group). */
+        unstage(id, key) {
+          const drafts = this.staged.get(id);
+          if (!drafts) return;
+          for (const k of [...drafts.keys()]) if (k === key || k.startsWith(`${key}.`)) drafts.delete(k);
+          if (drafts.size === 0) this.staged.delete(id);
+          this.bump();
+        }
+        /** Keys with a draft that the Host did not report: strength scores and watch fields being added. */
+        added(id, prefix) {
+          const row = this.row(id);
+          return [...this.staged.get(id)?.keys() ?? []].filter((k) => k.startsWith(prefix) && row?.fields[k] === void 0);
+        }
+        /** A staged draft exists for this key (or for a key below it). */
+        hasDraft(id, key) {
+          return [...this.staged.get(id)?.keys() ?? []].some((k) => k === key || k.startsWith(`${key}.`));
+        }
+        discard() {
+          if (this.staged.size === 0 && this.error === void 0) return;
+          this.staged.clear();
+          this.error = void 0;
+          this.bump();
+        }
+        // ── plan ──────────────────────────────────────────────────────────────────
+        /** Edit of one plain field of an entry that is in the config. */
+        leafOps(row, key, s, required = false) {
+          const state = this.state(row, key);
+          const path = ["profiles", row.id, ...keyPath(key)];
+          if (s.clear) return state.written ? required ? [void 0] : [{ op: "unset", path }] : [];
+          const kind = fieldKind(key);
+          if (kind === void 0 || kind === "route") return [void 0];
+          const parsed = parseField(kind, s.text);
+          if (parsed === void 0) return [void 0];
+          if (parsed === "clear") return required ? [void 0] : state.written ? [{ op: "unset", path }] : [];
+          if (state.written && same2(parsed.value, state.value)) return [];
+          return [{ op: "set", path, value: parsed.value }];
+        }
+        /** The whole `price` object for an entry without a hand-written price; `undefined` = a draft is not acceptable. */
+        buildPrice(row, drafts) {
+          const price = {};
+          for (const k of PRICE_KEYS) {
+            const s = drafts.get(`price.${k}`);
+            const text = s ? s.clear ? "" : s.text : formatField("number", this.state(row, `price.${k}`).value);
+            const parsed = parseField("number", text);
+            if (parsed === void 0) return void 0;
+            if (parsed === "clear") {
+              if (REQUIRED_PRICE.includes(k)) return void 0;
+              continue;
+            }
+            price[k] = parsed.value;
+          }
+          for (const [k, v] of Object.entries(row.priceInput ?? {})) if (!PRICE_KEYS.includes(k)) price[k] = v;
+          return price;
+        }
+        priceOps(row, drafts) {
+          const written = this.priceWritten(row);
+          const path = ["profiles", row.id, "price"];
+          if (drafts.get("price")?.clear) return written ? [{ op: "unset", path }] : [];
+          const leaves = PRICE_KEYS.filter((k) => drafts.has(`price.${k}`));
+          if (leaves.length === 0) return [];
+          if (written) return leaves.flatMap((k) => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`), REQUIRED_PRICE.includes(k)));
+          const price = this.buildPrice(row, drafts);
+          return [price === void 0 ? void 0 : { op: "set", path, value: price }];
+        }
+        routeOps(row, s) {
+          if (s.clear || !s.value) return [void 0];
+          const current = this.state(row, "route").value;
+          const ops = [];
+          if (current?.provider !== s.value.provider) ops.push({ op: "set", path: ["profiles", row.id, "route", "provider"], value: s.value.provider });
+          if (current?.model !== s.value.model) ops.push({ op: "set", path: ["profiles", row.id, "route", "model"], value: s.value.model });
+          return ops;
+        }
+        entryOps(row, drafts) {
+          const ops = [...this.priceOps(row, drafts)];
+          for (const [key, s] of drafts) {
+            if (key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
+            ops.push(...key === "route" ? this.routeOps(row, s) : this.leafOps(row, key, s));
+          }
+          return ops;
+        }
+        /** Drafts that would write something into a profile that has no config entry yet. */
+        writes(drafts) {
+          if (!drafts) return false;
+          for (const [key, s] of drafts) if (!s.clear && key !== "watch" && !key.startsWith("watch.")) return true;
+          return false;
+        }
+        /** The config entry of a profile generated from the whitelist: id, route and whatever the drafts write. */
+        newEntry(row, drafts) {
+          const current = this.state(row, "route").value;
+          const route = drafts?.get("route")?.value ?? current;
+          if (!route) return void 0;
+          const entry = { id: row.id, route: { provider: route.provider, model: route.model } };
+          if (drafts) {
+            if (PRICE_KEYS.some((k) => {
+              const s = drafts.get(`price.${k}`);
+              return s !== void 0 && !s.clear;
+            })) {
+              const price = this.buildPrice(row, drafts);
+              if (price === void 0) return void 0;
+              entry.price = price;
+            }
+            for (const [key, s] of drafts) {
+              if (s.clear || key === "route" || key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
+              const kind = fieldKind(key);
+              if (kind === void 0 || kind === "route") return void 0;
+              const parsed = parseField(kind, s.text);
+              if (parsed === void 0) return void 0;
+              if (parsed === "clear") continue;
+              const [head, leaf] = keyPath(key);
+              if (leaf === void 0) entry[head] = parsed.value;
+              else entry[head] = { ...entry[head], [leaf]: parsed.value };
+            }
+          }
+          return { op: "set", path: ["profiles", row.id], value: entry };
+        }
+        watchOps(row, drafts) {
+          const path = [...WATCH_PATH, row.id];
+          if (drafts.get("watch")?.clear) return row.watch ? [{ op: "unset", path }] : [];
+          const fam = drafts.get("watch.family");
+          const dev = drafts.get("watch.modelsDev");
+          if (!fam && !dev) return [];
+          const text = (s, current) => s ? s.clear ? "" : s.text.trim() : current ?? "";
+          const family = text(fam, row.watch?.family);
+          const modelsDev = text(dev, row.watch?.modelsDev);
+          if (family === "") return [void 0];
+          if (!row.watch) return [{ op: "set", path, value: { family, ...modelsDev ? { modelsDev } : {} } }];
+          const ops = [];
+          if (family !== (row.watch.family ?? "")) ops.push({ op: "set", path: [...path, "family"], value: family });
+          if (modelsDev !== (row.watch.modelsDev ?? "")) ops.push(modelsDev ? { op: "set", path: [...path, "modelsDev"], value: modelsDev } : { op: "unset", path: [...path, "modelsDev"] });
+          return ops;
+        }
+        /**
+         * The edits a save would send; an `undefined` entry is a draft that cannot be saved and blocks the save.
+         * While the profiles are generated from the Host whitelist the config has none, and writing one entry
+         * would make it the only profile. So the first edit writes an entry (id and route) for every generated
+         * profile, and the set of profiles stays what it was.
+         */
+        plan() {
+          const data = this.data;
+          if (!data) return [];
+          const out = [];
+          const materialize = data.profiles.some((r) => !r.configured && this.writes(this.staged.get(r.id)));
+          for (const row of data.profiles) {
+            const drafts = this.staged.get(row.id);
+            if (!row.configured) {
+              if (materialize) out.push(this.newEntry(row, drafts));
+            } else if (drafts) out.push(...this.entryOps(row, drafts));
+            if (drafts) out.push(...this.watchOps(row, drafts));
+          }
+          return out;
+        }
+        shell() {
+          const plan = this.plan();
+          return {
+            status: this.status,
+            dirty: plan.length > 0,
+            invalid: plan.some((p) => p === void 0),
+            saving: this.saving,
+            staged: this.staged.size > 0,
+            ...this.error !== void 0 ? { error: this.error } : {}
+          };
+        }
+        /** Send the plan. On success the drafts are dropped and the data is read again; on refusal the drafts stay and the reason is kept. */
+        async save() {
+          const plan = this.plan();
+          if (plan.length === 0 || this.saving || plan.some((p) => p === void 0)) return false;
+          this.saving = true;
+          this.error = void 0;
+          this.bump();
+          let reply;
+          try {
+            reply = await this.transport.save(plan);
+          } catch (error) {
+            reply = { ok: false, error: String(error?.message ?? error) };
+          }
+          this.saving = false;
+          if (reply.ok) this.staged.clear();
+          else this.error = reply.error;
+          this.bump();
+          if (reply.ok) await this.refresh(RELOAD_DELAYS);
+          return reply.ok;
+        }
+        // ── files ─────────────────────────────────────────────────────────────────
+        /** Give or withdraw the Host's file-manager access; the Open control shows only when the Host says it can open paths. */
+        setOpener(opener) {
+          this.opener = opener;
+          this.openable = false;
+          this.bump();
+          if (!opener) return;
+          void opener.canOpen().then((ok) => ok, () => false).then((ok) => {
+            if (this.opener !== opener || this.disposed) return;
+            this.openable = ok;
+            this.bump();
+          });
+        }
+        canOpen() {
+          return this.openable && this.opener !== void 0;
+        }
+        notice(key) {
+          return this.notices.get(key);
+        }
+        flash(key, notice) {
+          this.notices.set(key, notice);
+          this.bump();
+          void this.wait(NOTICE_MS).then(() => {
+            if (this.notices.get(key) !== notice || this.disposed) return;
+            this.notices.delete(key);
+            this.bump();
+          });
+        }
+        async copy(key, text) {
+          let ok = true;
+          try {
+            await this.copyText(text);
+          } catch {
+            ok = false;
+          }
+          this.flash(key, ok ? "copied" : "copy-failed");
+        }
+        async reveal(key, path) {
+          const opener = this.opener;
+          let ok = false;
+          if (opener) {
+            try {
+              ok = await opener.reveal(path);
+            } catch {
+              ok = false;
+            }
+          }
+          this.flash(key, ok ? "opened" : "open-failed");
+        }
+        dispose() {
+          this.disposed = true;
+          this.listeners.clear();
+        }
+        bump() {
+          this.version++;
+          for (const l of this.listeners) l();
+        }
+      };
+      function fetchTransport(fetchImpl) {
+        const call = (url, init) => {
+          if (fetchImpl) return fetchImpl(url, init);
+          const page = globalThis;
+          if (typeof page.fetch !== "function") return Promise.reject(new Error("fetch is not available"));
+          return page.fetch(url, init);
+        };
+        return {
+          async load() {
+            const r = await call(SETTINGS_ROUTE, { credentials: "same-origin", cache: "no-store" });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const data = await r.json();
+            if (!data || data.v !== 1 || !Array.isArray(data.profiles) || !Array.isArray(data.files)) throw new Error("unexpected settings data");
+            return data;
+          },
+          async save(ops) {
+            const r = await call(SETTINGS_SAVE_ROUTE, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ ops }) });
+            let body;
+            try {
+              body = await r.json();
+            } catch {
+              body = void 0;
+            }
+            const reply = body;
+            if (reply && reply.ok === true) return { ok: true };
+            return { ok: false, error: reply && typeof reply.error === "string" && reply.error !== "" ? reply.error : `HTTP ${r.status}` };
+          }
+        };
+      }
+    
+      // client-src/profiles.ts
+      var PROFILE_COPY = {
+        zh: {
+          title: "模型档案",
+          intro: "每张卡片是一个模型档案，每个值后面标着来源。手写的值可以直接改；自动来的值点「改为手写」，把当前值写进配置。档案的改动在这一节单独保存，保存后插件重新加载。",
+          generated: "配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。",
+          routing: "任务类型写在 dsh-swarm 配置的 taskTypes 键；各任务类型的首选、备选档案和默认档位写在 routing 键（键名是任务类型 id）。这两项本页不编辑，写法见插件的 examples/。",
+          unavailable: "读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。",
+          loading: "正在读取档案…",
+          none: "没有档案：配置里没有写，宿主白名单也是空的。",
+          refresh: "刷新",
+          adopt: "改为手写",
+          reset: "恢复自动",
+          cancel: "取消",
+          notSet: "未设置",
+          resetting: "保存后恢复自动值",
+          removing: "保存后删除",
+          on: "开",
+          off: "关",
+          disabled: "已停用",
+          auto: "自动生成",
+          route: "路由",
+          enabled: "启用",
+          tier: "档位",
+          cost: "相对成本",
+          price: "价格（美元/百万 token）",
+          priceKeys: { input: "输入", output: "输出", cacheRead: "缓存读", cacheWrite: "缓存写" },
+          strengths: "能力分（0–5）",
+          cacheHitRatio: "缓存命中率（0–1）",
+          efforts: "思考强度列表",
+          maxConcurrent: "并发上限",
+          effortsHint: "用逗号或空格分隔，从低到高。",
+          maxHint: "这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。",
+          calls: (n) => `${n} 次调用`,
+          periods: "峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）",
+          now: "当前时段",
+          priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
+          routeReadOnly: "宿主没有提供子代理模型白名单，路由请在配置文件里改。",
+          routeOutside: "（不在白名单里）",
+          addStrength: "添加能力分…",
+          watch: "版本监测",
+          addWatch: "添加版本监测",
+          removeWatch: "删除版本监测",
+          watchFamily: "family（型号基名）",
+          watchModelsDev: "modelsDev（提供方 id/模型 id）",
+          watchHint: "写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。",
+          invalid: { number: "请填不小于 0 的数", ratio: "请填 0 到 1 之间的数", natural: "请填非负整数", score: "请填 0 到 5 之间的数", text: "必填", other: "填写不对" },
+          save: "保存档案改动",
+          saving: "保存中…",
+          discard: "放弃",
+          hasInvalid: "有填写不对的项，改好才能保存。",
+          blocked: "上面的开关有未保存的改动，请先保存或放弃。",
+          failed: "保存被拒绝：",
+          files: "文件位置",
+          filesIntro: "插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。",
+          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", litellm: "LiteLLM 价格缓存", livebench: "LiveBench 缓存", epoch: "Epoch 缓存", versions: "版本监测缓存" },
+          exists: "存在",
+          missing: "不存在",
+          notes: { memory: "没有配置文件，只记在内存里。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
+          written: "配置写法：",
+          copy: "复制路径",
+          open: "打开",
+          notices: { "copied": "已复制", "copy-failed": "复制失败", "opened": "已打开", "open-failed": "打不开" }
+        },
+        en: {
+          title: "Model profiles",
+          intro: 'One card per model profile; every value shows its source. Hand-written values can be edited in place; for an automatic value, "Make hand-written" writes its current value into the config. Profile edits are saved in this section on their own, and saving reloads the plugin.',
+          generated: "The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles.",
+          routing: "Task types live under the taskTypes key of the dsh-swarm config; preferred and fallback profiles and the default tier per task type live under routing (keyed by task type id). Neither is edited on this page; see the plugin examples/.",
+          unavailable: "Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.",
+          loading: "Loading profiles…",
+          none: "No profiles: the config has none and the Host whitelist is empty.",
+          refresh: "Refresh",
+          adopt: "Make hand-written",
+          reset: "Back to automatic",
+          cancel: "Cancel",
+          notSet: "Not set",
+          resetting: "Automatic again after saving",
+          removing: "Removed after saving",
+          on: "On",
+          off: "Off",
+          disabled: "Disabled",
+          auto: "Generated",
+          route: "Route",
+          enabled: "Enabled",
+          tier: "Tier",
+          cost: "Relative cost",
+          price: "Price (USD per million tokens)",
+          priceKeys: { input: "Input", output: "Output", cacheRead: "Cache read", cacheWrite: "Cache write" },
+          strengths: "Strengths (0–5)",
+          cacheHitRatio: "Cache hit ratio (0–1)",
+          efforts: "Reasoning efforts",
+          maxConcurrent: "Concurrency cap",
+          effortsHint: "Separate with commas or spaces, least to greatest.",
+          maxHint: "Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.",
+          calls: (n) => `${n} calls`,
+          periods: "Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)",
+          now: "Now",
+          priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
+          routeReadOnly: "The Host reports no subagent model whitelist; change the route in the config file.",
+          routeOutside: " (not in the whitelist)",
+          addStrength: "Add a strength…",
+          watch: "Version watch",
+          addWatch: "Add version watch",
+          removeWatch: "Remove version watch",
+          watchFamily: "family (model base name)",
+          watchModelsDev: "modelsDev (provider id/model id)",
+          watchHint: "Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.",
+          invalid: { number: "Enter a number ≥ 0", ratio: "Enter a number from 0 to 1", natural: "Enter a whole number ≥ 0", score: "Enter a number from 0 to 5", text: "Required", other: "Not valid" },
+          save: "Save profile changes",
+          saving: "Saving…",
+          discard: "Discard",
+          hasInvalid: "Some values are not valid; fix them to save.",
+          blocked: "The switches above have unsaved changes; save or discard them first.",
+          failed: "The save was refused: ",
+          files: "File locations",
+          filesIntro: "Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.",
+          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", litellm: "LiteLLM price cache", livebench: "LiveBench cache", epoch: "Epoch cache", versions: "Version-watch cache" },
+          exists: "Exists",
+          missing: "Missing",
+          notes: { memory: "No file configured; kept in memory only.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
+          written: "In the config: ",
+          copy: "Copy path",
+          open: "Open",
+          notices: { "copied": "Copied", "copy-failed": "Copy failed", "opened": "Opened", "open-failed": "Could not open" }
+        }
+      };
+      var PROFILES_ANCHOR = "dsh-swarm-profiles";
+      var FILES_ANCHOR = "dsh-swarm-files";
+      var routeText = (r) => r ? `${r.provider}/${r.model}` : "";
+      function createProfileSections(h, tokens) {
+        const { C: C2, F: F2 } = tokens;
+        const field = { fontSize: F2.body, padding: "2px 6px", borderRadius: 6, border: `1px solid ${C2.border2}`, background: C2.field, color: C2.fieldText, boxSizing: "border-box" };
+        const S2 = {
+          title: { margin: "20px 0 6px", fontSize: F2.title, fontWeight: 600 },
+          intro: { fontSize: F2.small, color: C2.secondary, margin: "0 0 8px", lineHeight: 1.6 },
+          card: { border: `1px solid ${C2.border1}`, borderRadius: 8, padding: "8px 12px", margin: "8px 0" },
+          head: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", paddingBottom: 4 },
+          cardTitle: { fontSize: F2.body, fontWeight: 600 },
+          sub: { fontSize: F2.small, color: C2.tertiary },
+          row: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0", borderTop: `1px solid ${C2.border1}` },
+          name: { fontSize: F2.body, minWidth: "9em" },
+          indent: { fontSize: F2.body, minWidth: "8em", paddingLeft: "1em", boxSizing: "border-box" },
+          value: { fontSize: F2.body },
+          badge: { fontSize: F2.tiny, color: C2.secondary, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.border2}`, whiteSpace: "nowrap" },
+          link: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.link },
+          input: { ...field, width: "6em" },
+          wide: { ...field, width: "18em", maxWidth: "100%" },
+          select: { ...field },
+          option: { background: C2.field, color: C2.fieldText },
+          hint: { fontSize: F2.small, color: C2.tertiary, lineHeight: 1.5, flexBasis: "100%" },
+          warn: { fontSize: F2.small, color: C2.warn },
+          path: { fontFamily: "var(--font-mono, monospace)", fontSize: F2.code, wordBreak: "break-all" },
+          button: { ...field, padding: "2px 12px", cursor: "pointer" },
+          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0" }
+        };
+        function badge(v, l, t) {
+          const parts = [SOURCE_LABELS[v.source][l === "zh" ? 0 : 1]];
+          if (v.detail) parts.push(v.detail);
+          if (v.calls !== void 0) parts.push(t.calls(v.calls));
+          return h("span", { key: "source", style: S2.badge, "data-source": v.source }, parts.join(" · "));
+        }
+        function shown(kind, value, t) {
+          if (value === void 0 || value === null) return t.notSet;
+          if (kind === "boolean") return value === true ? t.on : t.off;
+          if (kind === "route") return routeText(value);
+          if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : t.notSet;
+          return String(value);
+        }
+        function invalidText(kind, t) {
+          return kind === "number" || kind === "ratio" || kind === "natural" || kind === "score" || kind === "text" ? t.invalid[kind] : t.invalid.other;
+        }
+        function control(form, id, key, label, v, disabled, reactKey = "control") {
+          const kind = fieldKind(key);
+          const dom = `dsh-swarm-profile-${id}-${key}`.replace(/[^A-Za-z0-9_-]+/g, "-");
+          if (kind === "tier") {
+            return h(
+              "select",
+              { key: reactKey, id: dom, "aria-label": label, style: S2.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(id, key, e.target.value) },
+              ...TIERS.map((o) => h("option", { key: o, value: o, style: S2.option }, o))
+            );
+          }
+          const numeric = kind === "number" || kind === "ratio" || kind === "natural" || kind === "score";
+          return h("input", {
+            key: reactKey,
+            id: dom,
+            type: "text",
+            inputMode: numeric ? "decimal" : "text",
+            "aria-label": label,
+            style: numeric ? S2.input : S2.wide,
+            value: v.text,
+            disabled,
+            spellCheck: false,
+            "aria-invalid": v.invalid || void 0,
+            onChange: (e) => form.edit(id, key, e.target.value)
+          });
+        }
+        function actions(form, row, key, v, disabled, t, resetKey = key) {
+          if (disabled) return [];
+          const written = row.fields[key]?.written === true;
+          const draft = form.hasDraft(row.id, key);
+          return [
+            v.editable && written && !v.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, resetKey) }, t.reset) : null,
+            draft ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, key) }, t.cancel) : null,
+            !v.editable && !v.resetting && form.canAdopt(row.id, key) ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": key, onClick: () => form.adopt(row.id, key) }, t.adopt) : null
+          ];
+        }
+        function fieldRow(form, row, key, label, disabled, l, t, opts = {}) {
+          const v = form.view(row.id, key);
+          const kind = fieldKind(key);
+          const state = row.fields[key];
+          const direct = kind === "boolean";
+          const toggle = (value) => {
+            if (state?.written !== true && value === state?.value) form.unstage(row.id, key);
+            else form.edit(row.id, key, value);
+          };
+          const body = v.resetting ? h("span", { key: "value", style: S2.sub }, t.resetting) : direct ? h(tokens.Switch, { key: "control", label, checked: v.value === true, disabled, onChange: toggle }) : v.editable ? control(form, row.id, key, label, v, disabled) : h("span", { key: "value", style: S2.value }, shown(kind, v.value, t));
+          return h(
+            "div",
+            { key, style: S2.row, "data-profile-field": key },
+            h("span", { key: "name", style: opts.indent ? S2.indent : S2.name }, label),
+            body,
+            v.resetting ? null : badge(v, l, t),
+            ...actions(form, row, key, direct ? { ...v, editable: true } : v, disabled, t),
+            v.invalid ? h("span", { key: "invalid", style: S2.warn }, invalidText(kind, t)) : null,
+            opts.hint ? h("div", { key: "hint", style: S2.hint }, opts.hint) : null
+          );
+        }
+        function routeRow(form, row, routes, disabled, l, t) {
+          const v = form.view(row.id, "route");
+          const current = v.value;
+          let body;
+          if (!v.editable || routes === null) body = h("span", { key: "value", style: S2.value }, shown("route", current, t));
+          else {
+            const list = routes;
+            const listed = list.findIndex((r) => r.provider === current?.provider && r.model === current?.model);
+            const options = list.map((r, i) => h("option", { key: String(i), value: String(i), style: S2.option }, routeText(r)));
+            if (listed < 0 && current) options.unshift(h("option", { key: "current", value: "-1", style: S2.option }, routeText(current) + t.routeOutside));
+            body = h("select", {
+              key: "control",
+              "aria-label": t.route,
+              style: S2.select,
+              value: String(listed),
+              disabled,
+              onChange: (e) => {
+                const pick = list[Number(e.target.value)];
+                if (pick) form.edit(row.id, "route", pick);
+              }
+            }, ...options);
+          }
+          return h(
+            "div",
+            { key: "route", style: S2.row, "data-profile-field": "route" },
+            h("span", { key: "name", style: S2.name }, t.route),
+            body,
+            badge(v, l, t),
+            // A route cannot be reset (it is required); a generated profile's route is adopted like any automatic value.
+            !disabled && form.hasDraft(row.id, "route") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "route") }, t.cancel) : null,
+            !disabled && !v.editable && routes !== null ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "route", onClick: () => form.adopt(row.id, "route") }, t.adopt) : null,
+            routes === null ? h("div", { key: "hint", style: S2.hint }, t.routeReadOnly) : null
+          );
+        }
+        function priceRow(form, row, disabled, l, t) {
+          const views = PRICE_KEYS.map((k) => ({ k, v: form.view(row.id, `price.${k}`) }));
+          const first = views[0].v;
+          const written = row.fields["price.input"]?.written === true;
+          const cells = first.resetting ? [h("span", { key: "value", style: S2.sub }, t.resetting)] : views.flatMap(({ k, v }) => [
+            h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]),
+            first.editable ? control(form, row.id, `price.${k}`, `${t.price} ${t.priceKeys[k]}`, v, disabled, `${k}-control`) : h("span", { key: `${k}-value`, style: S2.value }, shown("number", v.value, t))
+          ]);
+          const invalid = views.find((x) => x.v.invalid);
+          const periods = row.periods.map((p) => `${p.label} ${p.input}/${p.output} · ${p.windows.join("; ")}`);
+          return h(
+            "div",
+            { key: "price", style: S2.row, "data-profile-field": "price" },
+            h("span", { key: "name", style: S2.name }, t.price),
+            ...cells,
+            first.resetting ? null : badge(first, l, t),
+            !disabled && written && !first.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, "price") }, t.reset) : null,
+            !disabled && form.hasDraft(row.id, "price") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "price") }, t.cancel) : null,
+            !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, "price.input") ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "price", onClick: () => form.adopt(row.id, "price.input") }, t.adopt) : null,
+            invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.number) : null,
+            periods.length > 0 ? h("div", { key: "periods", style: S2.hint, "data-profile-periods": "" }, `${t.periods}：${row.baseLabel ?? ""} ${shown("number", row.fields["price.input"]?.value, t)}/${shown("number", row.fields["price.output"]?.value, t)}；${periods.join("；")}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ""}`) : null,
+            row.priceBlocked ? h("div", { key: "blocked", style: S2.hint }, t.priceBlocked) : null
+          );
+        }
+        function strengthRows(form, row, known, disabled, l, t) {
+          const keys = [...Object.keys(row.fields).filter((k) => k.startsWith("strengths.")), ...form.added(row.id, "strengths.")];
+          const free = known.filter((k) => !keys.includes(`strengths.${k}`));
+          return [
+            h(
+              "div",
+              { key: "strengths", style: S2.row, "data-profile-field": "strengths" },
+              h("span", { key: "name", style: S2.name }, t.strengths),
+              free.length > 0 && !disabled ? h("select", {
+                key: "add",
+                "aria-label": t.addStrength,
+                style: S2.select,
+                value: "",
+                onChange: (e) => {
+                  if (e.target.value) form.edit(row.id, `strengths.${e.target.value}`, "");
+                }
+              }, h("option", { key: "", value: "", style: S2.option }, t.addStrength), ...free.map((k) => h("option", { key: k, value: k, style: S2.option }, k))) : null
+            ),
+            ...keys.map((k) => fieldRow(form, row, k, k.slice("strengths.".length), disabled, l, t, { indent: true }))
+          ];
+        }
+        function watchRow(form, row, disabled, t) {
+          const family = form.view(row.id, "watch.family");
+          const dev = form.view(row.id, "watch.modelsDev");
+          const open = row.watch !== void 0 || form.hasDraft(row.id, "watch");
+          let body;
+          if (!open) body = disabled ? [] : [h("button", { key: "add", type: "button", style: S2.link, onClick: () => form.edit(row.id, "watch.family", "") }, t.addWatch)];
+          else if (family.resetting) body = [h("span", { key: "value", style: S2.sub }, t.removing), disabled ? null : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel)];
+          else {
+            body = [
+              h("span", { key: "family-name", style: S2.sub }, t.watchFamily),
+              control(form, row.id, "watch.family", t.watchFamily, family, disabled, "family"),
+              h("span", { key: "dev-name", style: S2.sub }, t.watchModelsDev),
+              h("input", { key: "dev", type: "text", "aria-label": t.watchModelsDev, style: S2.wide, value: dev.text, disabled, spellCheck: false, onChange: (e) => form.edit(row.id, "watch.modelsDev", e.target.value) }),
+              disabled ? null : row.watch !== void 0 ? h("button", { key: "remove", type: "button", style: S2.link, onClick: () => form.reset(row.id, "watch") }, t.removeWatch) : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel),
+              family.invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.text) : null,
+              h("div", { key: "hint", style: S2.hint }, t.watchHint)
+            ];
+          }
+          return h("div", { key: "watch", style: S2.row, "data-profile-field": "watch" }, h("span", { key: "name", style: S2.name }, t.watch), ...body);
+        }
+        function card(form, row, routes, known, disabled, l, t) {
+          const enabled = form.view(row.id, "enabled").value !== false;
+          return h(
+            "div",
+            { key: row.id, style: S2.card, "data-profile": row.id },
+            h(
+              "div",
+              { key: "head", style: S2.head },
+              h("span", { key: "title", style: S2.cardTitle }, row.label),
+              row.label !== row.id ? h("span", { key: "id", style: S2.sub }, row.id) : null,
+              enabled ? null : h("span", { key: "off", style: S2.badge }, t.disabled),
+              row.configured ? null : h("span", { key: "auto", style: S2.badge }, t.auto)
+            ),
+            fieldRow(form, row, "enabled", t.enabled, disabled, l, t),
+            routeRow(form, row, routes, disabled, l, t),
+            fieldRow(form, row, "tier", t.tier, disabled, l, t),
+            fieldRow(form, row, "cost", t.cost, disabled, l, t),
+            priceRow(form, row, disabled, l, t),
+            ...strengthRows(form, row, known, disabled, l, t),
+            fieldRow(form, row, "cacheHitRatio", t.cacheHitRatio, disabled, l, t),
+            fieldRow(form, row, "efforts", t.efforts, disabled, l, t, { hint: t.effortsHint }),
+            fieldRow(form, row, "maxConcurrent", t.maxConcurrent, disabled, l, t, { hint: t.maxHint }),
+            watchRow(form, row, disabled, t)
+          );
+        }
+        function profilesSection(form, l, blocked) {
+          const t = PROFILE_COPY[l];
+          const shell = form.shell();
+          const data = form.snapshot();
+          const head = h(
+            "h4",
+            { key: "title", style: S2.title },
+            t.title,
+            " ",
+            h("button", { key: "refresh", type: "button", style: S2.link, disabled: shell.saving, onClick: () => {
+              void form.refresh();
+            } }, t.refresh)
+          );
+          const note = h("p", { key: "routing", style: S2.intro, "data-profile-routing-note": "" }, t.routing);
+          if (shell.status !== "ready" || !data) {
+            return h(
+              "section",
+              { key: "profiles", id: PROFILES_ANCHOR, "data-swarm-section": "profiles" },
+              head,
+              h("p", { key: "state", style: S2.intro, "data-profile-state": shell.status }, shell.status === "loading" ? t.loading : t.unavailable),
+              note
+            );
+          }
+          const disabled = shell.saving;
+          return h(
+            "section",
+            { key: "profiles", id: PROFILES_ANCHOR, "data-swarm-section": "profiles" },
+            head,
+            h("p", { key: "intro", style: S2.intro }, t.intro),
+            data.profiles.some((r) => !r.configured) ? h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, t.generated) : null,
+            data.profiles.length === 0 ? h("p", { key: "none", style: S2.intro }, t.none) : null,
+            ...data.profiles.map((row) => card(form, row, data.routes, data.strengthKeys, disabled, l, t)),
+            h(
+              "div",
+              { key: "actions", style: S2.actions, "data-profile-actions": "" },
+              h("button", { key: "save", type: "button", style: S2.button, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => {
+                void form.save();
+              } }, shell.saving ? t.saving : t.save),
+              shell.staged || shell.error !== void 0 ? h("button", { key: "discard", type: "button", style: S2.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
+              shell.invalid ? h("span", { key: "invalid", style: S2.warn }, t.hasInvalid) : null,
+              blocked && shell.dirty ? h("span", { key: "blocked", style: S2.warn }, t.blocked) : null
+            ),
+            shell.error !== void 0 ? h("div", { key: "error", style: S2.warn, role: "alert", "data-profile-error": "" }, t.failed + shell.error) : null,
+            note
+          );
+        }
+        function fileRow(form, row, index, t) {
+          const key = `${row.id}:${index}`;
+          const notice = form.notice(key);
+          const path = row.path;
+          return h(
+            "div",
+            { key, style: S2.row, "data-file": row.id },
+            h("span", { key: "name", style: S2.name }, t.fileNames[row.id]),
+            path === void 0 ? null : h("span", { key: "state", style: row.exists ? S2.badge : { ...S2.badge, color: C2.warn }, "data-file-exists": String(row.exists === true) }, row.exists ? t.exists : t.missing),
+            path === void 0 ? null : h("button", { key: "copy", type: "button", style: S2.link, onClick: () => {
+              void form.copy(key, path);
+            } }, t.copy),
+            path !== void 0 && row.exists && form.canOpen() ? h("button", { key: "open", type: "button", style: S2.link, onClick: () => {
+              void form.reveal(key, path);
+            } }, t.open) : null,
+            notice ? h("span", { key: "notice", style: S2.sub, role: "status" }, t.notices[notice]) : null,
+            path === void 0 ? null : h("div", { key: "path", style: { ...S2.path, flexBasis: "100%" } }, path),
+            row.note ? h("div", { key: "note", style: S2.hint }, t.notes[row.note]) : null,
+            row.configured !== "" && row.configured !== path ? h("div", { key: "written", style: S2.hint }, t.written + row.configured) : null
+          );
+        }
+        function filesSection(form, l) {
+          const t = PROFILE_COPY[l];
+          const data = form.snapshot();
+          if (!data) return null;
+          return h(
+            "section",
+            { key: "files", id: FILES_ANCHOR, "data-swarm-section": "files" },
+            h("h4", { key: "title", style: S2.title }, t.files),
+            h("p", { key: "intro", style: S2.intro }, t.filesIntro),
+            ...data.files.map((row, i) => fileRow(form, row, i, t))
+          );
+        }
+        return { profilesSection, filesSection };
+      }
+    
       // client-src/settings.ts
       var SETTINGS_NAMESPACE = "dsh-swarm";
       var HOST_SUBAGENT_NAMESPACE = "subagent";
@@ -3097,7 +4112,8 @@ window.__ModuleLoader__.load({
         zh: {
           nav: "委派与模型分档",
           summary: "委派策略、档位、思考强度、在线价格与 LiveBench 的开关",
-          intro: "这里只改开关和数值。模型档案（档位、价格、峰谷时段、擅长项）是列表，仍写在 profile 补丁里，写法见插件的 examples/。改动保存后插件会重新加载。",
+          intro: "开关和数值在这里改，保存后插件重新加载。模型档案（路由、档位、价格、能力分等）在下面的「模型档案」一节逐张卡片改，单独保存；任务类型和按任务类型的路由仍写在配置文件里。",
+          jump: "跳到：",
           overridden: "已改",
           reset: "恢复默认",
           invalidNumber: "请填非负整数",
@@ -3108,7 +4124,8 @@ window.__ModuleLoader__.load({
         en: {
           nav: "Delegation (swarm)",
           summary: "Switches for delegation, tiers, effort, online prices and LiveBench",
-          intro: "Switches and numbers only. Model profiles (tier, price, off-peak periods, strengths) are lists and stay in the profile patch; see the plugin examples/. Saving reloads the plugin.",
+          intro: "Switches and numbers are edited here; saving reloads the plugin. Model profiles (route, tier, price, strengths and more) are edited card by card in the Model profiles section below, with a save of their own; task types and task-type routing stay in the config file.",
+          jump: "Jump to: ",
           overridden: "Changed",
           reset: "Reset",
           invalidNumber: "Enter a whole number ≥ 0",
@@ -3189,6 +4206,14 @@ window.__ModuleLoader__.load({
       }
       function createSettingsPage(React, P) {
         const h = React.createElement;
+        const sections = createProfileSections(h, { C, F, Switch: P.Switch });
+        function jump(anchor, label) {
+          const go = () => {
+            const doc = globalThis.document;
+            doc?.getElementById?.(anchor)?.scrollIntoView?.({ block: "start" });
+          };
+          return h("button", { key: anchor, type: "button", style: S.link, onClick: go }, label);
+        }
         function control(form, f, l, disabled, cap) {
           const t = SETTINGS_COPY[l];
           const key = f.path.join(".");
@@ -3271,12 +4296,15 @@ window.__ModuleLoader__.load({
           React.useSyncExternalStore(form.subscribe, form.getVersion, form.getVersion);
           const host = props.getHostCap?.();
           const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP);
+          const profiles = props.getProfiles?.();
+          React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION);
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
           const disabled = !shell.writable || shell.saving;
           const body = [
             h("style", { key: "tree-css" }, TREE_CSS),
             h("p", { key: "intro", style: S.intro }, t.intro),
+            profiles ? h("p", { key: "jump", style: S.intro }, t.jump, jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
             ...SETTING_GROUPS.map((g) => h(
               "section",
               { key: g.id, "data-settings-group": g.id },
@@ -3284,18 +4312,32 @@ window.__ModuleLoader__.load({
               ...g.fields.map((f) => control(form, f, l, disabled, cap))
             ))
           ];
-          return h(P.SettingsForm, { labels: t.form, state: shell, onSave: () => {
+          const switches = h(P.SettingsForm, { key: "switches", labels: t.form, state: shell, onSave: () => {
             void form.save();
           }, onDiscard: () => form.discard() }, ...body);
+          if (!profiles) return switches;
+          return h("div", { "data-swarm-settings": "" }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.filesSection(profiles, l));
         }
         return { SwarmSettingsPage };
       }
       var NO_SUBSCRIBE = () => () => {
       };
       var NO_CAP = () => void 0;
-      function mountSettings(ctx, React, P) {
+      var NO_VERSION = () => 0;
+      function desktopOpener(files) {
+        return {
+          canOpen: async () => {
+            const r = await files.canOpen();
+            return r.ok === true && r.value === true;
+          },
+          reveal: async (path) => (await files.open({ path, action: "reveal" })).ok === true
+        };
+      }
+      function mountSettings(ctx, React, P, options = {}) {
         const { SwarmSettingsPage } = createSettingsPage(React, P);
-        const form = new LeafForm(ctx.configForms.get(SETTINGS_NAMESPACE), SETTING_FIELDS);
+        const scope = ctx.configForms.get(SETTINGS_NAMESPACE);
+        const form = new LeafForm(scope, SETTING_FIELDS);
+        const profiles = new ProfileForm(options.transport ?? fetchTransport());
         const hostScope = ctx.configForms.get(HOST_SUBAGENT_NAMESPACE);
         const hostCap = {
           subscribe: (listener) => hostScope.subscribe(listener),
@@ -3304,8 +4346,16 @@ window.__ModuleLoader__.load({
             return typeof v === "number" ? v : void 0;
           }
         };
-        const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap });
+        const inject = () => ({ getSwarmSettings: () => form, getHostCap: () => hostCap, getProfiles: () => profiles });
         ctx.effect(() => () => form.dispose(), "dsh-swarm.settings-form");
+        ctx.effect(() => {
+          void profiles.refresh(RELOAD_DELAYS);
+          const off = scope.subscribe(() => profiles.refreshSoon());
+          return () => {
+            off();
+            profiles.dispose();
+          };
+        }, "dsh-swarm.settings-profiles");
         ctx.effect(() => {
           let dispose = () => {
           };
@@ -3330,6 +4380,7 @@ window.__ModuleLoader__.load({
             dispose();
           };
         }, "dsh-swarm.settings-page");
+        return profiles;
       }
     
       // client-src/index.ts
@@ -3498,7 +4549,19 @@ window.__ModuleLoader__.load({
                 return;
               }
               if (!P?.SettingsForm || !P.Switch) return;
-              mountSettings(child, React, P);
+              const profiles = mountSettings(child, React, P);
+              child.plugin?.({
+                name: "dsh-swarm-open-path",
+                inject: ["remote", "remote.desktopFiles"],
+                apply(desktop) {
+                  const files = desktop.remote?.desktopFiles;
+                  if (!files) return;
+                  desktop.effect(() => {
+                    profiles.setOpener(desktopOpener(files));
+                    return () => profiles.setOpener(void 0);
+                  }, "dsh-swarm.open-path");
+                }
+              });
             }
           });
         }

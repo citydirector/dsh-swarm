@@ -1,9 +1,11 @@
 /**
  * The settings page's field table, shared by the browser page and the tests.
  * Paths address the plugin row's config; defaults mirror `Config` and are
- * checked against it in tests/settings.spec.ts. Profiles and task-type
- * routing are not edited here: they are lists better kept in the profile
- * patch, where examples/ shows their shape.
+ * checked against it in tests/settings.spec.ts. Model profiles are lists of
+ * entries, so the page edits them in cards with their own data and save
+ * (profile-fields.ts, settings-data.ts). Task types and task-type routing
+ * are not edited on the page: they stay in the profile patch, where
+ * examples/ shows their shape.
  */
 export type SettingKind = 'boolean' | 'enum' | 'number' | 'json';
 export interface SettingField {

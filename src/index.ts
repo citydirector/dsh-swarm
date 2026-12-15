@@ -23,6 +23,9 @@ import type { Appender } from './panel.ts'
 import type { SessionLike, SessionLog } from './usage.ts'
 import type { Profile } from './types.ts'
 import { ESCALATE_TOOL, NOTICE_MAX_ITEMS } from './escalation.ts'
+import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE } from './profile-fields.ts'
+import { SETTINGS_WAIT_MS, saveProfileOps, settingsData } from './settings-data.ts'
+import type { ConfigEditorLike } from './settings-data.ts'
 
 // The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
 // service serves the `dsh-swarm` namespace. Code and tests use the plain schema from config.ts.
@@ -49,6 +52,9 @@ export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, escalationMergedNotice, normalizeRequests } from './escalation.ts'
 export type { EscalationItem } from './escalation.ts'
 export type { UsageRow, UsageStatus } from './status.ts'
+export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
+export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
+export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts'
 
 export const name = 'dsh-swarm'
 export const inject = ['tools', 'systemPrompt', 'subagents']
@@ -262,6 +268,39 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
   // with the panel off too, so session-level usage never outlives its root.
   ;(ctx as unknown as { on(name: string, cb: (p: { agent?: { id: string } }) => void): void })
     .on('agent/disposed', ({ agent }) => { if (agent) swarm.forgetRoot(agent.id) })
+
+  // Settings page: profile cards and file list read their data here, and a profile save is one call of the
+  // Host config editor. Both routes sit on the Host's authenticated /api channel, which only owner peers
+  // reach. Without a connection service (or with the plugin switched off) the page keeps its switches and
+  // reports the profile data as unavailable.
+  ctx.inject(['connection'], (child: Context) => {
+    const fetchRoutes = (child as unknown as { connection?: { fetch?: { register?(route: unknown): unknown } } }).connection?.fetch
+    if (!fetchRoutes || typeof fetchRoutes.register !== 'function') return
+    const host = ctx as unknown as { get(name: string): unknown; fiber?: { entry?: unknown } }
+    const editor = (): ConfigEditorLike | undefined => host.get('configEditor') as ConfigEditorLike | undefined
+    const reply = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
+    child.effect(() => {
+      const disposers = [
+        fetchRoutes.register!({
+          path: SETTINGS_ROUTE, methods: ['GET'], requestBody: 'buffered',
+          fetch: async () => {
+            // A read during startup waits briefly for the profile load, so sources are those of the loaded profiles.
+            await swarm.waitReady(SETTINGS_WAIT_MS)
+            return reply(settingsData(swarm, { patch: editor()?.documentPath }))
+          },
+        }),
+        fetchRoutes.register!({
+          path: SETTINGS_SAVE_ROUTE, methods: ['POST'], requestBody: 'buffered',
+          fetch: async (request: Request) => {
+            let body: unknown
+            try { body = await request.json() } catch { return reply({ ok: false, error: '请求体不是 JSON。' }, 400) }
+            return reply(await saveProfileOps(editor(), host.fiber?.entry, (body as { ops?: unknown } | null)?.ops))
+          },
+        }),
+      ]
+      return () => { for (const off of disposers) void Promise.resolve(typeof off === 'function' ? (off as () => unknown)() : undefined).catch(() => {}) }
+    }, 'dsh-swarm settings routes')
+  })
 
   ctx.inject(['commands'], (child: Context) => {
     const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands
