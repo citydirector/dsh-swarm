@@ -109,15 +109,16 @@ export const SETTING_GROUPS: SettingGroup[] = [
         options: [
           "warn",
           "guard",
-          "allow"
+          "allow",
+          "takeover"
         ],
         zh: [
           "原生 subagent 调用",
-          "warn 放行并提醒；guard 拦截；allow 不管。"
+          "前三项只管违反档案规则的调用；takeover 拒绝全部原生调用，只能用 swarm_delegate。"
         ],
         en: [
           "Native subagent calls",
-          "warn: allow and remind; guard: deny; allow: ignore."
+          "The first three act only on calls that break profile rules; takeover denies every native call so only swarm_delegate is used."
         ]
       },
       {
@@ -751,16 +752,20 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
   },
   "nativeSubagent": {
     "warn": [
-      "原生 subagent 调用照常执行，下一次请求提醒改用 swarm_delegate。",
-      "Native calls run; the next request reminds to use swarm_delegate."
+      "违反档案规则的原生调用照常执行，下一次请求提醒改用 swarm_delegate；合规的不受影响。",
+      "Calls that break profile rules run, and the next request reminds to use swarm_delegate; compliant calls are untouched."
     ],
     "guard": [
-      "违反档案规则的原生 subagent 调用会被拦截。",
-      "Native calls that break profile rules are denied."
+      "违反档案规则的原生调用被拦截；合规的照常执行，不经过插件选档。",
+      "Calls that break profile rules are denied; compliant calls still run without the plugin choosing the route."
     ],
     "allow": [
-      "完全不管原生 subagent 调用。",
-      "Native calls are not checked."
+      "不检查原生 subagent 调用。",
+      "Native subagent calls are not checked."
+    ],
+    "takeover": [
+      "所有原生 subagent 调用一律拒绝，委派策略也写明不要用它；子代理全部经 swarm_delegate 选档和限流。",
+      "Every native subagent call is denied and the policy says not to use it; all subagents go through swarm_delegate for routing and limits."
     ]
   },
   "denyInheritedStrong": {

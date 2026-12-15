@@ -45,21 +45,21 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
 
   // ── Native subagent guard ──
   'nativeSubagent': h(
-    '处理 DSH 自带的 subagent 工具调用。插件只检查违反档案规则的调用：路由不在档案里、strong 档、强度超上限、所在档位已满、继承 strong 模型、高强度名额已满。warn：照常执行，下一次请求附上提醒，让主代理改用 swarm_delegate；guard：拦截并返回原因；allow：完全不检查。没违规的调用在三种模式下都不受影响。',
-    '先用默认 warn。主代理反复绕过档位限制时改 guard；不使用档位限制就选 allow。',
-    'Handles calls to DSH\'s native subagent tool. Only calls that break profile rules are flagged: route not in the profiles, strong tier, effort above the ceiling, tier full, inherited strong model, high-effort slots full. warn: the call runs and a reminder is attached to the next request, pointing at swarm_delegate; guard: the call is denied with the reason; allow: no checks. Calls that break no rule are untouched in all three modes.',
-    'Start with the default warn. Switch to guard if the lead keeps bypassing tier limits; choose allow if you do not rely on tier limits.',
+    '处理 DSH 自带的 subagent 工具调用。违规时提醒（warn）、违规时拦截（guard）、不检查（allow）这三项只看违反档案规则的调用：路由不在档案里、strong 档、强度超上限、所在档位已满、继承 strong 模型、高强度名额已满。warn 让调用照常执行，下一次请求附上提醒；guard 拦截并返回原因。合规的调用在这三项下都照常执行，模型由调用方或 DSH 决定，不经过插件选档。全部改用 swarm_delegate（takeover）则拒绝所有原生 subagent 调用，委派策略和子代理须知里也写明不要用它，子代理全部由插件按任务类型选档、限流。subagent_fork（继承当前对话的分叉）不受这项影响。',
+    '先用默认 warn。主代理反复绕过档位限制时改 guard；希望每个子代理都按档案选模型时用 takeover；不使用档位限制就选 allow。takeover 下模型仍看得到 subagent 工具，偶尔会先调一次被拒再改用 swarm_delegate；想彻底去掉，在 Agent 预设里禁用 subagent 工具。',
+    'Handles calls to DSH\'s native subagent tool. Remind on violation (warn), block on violation (guard) and no checks (allow) act only on calls that break profile rules: route not in the profiles, strong tier, effort above the ceiling, tier full, inherited strong model, high-effort slots full. warn lets the call run and attaches a reminder to the next request; guard denies it with the reason. Compliant calls run in all three, with the model chosen by the caller or DSH, not by the plugin. Use swarm_delegate only (takeover) denies every native subagent call and the delegation policy and subagent notes say not to use it, so every subagent is routed and limited by the plugin. subagent_fork (a fork that inherits the conversation) is not affected.',
+    'Start with the default warn. Switch to guard if the lead keeps bypassing tier limits; use takeover if every subagent should be routed by the profiles; choose allow if you do not rely on tier limits. Under takeover the model still sees the subagent tool and may try it once before switching; to remove it entirely, disable the subagent tool in the agent preset.',
   ),
   'denyInheritedStrong': h(
-    '原生 subagent 调用不写模型时，子代理会继承父级的模型。父级对应 strong 档的档案时，按上一项处理（warn 提醒或 guard 拦截）。DSH 设置里指定了默认子代理路由，或没有任何档案时，这项不检查。关闭后不再检查继承；nativeSubagent 为 allow 时本来就无效。',
+    '原生 subagent 调用不写模型时，子代理会继承父级的模型。父级对应 strong 档的档案时，按上一项处理（warn 提醒或 guard 拦截）。DSH 设置里指定了默认子代理路由，或没有任何档案时，这项不检查。关闭后不再检查继承；nativeSubagent 为 allow 或 takeover 时这项无效。',
     '一般保持开启，免得最贵的模型被悄悄继承下去。主代理本身就要用 strong 且你接受成本时可以关。',
-    'A native subagent call without a model inherits the parent\'s model. When the parent maps to a strong-tier profile, it is handled as set in the previous option (warn reminds, guard denies). Nothing is checked when DSH settings define a default subagent route or when there are no profiles. Off: inheritance is not checked. It has no effect when nativeSubagent is allow.',
+    'A native subagent call without a model inherits the parent\'s model. When the parent maps to a strong-tier profile, it is handled as set in the previous option (warn reminds, guard denies). Nothing is checked when DSH settings define a default subagent route or when there are no profiles. Off: inheritance is not checked. It has no effect when nativeSubagent is allow or takeover.',
     'Keep it on so the most expensive model is not inherited silently. Turn it off only if the lead itself runs on strong and you accept the cost.',
   ),
   'effort.nativeInheritedHigh': h(
-    '原生 subagent 调用没写 reasoning_effort、会继承父级的高思考强度（达到 effort.highThreshold，默认 high）时怎么办。allow：不检查；deny：一律按 nativeSubagent 的方式处理；deny-when-full：只在 effort.highConcurrency 的高强度名额已满时才处理。明确写了高强度而名额已满的调用，不论这项取值都会被检查。nativeSubagent 为 allow 时整项无效。',
+    '原生 subagent 调用没写 reasoning_effort、会继承父级的高思考强度（达到 effort.highThreshold，默认 high）时怎么办。allow：不检查；deny：一律按 nativeSubagent 的方式处理；deny-when-full：只在 effort.highConcurrency 的高强度名额已满时才处理。明确写了高强度而名额已满的调用，不论这项取值都会被检查。nativeSubagent 为 allow 或 takeover 时整项无效。',
     '默认 allow。想控制高强度开销又不想全禁，用 deny-when-full。',
-    'What to do when a native subagent call names no reasoning_effort and would inherit the parent\'s high effort (at or above effort.highThreshold, default high). allow: not checked; deny: always handled as nativeSubagent says; deny-when-full: handled only when the high-effort slots from effort.highConcurrency are used up. A call that names a high effort while slots are full is checked whatever this is set to. No effect when nativeSubagent is allow.',
+    'What to do when a native subagent call names no reasoning_effort and would inherit the parent\'s high effort (at or above effort.highThreshold, default high). allow: not checked; deny: always handled as nativeSubagent says; deny-when-full: handled only when the high-effort slots from effort.highConcurrency are used up. A call that names a high effort while slots are full is checked whatever this is set to. No effect when nativeSubagent is allow or takeover.',
     'Default is allow. Use deny-when-full to limit high-effort spend without banning it outright.',
   ),
 
@@ -249,7 +249,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
 /** Display names for enum options: [Chinese (short), English]. Covers every option of every `enum` field. */
 export const OPTION_LABELS: Record<string, Record<string, [zh: string, en: string]>> = {
   'language': { zh: ['中文', 'Chinese'], en: ['英文', 'English'] },
-  'nativeSubagent': { warn: ['放行并提醒', 'Allow and remind'], guard: ['拦截', 'Block'], allow: ['不管', 'Ignore'] },
+  'nativeSubagent': { warn: ['违规时提醒', 'Remind on violation'], guard: ['违规时拦截', 'Block on violation'], allow: ['不检查', 'No checks'], takeover: ['全部改用 swarm_delegate', 'Use swarm_delegate only'] },
   'effort.nativeInheritedHigh': { allow: ['放行', 'Allow'], deny: ['拒绝', 'Deny'], 'deny-when-full': ['满额时拒绝', 'Deny when full'] },
   'selection.onTierFull': { 'queue-then-downgrade': ['先排队再降档', 'Queue, then downgrade'], downgrade: ['立即降档', 'Downgrade now'], queue: ['只排队', 'Queue only'], reject: ['直接拒绝', 'Reject'] },
   'effort.onHighFull': { lower: ['降低强度', 'Lower effort'], queue: ['排队等待', 'Queue'], reject: ['直接拒绝', 'Reject'] },

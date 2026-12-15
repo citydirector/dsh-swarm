@@ -15,12 +15,14 @@ export interface PolicyInput {
     language: 'zh' | 'en';
     /** Effort rules; omitted = no effort guidance (legacy callers). */
     effort?: EffortPolicy;
+    /** nativeSubagent=takeover: native subagent calls are denied, so the policy says not to use them. */
+    nativeTakeover?: boolean;
 }
 export declare function profileLine(profile: Profile, effort?: EffortPolicy): string;
 /** Effort guidance for the root policy (zh). */
 export declare function effortSection(input: PolicyInput): string[];
 export declare function rootPolicy(input: PolicyInput): string;
-export declare function childPolicy(depth: number, language: 'zh' | 'en', toolName?: string): string;
+export declare function childPolicy(depth: number, language: 'zh' | 'en', toolName?: string, nativeTakeover?: boolean): string;
 export interface DepthInput {
     depth: number;
     maxDepth: number | undefined;

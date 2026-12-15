@@ -77,7 +77,7 @@ export interface Config {
   /** Reasoning effort: defaults by task type × difficulty, cost factors, ceilings, high-effort cap. */
   effort: EffortPolicy
   /** Native `subagent` calls: warn = allow but remind (default), guard = deny, allow = untouched. */
-  nativeSubagent: 'warn' | 'guard' | 'allow'
+  nativeSubagent: 'warn' | 'guard' | 'allow' | 'takeover'
   /** Native calls without a route inherit the parent's model; when that model is strong, remind (warn) or deny (guard) and point at swarm_delegate. */
   denyInheritedStrong: boolean
   nativeToolNames: string[]
@@ -224,8 +224,8 @@ export const Config: z<Config> = z.object({
     tieBreak: z.union(['down', 'up'] as const).default('down'),
     nativeInheritedHigh: z.union(['allow', 'deny', 'deny-when-full'] as const).default('allow'),
   }).default({} as never),
-  nativeSubagent: z.union(['warn', 'guard', 'allow'] as const).default('warn')
-    .description('原生 subagent 调用：warn 放行并提醒改用 swarm_delegate（默认）；guard 拦截；allow 不管。'),
+  nativeSubagent: z.union(['warn', 'guard', 'allow', 'takeover'] as const).default('warn')
+    .description('原生 subagent 调用：warn 违规时放行并提醒（默认）；guard 违规时拦截；allow 不检查；takeover 全部拒绝，只能用 swarm_delegate。'),
   denyInheritedStrong: z.boolean().default(true),
   nativeToolNames: z.array(z.string()).default(['subagent']),
   queue: z.object({

@@ -17,6 +17,8 @@ export interface PolicyInput {
   language: 'zh' | 'en'
   /** Effort rules; omitted = no effort guidance (legacy callers). */
   effort?: EffortPolicy
+  /** nativeSubagent=takeover: native subagent calls are denied, so the policy says not to use them. */
+  nativeTakeover?: boolean
 }
 
 const TIER_ANALOGY_ZH: Record<Tier, string> = {
@@ -96,6 +98,7 @@ export function rootPolicy(input: PolicyInput): string {
     '自己做：一问一答；单个文件里的小改动；预计 3 次以内工具调用就能完成的事。',
     '拆分派发：有 2 个以上能并行的独立部分；或某部分要通读大量文件、长日志、网页，会撑满你的上下文；或实现完需要独立审查。',
     `做法：先用一两句话写出拆分计划，然后在同一条消息里一次发起所有独立的 \`${t}\`，结束本轮等结果。结果回来后验收（读 diff、跑测试、核对来源），不合格就带着具体问题再派。不要轮询，不要空等。只能调用 run_code 时，在一个程序里一起调用 ${t}(...)。`,
+    ...input.nativeTakeover ? [`子代理一律用 \`${t}\` 派。不要调用原生 \`subagent\` 工具：它已被插件接管，调用会被拒绝。`] : [],
     '子任务的 prompt 要自带全部背景：目标、相关路径、约束、完成标准、回报格式（结论、证据位置、未确认项）。',
     '不为琐碎问题停下来问用户：可逆、有合理默认值的选择自己定，在汇报里写明假设。只有不可逆、花钱、超出用户要求范围的事才问。',
     '',
@@ -118,6 +121,7 @@ function rootPolicyEn(input: PolicyInput): string {
     'Do it yourself: a direct answer, a small single-file change, anything that takes about three tool calls or fewer.',
     'Split and dispatch: two or more independent parts; a part that would flood your context (many files, long logs, web pages); an independent review after implementation.',
     `Write a one-line plan, start every independent \`${t}\` in one message, end the turn and wait. Verify returned work (diff, tests, sources) and re-dispatch with specifics if it falls short. Never poll. Under run_code, call ${t}(...) together in one program.`,
+    ...input.nativeTakeover ? [`Delegate only with \`${t}\`. Do not call the native \`subagent\` tool: the plugin has taken it over and the call is denied.`] : [],
     'Give each subtask everything it needs: goal, paths, constraints, done criteria, report shape (conclusion, evidence, open points).',
     'Do not stop to ask the user about reversible choices with a sensible default; decide and state the assumption. Ask only for irreversible, paid or out-of-scope actions.',
     `Model choice: pass task_type, difficulty and reason; the plugin picks the route. Tiers map to Gemini Pro / Flash / Flash-Lite: strong ≈ Pro (max ${input.tiers.strong.maxConcurrent}), standard ≈ Flash (max ${input.tiers.standard.maxConcurrent}), cheap ≈ Flash-Lite (max ${input.tiers.cheap.maxConcurrent}). strong needs a reason of at least ${input.minStrongReasonChars} characters.`,
@@ -128,15 +132,16 @@ function rootPolicyEn(input: PolicyInput): string {
   ].join('\n')
 }
 
-export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'swarm_delegate'): string {
+export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'swarm_delegate', nativeTakeover = false): string {
   if (language === 'en') {
-    return `## Subagent (dsh-swarm)\nYou are a subagent at level ${depth}. Do the assigned task only; your final answer is your report: conclusion, evidence locations, open points. Do not ask the user; take sensible defaults and state them. If you delegate, you may set reasoning_effort within the range stated in the depth note.`
+    return `## Subagent (dsh-swarm)\nYou are a subagent at level ${depth}. Do the assigned task only; your final answer is your report: conclusion, evidence locations, open points. Do not ask the user; take sensible defaults and state them. If you delegate, you may set reasoning_effort within the range stated in the depth note.${nativeTakeover ? ` Delegate only with \`${toolName}\`; native \`subagent\` calls are denied.` : ''}`
   }
   return [
     '## 子代理须知（dsh-swarm）',
     `你是子代理（第 ${depth} 层）。只做分到的任务。你的最终回答就是交给上级的报告：结论、证据位置（文件:行、命令、链接）、未确认项；中间过程不用复述。`,
     '不要向用户提问；缺信息就按合理默认做，在报告里写明假设。',
     `如果再往下派，\`${toolName}\` 同样填 task_type、difficulty、reason，可选 reasoning_effort（思考强度）；可用范围见「委派深度」里的说明，超出上限会被压到上限。检索、机械改动用 low 就够。`,
+    ...nativeTakeover ? [`只能用 \`${toolName}\` 往下派；原生 \`subagent\` 工具已被插件接管，调用会被拒绝。`] : [],
   ].join('\n')
 }
 

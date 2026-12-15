@@ -247,7 +247,9 @@ describe('value-dependent hints', () => {
       expect(new Set(texts).size).toBe(values.length)
     }
     expect(valueHint(field('nativeSubagent'), 'guard', undefined, 'zh')).toContain('拦截')
-    expect(valueHint(field('nativeSubagent'), 'allow', undefined, 'zh')).toContain('不管')
+    expect(valueHint(field('nativeSubagent'), 'allow', undefined, 'zh')).toContain('不检查')
+    expect(valueHint(field('nativeSubagent'), 'takeover', undefined, 'zh')).toContain('一律拒绝')
+    expect(optionLabel(field('nativeSubagent'), 'guard', 'zh')).toContain('违规时')
   })
 
   it('limits name DSH\'s subagent capacity and the effective number', () => {
@@ -273,12 +275,12 @@ describe('value-dependent hints', () => {
     g.document = { documentElement: { lang: 'zh-CN' } }
     try {
       const render = () => renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form, getHostCap: () => host }))
-      expect(render()).toContain('原生 subagent 调用照常执行')
+      expect(render()).toContain('违反档案规则的原生调用照常执行')
       form.edit('nativeSubagent', 'guard')
       form.edit('tiers.strong.maxConcurrent', '9')
       const after = render()
-      expect(after).toContain('违反档案规则的原生 subagent 调用会被拦截')
-      expect(after).not.toContain('原生 subagent 调用照常执行')
+      expect(after).toContain('违反档案规则的原生调用被拦截')
+      expect(after).not.toContain('违反档案规则的原生调用照常执行')
       expect(after).toContain('9 超出部分不起作用')
     } finally { g.document = saved }
   })

@@ -73,7 +73,7 @@ export interface Config {
     /** Reasoning effort: defaults by task type × difficulty, cost factors, ceilings, high-effort cap. */
     effort: EffortPolicy;
     /** Native `subagent` calls: warn = allow but remind (default), guard = deny, allow = untouched. */
-    nativeSubagent: 'warn' | 'guard' | 'allow';
+    nativeSubagent: 'warn' | 'guard' | 'allow' | 'takeover';
     /** Native calls without a route inherit the parent's model; when that model is strong, remind (warn) or deny (guard) and point at swarm_delegate. */
     denyInheritedStrong: boolean;
     nativeToolNames: string[];

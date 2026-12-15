@@ -231,4 +231,23 @@ describe('dsh-swarm on the real rc.1 runtime', () => {
     expect(allowed.result.isError ?? false).toBe(false)
     expect(cheap.starts).toHaveLength(1)
   })
+
+  it('nativeSubagent=takeover: even a compliant native call is denied, swarm_delegate still runs, and both policies say so', async () => {
+    const s = await setup({ nativeTool: true, maxDepth: 2, parentRoute: { provider: 'vendor-a', model: 'lite-1' }, swarm: { nativeSubagent: 'takeover' } })
+    const denied = await callTool(s, 'subagent', { description: 'x', prompt: 'p' })
+    expect(denied.result.isError).toBe(true)
+    expect(denied.text).toContain('nativeSubagent=takeover')
+    expect(denied.text).toContain('swarm_delegate')
+    expect(s.starts).toHaveLength(0)
+    expect(s.swarm.ledger.records.some(x => x.outcome === 'native-denied')).toBe(true)
+    const ok = await callTool(s, 'swarm_delegate', { description: 'x', prompt: 'p', task_type: 'search', reason: 'r' })
+    expect(ok.result.isError ?? false).toBe(false)
+    expect(s.starts).toHaveLength(1)
+    expect(s.swarm.policyText(s.root)).toContain('不要调用原生 `subagent` 工具')
+    const { agent: child } = await s.ctx.agents.create({ sessionId: brandString<SessionId>('child-t'), meta: { delegationDepth: 1 } } as never)
+    expect(s.swarm.policyText(child)).toContain('原生 `subagent` 工具已被插件接管')
+    // The same compliant call passes under guard, and neither policy mentions the takeover.
+    const guard = await setup({ nativeTool: true, parentRoute: { provider: 'vendor-a', model: 'lite-1' }, swarm: { nativeSubagent: 'guard' } })
+    expect(guard.swarm.policyText(guard.root)).not.toContain('接管')
+  })
 })

@@ -181,7 +181,8 @@ export declare class Swarm {
     pendingCount(root?: string): number;
     /**
      * Check a native `subagent` call. Returns the problem (a reason pointing at swarm_delegate), or undefined when
-     * the call is fine. `nativeSubagent` decides what happens with it: warn = allow and remind, guard = deny.
+     * the call is fine. `nativeSubagent` decides what happens with it: warn = allow and remind, guard = deny,
+     * takeover = every native call is a problem (denied), so all delegation goes through swarm_delegate.
      */
     guardNative(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined;
     merge(agent: Agent, names: string[] | undefined, cleanup: boolean): Promise<unknown>;

@@ -531,12 +531,13 @@ export class Swarm {
   policyText(agent: Agent | undefined): string {
     if (!agent || !this.config.enabled) return ''
     const depth = depthOf(agent)
-    if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName)
+    const nativeTakeover = this.config.nativeSubagent === 'takeover'
+    if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover)
     if (!this.config.rootPolicy) return ''
     return rootPolicy({
       toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.profiles,
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
-      effort: this.effort,
+      effort: this.effort, nativeTakeover,
     })
   }
 
@@ -860,13 +861,15 @@ export class Swarm {
 
   /**
    * Check a native `subagent` call. Returns the problem (a reason pointing at swarm_delegate), or undefined when
-   * the call is fine. `nativeSubagent` decides what happens with it: warn = allow and remind, guard = deny.
+   * the call is fine. `nativeSubagent` decides what happens with it: warn = allow and remind, guard = deny,
+   * takeover = every native call is a problem (denied), so all delegation goes through swarm_delegate.
    */
   guardNative(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined {
     if (this.config.nativeSubagent === 'allow' || !agent || !this.config.nativeToolNames.includes(name)) return undefined
+    const t = this.config.toolName
+    if (this.config.nativeSubagent === 'takeover') return `dsh-swarm：子代理已由 dsh-swarm 接管（nativeSubagent=takeover），原生 ${name} 调用一律拒绝。请改用 \`${t}\`：填 task_type、difficulty、reason，由插件选模型和思考强度。`
     const args = (typeof rawArgs === 'string' ? (() => { try { return JSON.parse(rawArgs) } catch { return {} } })() : rawArgs ?? {}) as { provider?: string; model?: string; reasoning_effort?: string }
     const root = this.rootId(agent)
-    const t = this.config.toolName
     const ep = this.effort
     const highCapFull = ep.highConcurrency > 0 && this.tracker.highLoad(root) >= ep.highConcurrency
     const ceiling = this.effortCeiling(agent)
