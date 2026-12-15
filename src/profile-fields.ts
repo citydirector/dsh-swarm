@@ -76,6 +76,24 @@ export interface FieldState {
   detail?: string
   /** Sample size behind a measured value. */
   calls?: number
+  /**
+   * Why a cache hit ratio is the default 0 although usage was recorded: fewer calls than `usage.minCalls`
+   * (`min-calls`), or recorded calls without any input-side token (`no-input`).
+   */
+  unmeasured?: { reason: 'min-calls' | 'no-input'; calls: number; min: number }
+}
+
+/** A cache hit ratio as the page shows it: percent with one decimal (the stored value stays 0–1). */
+export function formatPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`
+}
+
+/** Tier and relative cost routing uses once the cache hit ratio is folded in; given only when they differ from the list-price values. */
+export interface EffectiveRow {
+  tier: string
+  cost: number
+  hitRatio: number
+  hitSource: SourceId
 }
 
 /** One time-of-use period, read only on the page. */
@@ -99,6 +117,8 @@ export interface ProfileRow {
   baseLabel?: string
   /** The period in effect when the data was read, when the schedule has periods. */
   now?: { label: string; input: number; output: number }
+  /** Tier and cost after the cache hit ratio is folded in (what routing uses); absent when folding changes neither. */
+  effective?: EffectiveRow
   /** The effective price schedule in the shape a hand-written `price:` takes. */
   priceInput?: ProfilePriceInput
   /** A schedule exists but a hand-written `price:` cannot express it, so adopting it would drop the periods. */

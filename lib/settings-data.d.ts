@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import type { Profile, ProfileInput, ProfilePriceInput, Route } from './types.ts';
-import type { HitChoice } from './usage.ts';
+import type { HitChoice, UsageTotals } from './usage.ts';
+import type { EffortPolicy } from './effort.ts';
 import type { PriceSchedule } from './pricing.ts';
 import type { FieldOrigin, FileRow, ProfileRow, ProfileSettingsData } from './profile-fields.ts';
 /** How long a read waits for a profile load in progress before answering with the first view. */
@@ -14,6 +15,8 @@ export interface SettingsSource {
     readonly config: Config;
     readonly profiles: readonly Profile[];
     readonly boardOrigins: Readonly<Record<string, Record<string, FieldOrigin>>>;
+    /** Effort factors routing folds with the cache hit ratio; without it no folded view (`effective`) is computed. */
+    readonly effort?: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>;
     allowedRoutes(): Route[] | undefined;
     globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice;
     ledgerCwds(): string[];
@@ -34,14 +37,20 @@ export declare function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'pric
  * Undefined when a window names a separate weekday zone, which that shape cannot express.
  */
 export declare function priceInputOf(schedule: PriceSchedule): ProfilePriceInput | undefined;
+/** What a card is built from: the source plus the global usage totals of a profile, which explain a default hit ratio. */
+export type RowSource = Pick<SettingsSource, 'config' | 'boardOrigins' | 'globalHit' | 'effort'> & {
+    measured?: ((id: string) => UsageTotals | undefined) | undefined;
+};
 /**
  * One card: the config entry (`input`, absent for a profile generated from the Host whitelist) joined with
  * the loaded profile (`loaded`, absent while the entry is disabled). At least one of the two is given.
  */
-export declare function profileRow(id: string, input: ProfileInput | undefined, loaded: Profile | undefined, src: Pick<SettingsSource, 'config' | 'boardOrigins' | 'globalHit'>): ProfileRow;
+export declare function profileRow(id: string, input: ProfileInput | undefined, loaded: Profile | undefined, src: RowSource): ProfileRow;
 /** One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the config has none. */
-export declare function profileRows(src: Pick<SettingsSource, 'config' | 'profiles' | 'boardOrigins' | 'globalHit'>): ProfileRow[];
-export declare function settingsData(src: SettingsSource, env?: Pick<FileEnv, 'patch' | 'exists'>): ProfileSettingsData;
+export declare function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): ProfileRow[];
+export declare function settingsData(src: SettingsSource, env?: Pick<FileEnv, 'patch' | 'exists'> & {
+    measured?: RowSource['measured'];
+}): ProfileSettingsData;
 /** The part of the Host config editor a save uses (`ctx.get('configEditor')`). */
 export interface ConfigEditorLike {
     edit(entry: unknown, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>): Promise<void>;

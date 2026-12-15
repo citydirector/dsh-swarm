@@ -81,6 +81,7 @@ export const MUTANTS = [
   { id: 'save-changed-only', file: 'client-src/profile-model.ts', find: '    if (state.written && same(parsed.value, state.value)) return []', replace: '    if (false) return []', spec: 'tests/profile-settings.spec.ts', rule: 'a written value typed again unchanged is not sent' },
   { id: 'adopt-writes', file: 'client-src/profile-model.ts', find: '    if (state.written && same(parsed.value, state.value)) return []', replace: '    if (same(parsed.value, state.value)) return []', spec: 'tests/profile-settings.spec.ts', rule: 'adopting an automatic value writes it although it equals the value in effect' },
   { id: 'path-expand', file: 'src/settings-data.ts', find: '  return resolve(Ledger.expand(configured))', replace: '  return resolve(configured)', spec: 'tests/profile-settings.spec.ts', rule: 'file rows show $DSH_HOME and ~ expanded' },
+  { id: 'effective-never', file: 'src/settings-data.ts', find: '  if (folded === loaded || (folded.tier === loaded.tier && folded.cost === loaded.cost)) return undefined', replace: '  if (true) return undefined', spec: 'tests/profile-settings.spec.ts', rule: 'a card shows the tier and cost routing uses once the cache hit ratio changes them' },
 ]
 
 function runSpec(spec) {

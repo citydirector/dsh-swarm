@@ -8,7 +8,7 @@
  * Render functions only (no hooks): the page subscribes to the ProfileForm and calls them. Colours, type
  * sizes and the Switch come from the page, so both sections follow the Host theme and font size.
  */
-import { PRICE_KEYS, SOURCE_LABELS, fieldKind } from '../src/profile-fields.ts'
+import { PRICE_KEYS, SOURCE_LABELS, fieldKind, formatPercent } from '../src/profile-fields.ts'
 import type { FileRow, ProfileFieldKind, ProfileRow } from '../src/profile-fields.ts'
 import { TIERS } from '../src/types.ts'
 import type { Notice, ProfileFieldView, ProfileForm, RouteValue } from './profile-model.ts'
@@ -41,6 +41,8 @@ export const PROFILE_COPY = {
     strengths: '能力分（0–5）', cacheHitRatio: '缓存命中率（0–1）', efforts: '思考强度列表', maxConcurrent: '并发上限',
     effortsHint: '用逗号或空格分隔，从低到高。', maxHint: '这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。',
     calls: (n: number) => `${n} 次调用`,
+    effective: (pct: string, tier: string, cost: number) => `按缓存命中率 ${pct} 折算后：${tier} · ${cost}（选路用这个）`,
+    unmeasured: (u: { reason: string; calls: number; min: number }) => u.reason === 'no-input' ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
     periods: '峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）', now: '当前时段',
     priceBlocked: '这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。',
     routeReadOnly: '宿主没有提供子代理模型白名单，路由请在配置文件里改。', routeOutside: '（不在白名单里）',
@@ -73,6 +75,8 @@ export const PROFILE_COPY = {
     strengths: 'Strengths (0–5)', cacheHitRatio: 'Cache hit ratio (0–1)', efforts: 'Reasoning efforts', maxConcurrent: 'Concurrency cap',
     effortsHint: 'Separate with commas or spaces, least to greatest.', maxHint: 'Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.',
     calls: (n: number) => `${n} calls`,
+    effective: (pct: string, tier: string, cost: number) => `Folded at cache hit ratio ${pct}: ${tier} · ${cost} (routing uses this)`,
+    unmeasured: (u: { reason: string; calls: number; min: number }) => u.reason === 'no-input' ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
     periods: 'Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)', now: 'Now',
     priceBlocked: 'This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.',
     routeReadOnly: 'The Host reports no subagent model whitelist; change the route in the config file.', routeOutside: ' (not in the whitelist)',
@@ -130,6 +134,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const parts = [SOURCE_LABELS[v.source][l === 'zh' ? 0 : 1]]
     if (v.detail) parts.push(v.detail)
     if (v.calls !== undefined) parts.push(t.calls(v.calls))
+    if (v.unmeasured) parts.push(t.unmeasured(v.unmeasured))
     return h('span', { key: 'source', style: S.badge, 'data-source': v.source }, parts.join(' · '))
   }
 
@@ -138,6 +143,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     if (kind === 'boolean') return value === true ? t.on : t.off
     if (kind === 'route') return routeText(value as RouteValue)
     if (Array.isArray(value)) return value.length > 0 ? value.join(', ') : t.notSet
+    if (kind === 'ratio' && typeof value === 'number') return formatPercent(value)
     return String(value)
   }
 
@@ -294,6 +300,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       routeRow(form, row, routes, disabled, l, t),
       fieldRow(form, row, 'tier', t.tier, disabled, l, t),
       fieldRow(form, row, 'cost', t.cost, disabled, l, t),
+      row.effective ? h('div', { key: 'effective', style: S.hint, 'data-profile-effective': '' }, t.effective(formatPercent(row.effective.hitRatio), row.effective.tier, row.effective.cost)) : null,
       priceRow(form, row, disabled, l, t),
       ...strengthRows(form, row, known, disabled, l, t),
       fieldRow(form, row, 'cacheHitRatio', t.cacheHitRatio, disabled, l, t),

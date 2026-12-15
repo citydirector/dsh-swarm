@@ -2147,7 +2147,8 @@ window.__ModuleLoader__.load({
             ]],
             ["关联", [
               "手写 price 始终优先。",
-              "价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。"
+              "价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。",
+              "模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。"
             ]],
             ["建议", [
               "默认关闭。",
@@ -2165,7 +2166,8 @@ window.__ModuleLoader__.load({
             ]],
             ["Related", [
               "A handwritten price always wins.",
-              "Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile's written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session's measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page."
+              "Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile's written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session's measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page.",
+              "A profile card's tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card's source label says so."
             ]],
             ["Advice", [
               "Off by default.",
@@ -3171,6 +3173,9 @@ window.__ModuleLoader__.load({
         "derived": ["推导", "Derived"],
         "default": ["默认值", "Default"]
       };
+      function formatPercent(ratio) {
+        return `${(ratio * 100).toFixed(1)}%`;
+      }
       var PRICE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
       function fieldKind(key) {
         if (key === "tier") return "tier";
@@ -3333,7 +3338,7 @@ window.__ModuleLoader__.load({
           const state = this.state(row, key);
           const drafts = this.staged.get(id);
           const isPrice = key.startsWith("price.");
-          const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== void 0 ? { calls: state.calls } : {} };
+          const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== void 0 ? { calls: state.calls } : {}, ...state.unmeasured ? { unmeasured: state.unmeasured } : {} };
           const whole = isPrice ? drafts?.get("price") : key.startsWith("watch.") ? drafts?.get("watch") : void 0;
           const s = drafts?.get(key);
           if (whole?.clear || s?.clear) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: true, invalid: false, resetting: true };
@@ -3704,6 +3709,8 @@ window.__ModuleLoader__.load({
           effortsHint: "用逗号或空格分隔，从低到高。",
           maxHint: "这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。",
           calls: (n) => `${n} 次调用`,
+          effective: (pct2, tier, cost) => `按缓存命中率 ${pct2} 折算后：${tier} · ${cost}（选路用这个）`,
+          unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
           periods: "峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）",
           now: "当前时段",
           priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
@@ -3766,6 +3773,8 @@ window.__ModuleLoader__.load({
           effortsHint: "Separate with commas or spaces, least to greatest.",
           maxHint: "Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.",
           calls: (n) => `${n} calls`,
+          effective: (pct2, tier, cost) => `Folded at cache hit ratio ${pct2}: ${tier} · ${cost} (routing uses this)`,
+          unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
           periods: "Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)",
           now: "Now",
           priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
@@ -3830,6 +3839,7 @@ window.__ModuleLoader__.load({
           const parts = [SOURCE_LABELS[v.source][l === "zh" ? 0 : 1]];
           if (v.detail) parts.push(v.detail);
           if (v.calls !== void 0) parts.push(t.calls(v.calls));
+          if (v.unmeasured) parts.push(t.unmeasured(v.unmeasured));
           return h("span", { key: "source", style: S2.badge, "data-source": v.source }, parts.join(" · "));
         }
         function shown(kind, value, t) {
@@ -3837,6 +3847,7 @@ window.__ModuleLoader__.load({
           if (kind === "boolean") return value === true ? t.on : t.off;
           if (kind === "route") return routeText(value);
           if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : t.notSet;
+          if (kind === "ratio" && typeof value === "number") return formatPercent(value);
           return String(value);
         }
         function invalidText(kind, t) {
@@ -4014,6 +4025,7 @@ window.__ModuleLoader__.load({
             routeRow(form, row, routes, disabled, l, t),
             fieldRow(form, row, "tier", t.tier, disabled, l, t),
             fieldRow(form, row, "cost", t.cost, disabled, l, t),
+            row.effective ? h("div", { key: "effective", style: S2.hint, "data-profile-effective": "" }, t.effective(formatPercent(row.effective.hitRatio), row.effective.tier, row.effective.cost)) : null,
             priceRow(form, row, disabled, l, t),
             ...strengthRows(form, row, known, disabled, l, t),
             fieldRow(form, row, "cacheHitRatio", t.cacheHitRatio, disabled, l, t),

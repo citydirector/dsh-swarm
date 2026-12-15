@@ -8,16 +8,16 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
-import { Config } from '../src/config.ts'
+import { Config, effectivePolicy } from '../src/config.ts'
 import { SETTING_FIELDS } from '../src/settings-fields.ts'
-import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, hitSource, parseField } from '../src/profile-fields.ts'
+import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, formatPercent, hitSource, parseField } from '../src/profile-fields.ts'
 import type { ProfileOp, ProfileRow, ProfileSettingsData } from '../src/profile-fields.ts'
 import { fileRows, priceInputOf, profileRows, realPath, saveProfileOps, settingsData } from '../src/settings-data.ts'
-import { normalizeProfiles, profilesFromRoutes } from '../src/profiles.ts'
+import { normalizeProfiles, profilesFromRoutes, withCacheHit } from '../src/profiles.ts'
 import { scheduleFromInput } from '../src/pricing.ts'
 import type { FetchLike } from '../src/leaderboard/types.ts'
 import type { ProfileInput } from '../src/types.ts'
-import type { HitChoice } from '../src/usage.ts'
+import type { HitChoice, UsageTotals } from '../src/usage.ts'
 import { Swarm } from '../src/swarm.ts'
 import { ProfileForm, fetchTransport, keyPath } from '../client-src/profile-model.ts'
 import type { ProfileTransport, SaveReply } from '../client-src/profile-model.ts'
@@ -159,6 +159,72 @@ describe('profile rows', () => {
     expect(priceInputOf(scheduleFromInput({ input: 1, output: 2 }))).toEqual({ input: 1, output: 2 })
     const zoned = { ...schedule, periods: [{ ...schedule.periods[0]!, windows: [{ from: '00:00', to: '08:00', dayTimezone: 'Asia/Shanghai' }] }] }
     expect(priceInputOf(zoned)).toBeUndefined()
+  })
+})
+
+// ── folded tier and cost ────────────────────────────────────────────────────
+
+describe('effective tier and cost (cache hit folded in)', () => {
+  const measuredHit: HitChoice = { ratio: 0.974, source: 'global', calls: 40 }
+
+  function cacheSample() {
+    const priced = { input: 3, output: 15 }
+    const inputs: ProfileInput[] = [
+      { id: 'hi', route: { provider: 'p', model: 'h' }, price: { ...priced, cacheRead: 0.3 } },
+      { id: 'nocache', route: { provider: 'p', model: 'n' }, price: priced },
+      { id: 'zero', route: { provider: 'p', model: 'z' }, price: { ...priced, cacheRead: 0.3 }, cacheHitRatio: 0 },
+    ]
+    const config: Config = { ...defaults(), profiles: inputs }
+    const profiles = normalizeProfiles(inputs, config.selection, { deferCoverage: true }).profiles
+    const hit = (p: { id: string; cacheHitRatio?: number }): HitChoice => typeof p.cacheHitRatio === 'number' ? { ratio: p.cacheHitRatio, source: 'user-profile' } : measuredHit
+    return { config, profiles, boardOrigins: {}, effort: effectivePolicy(config), globalHit: hit }
+  }
+
+  it('is the same result routing gets from withCacheHit, next to the unchanged list-price tier and cost', () => {
+    const s = cacheSample()
+    const [hi] = profileRows(s) as [ProfileRow, ProfileRow, ProfileRow]
+    const loaded = s.profiles.find(p => p.id === 'hi')!
+    const folded = withCacheHit(loaded, measuredHit, s.config.selection.tierThresholds, s.effort)
+    // The path ran: folding returned a copy with a lower cost, not the shared profile.
+    expect(folded).not.toBe(loaded)
+    expect(folded.cost).toBeLessThan(loaded.cost)
+    expect(hi.effective).toEqual({ tier: folded.tier, cost: folded.cost, hitRatio: 0.974, hitSource: 'measured-global' })
+    // The editable fields keep the list-price values, which "make hand-written" writes.
+    expect(hi.fields.cost!.value).toBe(loaded.cost)
+    expect(hi.fields.tier!.value).toBe(loaded.tier)
+  })
+
+  it('is absent without a cache-read price, with hit ratio 0, and when the page has no effort policy', () => {
+    const s = cacheSample()
+    const [hi, nocache, zero] = profileRows(s) as [ProfileRow, ProfileRow, ProfileRow]
+    expect(hi.effective).toBeDefined()
+    // Closest wrong answers: a high measured ratio but no cache-read price; a cache-read price but ratio 0.
+    expect(nocache.effective).toBeUndefined()
+    expect(zero.effective).toBeUndefined()
+    const { config, profiles, boardOrigins, globalHit } = s
+    expect(profileRows({ config, profiles, boardOrigins, globalHit }).every(r => r.effective === undefined)).toBe(true)
+  })
+
+  it('shows a ratio as percent with one decimal, and keeps the stored value a 0–1 fraction', () => {
+    expect([0, 0.5, 0.974, 0.12345, 1].map(formatPercent)).toEqual(['0.0%', '50.0%', '97.4%', '12.3%', '100.0%'])
+    const s = cacheSample()
+    expect(profileRows(s)[0]!.fields.cacheHitRatio!.value).toBe(0.974)
+  })
+
+  it('says why a recorded profile still has the default ratio: too few calls, or no input tokens; never for other sources', () => {
+    const s = cacheSample()
+    const totals = (calls: number, inputTokens: number, cacheReadTokens = 0): UsageTotals => ({ calls, inputTokens, cacheReadTokens, cacheWriteTokens: 0, outputTokens: 10, reasoningTokens: 0 })
+    const idle = (): HitChoice => ({ ratio: 0, source: 'default' })
+    const rowFor = (t: UsageTotals | undefined, hit: () => HitChoice = idle) =>
+      settingsData({ ...s, profiles: s.profiles, allowedRoutes: () => undefined, ledgerCwds: () => [], globalHit: hit }, { measured: () => t }).profiles[0]!.fields.cacheHitRatio!
+    // Default minCalls is 20: 5 calls are not enough, and the card says how many it has and needs.
+    expect(rowFor(totals(5, 100))).toMatchObject({ source: 'default', unmeasured: { reason: 'min-calls', calls: 5, min: 20 } })
+    // Enough calls but no input-side token: the ratio cannot be computed.
+    expect(rowFor(totals(30, 0))).toMatchObject({ source: 'default', unmeasured: { reason: 'no-input', calls: 30, min: 20 } })
+    // Nothing recorded, or a measured value in use: no explanation.
+    expect(rowFor(undefined).unmeasured).toBeUndefined()
+    expect(rowFor(totals(0, 0)).unmeasured).toBeUndefined()
+    expect(rowFor(totals(5, 100), () => measuredHit).unmeasured).toBeUndefined()
   })
 })
 
@@ -691,6 +757,25 @@ describe('settings page with profiles', () => {
     expect(en).toContain('Make hand-written')
     expect(en).toContain('LiteLLM prices · vendor/m1')
     expect(en).toContain('File locations')
+  })
+
+  it('draws the folded tier and cost under the cost row, the hit ratio as percent, and why a ratio is the default', async () => {
+    const data = pageData()
+    data.profiles[0]!.effective = { tier: 'standard', cost: 5.2, hitRatio: 0.974, hitSource: 'measured-global' }
+    const row = data.profiles[0]!
+    const { form: folded } = await formOf(data)
+    const zh = render(leafForm(), folded)
+    expect(zh).toContain('按缓存命中率 97.4% 折算后：standard · 5.2（选路用这个）')
+    expect(zh).toContain('data-profile-effective')
+    expect(zh).toContain('60.0%')
+    expect(render(leafForm(), folded, 'en')).toContain('Folded at cache hit ratio 97.4%: standard · 5.2 (routing uses this)')
+    // No folded view in the data: no extra line.
+    expect(render(leafForm(), (await formOf()).form)).not.toContain('data-profile-effective')
+
+    row.fields.cacheHitRatio = { value: 0, source: 'default', written: false, unmeasured: { reason: 'min-calls', calls: 5, min: 20 } }
+    const { form: few } = await formOf(data)
+    expect(render(leafForm(), few)).toContain('默认值 · 实测调用不足 20 次（已有 5 次），不采用')
+    expect(render(leafForm(), few, 'en')).toContain('Fewer than 20 measured calls (5 so far); not used')
   })
 
   it('shows the Open control when the Host can open paths, for files that exist', async () => {

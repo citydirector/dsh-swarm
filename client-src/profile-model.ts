@@ -32,6 +32,7 @@ export interface ProfileFieldView {
   source: SourceId
   detail?: string
   calls?: number
+  unmeasured?: FieldState['unmeasured']
   /** Shown as a control: the key is written, or a draft exists. */
   editable: boolean
   /** A save would leave this key written. */
@@ -187,7 +188,7 @@ export class ProfileForm {
     const state = this.state(row, key)
     const drafts = this.staged.get(id)
     const isPrice = key.startsWith('price.')
-    const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== undefined ? { calls: state.calls } : {} }
+    const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== undefined ? { calls: state.calls } : {}, ...state.unmeasured ? { unmeasured: state.unmeasured } : {} }
     const whole = isPrice ? drafts?.get('price') : key.startsWith('watch.') ? drafts?.get('watch') : undefined
     const s = drafts?.get(key)
     if (whole?.clear || s?.clear) return { value: undefined, text: '', source: 'default', editable: false, written: false, staged: true, invalid: false, resetting: true }

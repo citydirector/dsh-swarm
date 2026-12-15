@@ -8,12 +8,15 @@ import { isAbsolute, resolve } from 'node:path'
 import type { Config } from './config.ts'
 import type { Profile, ProfileInput, ProfilePriceInput, Route } from './types.ts'
 import { KNOWN_STRENGTHS } from './types.ts'
-import type { HitChoice } from './usage.ts'
+import type { HitChoice, UsageTotals } from './usage.ts'
+import { hitRatio } from './usage.ts'
+import type { EffortPolicy } from './effort.ts'
 import type { PriceSchedule, PriceWindow } from './pricing.ts'
 import { priceOf } from './pricing.ts'
+import { withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
 import { PRICE_KEYS, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
-import type { FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
+import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 
 /** How long a read waits for a profile load in progress before answering with the first view. */
 export const SETTINGS_WAIT_MS = 3000
@@ -27,6 +30,8 @@ export interface SettingsSource {
   readonly config: Config
   readonly profiles: readonly Profile[]
   readonly boardOrigins: Readonly<Record<string, Record<string, FieldOrigin>>>
+  /** Effort factors routing folds with the cache hit ratio; without it no folded view (`effective`) is computed. */
+  readonly effort?: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>
   allowedRoutes(): Route[] | undefined
   globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice
   ledgerCwds(): string[]
@@ -111,11 +116,37 @@ function state(value: unknown, source: SourceId, written: boolean, extra: { deta
   }
 }
 
+/** What a card is built from: the source plus the global usage totals of a profile, which explain a default hit ratio. */
+export type RowSource = Pick<SettingsSource, 'config' | 'boardOrigins' | 'globalHit' | 'effort'> & {
+  measured?: ((id: string) => UsageTotals | undefined) | undefined
+}
+
+/**
+ * Tier and cost as routing sees them (`withCacheHit`, the function `profilesFor` uses with the same hit
+ * choice), only when folding changes one of them.
+ */
+function effectiveOf(loaded: Profile | undefined, hit: HitChoice, src: RowSource): EffectiveRow | undefined {
+  if (!loaded || !src.effort) return undefined
+  const folded = withCacheHit(loaded, hit, src.config.selection.tierThresholds, src.effort)
+  if (folded === loaded || (folded.tier === loaded.tier && folded.cost === loaded.cost)) return undefined
+  return { tier: folded.tier, cost: folded.cost, hitRatio: folded.cacheHit?.ratio ?? hit.ratio, hitSource: hitSource(hit.source) }
+}
+
+/** Why the hit ratio is the default although the profile has recorded usage (see `chooseHitRatio`): too few calls, or no input-side tokens. */
+function unmeasuredOf(id: string, hit: HitChoice, src: RowSource): FieldState['unmeasured'] {
+  if (hit.source !== 'default') return undefined
+  const totals = src.measured?.(id)
+  if (!totals || totals.calls <= 0) return undefined
+  const min = Math.max(1, src.config.usage?.minCalls ?? 20)
+  if (totals.calls < min) return { reason: 'min-calls', calls: totals.calls, min }
+  return hitRatio(totals) === undefined ? { reason: 'no-input', calls: totals.calls, min } : undefined
+}
+
 /**
  * One card: the config entry (`input`, absent for a profile generated from the Host whitelist) joined with
  * the loaded profile (`loaded`, absent while the entry is disabled). At least one of the two is given.
  */
-export function profileRow(id: string, input: ProfileInput | undefined, loaded: Profile | undefined, src: Pick<SettingsSource, 'config' | 'boardOrigins' | 'globalHit'>): ProfileRow {
+export function profileRow(id: string, input: ProfileInput | undefined, loaded: Profile | undefined, src: RowSource): ProfileRow {
   const configured = input !== undefined
   const origins = src.boardOrigins[id] ?? {}
   /** A field filled by normalization or an external source; `originKey` names the record that explains it. */
@@ -141,7 +172,8 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
   const strengths = loaded?.strengths ?? input?.strengths ?? {}
   for (const [k, v] of Object.entries(strengths)) fields[`strengths.${k}`] = auto(`strengths.${k}`, v, input?.strengths?.[k] !== undefined)
   const hit = src.globalHit({ id, cacheHitRatio: input?.cacheHitRatio })
-  fields.cacheHitRatio = state(hit.ratio, hitSource(hit.source), typeof input?.cacheHitRatio === 'number', { calls: hit.calls })
+  const unmeasured = unmeasuredOf(id, hit, src)
+  fields.cacheHitRatio = { ...state(hit.ratio, hitSource(hit.source), typeof input?.cacheHitRatio === 'number', { calls: hit.calls }), ...unmeasured ? { unmeasured } : {} }
   if (input?.efforts?.length) fields.efforts = state([...input.efforts], 'user', true)
   else if (loaded?.efforts) {
     const fromCatalog = loaded.provenance.efforts === 'catalog'
@@ -155,6 +187,7 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
   const priceInput: ProfilePriceInput | undefined = schedule ? priceInputOf(schedule) : loaded?.price ? { ...loaded.price } : undefined
   const now = loaded?.priceNow
   const watch = src.config.leaderboards?.versions?.watch?.[id]
+  const effective = effectiveOf(loaded, hit, src)
   return {
     id,
     label: loaded?.label ?? input?.label ?? id,
@@ -165,12 +198,13 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
     ...now && periods.length > 0 ? { now: { label: now.label, input: now.price.input, output: now.price.output } } : {},
     ...priceInput ? { priceInput } : {},
     ...schedule && !priceInput ? { priceBlocked: true } : {},
+    ...effective ? { effective } : {},
     ...watch ? { watch: { ...watch.modelsDev ? { modelsDev: watch.modelsDev } : {}, ...watch.family ? { family: watch.family } : {} } } : {},
   }
 }
 
 /** One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the config has none. */
-export function profileRows(src: Pick<SettingsSource, 'config' | 'profiles' | 'boardOrigins' | 'globalHit'>): ProfileRow[] {
+export function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): ProfileRow[] {
   const inputs = src.config.profiles ?? []
   if (inputs.length === 0) return src.profiles.map(p => profileRow(p.id, undefined, p, src))
   const loaded = new Map(src.profiles.map(p => [p.id, p]))
@@ -184,11 +218,15 @@ export function profileRows(src: Pick<SettingsSource, 'config' | 'profiles' | 'b
   return rows
 }
 
-export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | 'exists'> = {}): ProfileSettingsData {
+export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | 'exists'> & { measured?: RowSource['measured'] } = {}): ProfileSettingsData {
   const routes = src.allowedRoutes()
+  // An explicit view, not a spread of `src`: the source is a class instance whose methods need their `this`.
+  const view: RowSource & Pick<SettingsSource, 'profiles'> = {
+    config: src.config, profiles: src.profiles, boardOrigins: src.boardOrigins, globalHit: p => src.globalHit(p), ...src.effort ? { effort: src.effort } : {}, measured: env.measured,
+  }
   return {
     v: 1,
-    profiles: profileRows(src),
+    profiles: profileRows(view),
     routes: routes ? routes.map(r => ({ provider: r.provider, model: r.model })) : null,
     files: fileRows(src.config, { ...env, cwds: src.ledgerCwds() }),
     strengthKeys: [...KNOWN_STRENGTHS],

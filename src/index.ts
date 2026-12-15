@@ -286,7 +286,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
           fetch: async () => {
             // A read during startup waits briefly for the profile load, so sources are those of the loaded profiles.
             await swarm.waitReady(SETTINGS_WAIT_MS)
-            return reply(settingsData(swarm, { patch: editor()?.documentPath }))
+            return reply(settingsData(swarm, { patch: editor()?.documentPath, measured: id => swarm.usage.store.get(id) }))
           },
         }),
         fetchRoutes.register!({
