@@ -23,15 +23,23 @@ describe('prompt text', () => {
   })
 
   it('tells children what they are', () => {
-    expect(childPolicy(2, 'zh')).toContain('深度 2')
+    expect(childPolicy(2, 'zh')).toContain('第 2 层')
+    expect(childPolicy(2, 'en')).toContain('level 2')
   })
 
   it('states depth and remaining levels for every combination', () => {
     const base = { toolName: 'swarm_delegate', running: 1, limit: 8, load: { cheap: 1, standard: 0, strong: 0 }, tiers: DEFAULT_TIERS, language: 'zh' as const }
-    expect(depthContext({ ...base, depth: 0, maxDepth: 1 })).toContain('根代理（深度 0），最多允许 1 层')
-    expect(depthContext({ ...base, depth: 0, maxDepth: 0 })).toContain('当前不能委派')
-    expect(depthContext({ ...base, depth: 1, maxDepth: 3 })).toContain('还能再往下派 2 层')
-    expect(depthContext({ ...base, depth: 1, maxDepth: 1 })).toContain('剩余 0')
+    // The lead is told what its own subagents may do, not only a bare level count.
+    expect(depthContext({ ...base, depth: 0, maxDepth: 1 })).toContain('你是主代理（第 0 层），子代理最多 1 层。你派出的子代理不能再往下派。')
+    expect(depthContext({ ...base, depth: 0, maxDepth: 2 })).toContain('子代理最多 2 层。你派出的子代理在第 1 层，还能再往下派；到第 2 层的代理不能再派。')
+    expect(depthContext({ ...base, depth: 0, maxDepth: 0 })).toContain('上限是 0 层，不能委派')
+    expect(depthContext({ ...base, depth: 1, maxDepth: 3 })).toContain('你在第 1 层，子代理最多 3 层，你还能往下派 2 层（你派出的代理在第 2 层）')
+    expect(depthContext({ ...base, depth: 1, maxDepth: 2 })).toContain('你还能往下派 1 层（你派出的代理在第 2 层，它不能再派）')
+    expect(depthContext({ ...base, depth: 1, maxDepth: 1 })).toContain('你在第 1 层，已到上限（1 层），不能再委派')
     expect(depthContext({ ...base, depth: 1, maxDepth: undefined })).toContain('后端管理')
+    const en = { ...base, language: 'en' as const }
+    expect(depthContext({ ...en, depth: 0, maxDepth: 2 })).toContain('subagents go at most 2 levels deep. Your subagents (level 1) can delegate further; agents at level 2 cannot.')
+    expect(depthContext({ ...en, depth: 1, maxDepth: 2 })).toContain('you can delegate 1 more level (your subagents will be at level 2 and cannot delegate further)')
+    expect(depthContext({ ...en, depth: 2, maxDepth: 2 })).toContain('the limit (2). Do not delegate')
   })
 })

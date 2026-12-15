@@ -190,10 +190,10 @@ describe('dsh-swarm on the real rc.1 runtime', () => {
     const childAsm = await s.ctx.systemPrompt.assemble(assembleContextFor(child))
     expect(childAsm.sections.find(x => x.name === 'dsh-swarm:policy')!.text).toContain('子代理须知')
     const depth = childAsm.contexts.find(x => x.name === 'dsh-swarm:depth')!.text
-    expect(depth).toContain('当前 1，上限 2，还能再往下派 1 层')
+    expect(depth).toContain('你在第 1 层，子代理最多 2 层，你还能往下派 1 层（你派出的代理在第 2 层，它不能再派）')
     const { agent: leaf } = await s.ctx.agents.create({ sessionId: brandString<SessionId>('child-d2'), meta: { delegationDepth: 2 } } as never)
     const leafAsm = await s.ctx.systemPrompt.assemble(assembleContextFor(leaf))
-    expect(leafAsm.contexts.find(x => x.name === 'dsh-swarm:depth')!.text).toContain('剩余 0')
+    expect(leafAsm.contexts.find(x => x.name === 'dsh-swarm:depth')!.text).toContain('你在第 2 层，已到上限（2 层），不能再委派')
   })
 
   it('reads maxDepth per call: a depth-1 child may delegate only when the Host setting allows depth 2', async () => {
