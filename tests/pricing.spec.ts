@@ -88,7 +88,8 @@ describe('matching', () => {
       { provider: 'gw', model: 'group/haiku-5.5' },
       { provider: 'gw', model: 'group/deepseek-v4.1-flash' },
     ]), policy).profiles
-    const r = matchProfiles(ps, snapshot().rows, {}, 'litellm', { segment: true })
+    // Same options as the price path in pricing.ts: dated and undated price keys name one model.
+    const r = matchProfiles(ps, snapshot().rows, {}, 'litellm', { segment: true, versionGuard: false })
     expect(r.matches.get('group-opus-5.5')?.model).toBe('claude-opus-5-5')
     expect(r.how.get('group-opus-5.5')).toBe('segment')
     expect(r.matches.get('group-haiku-5.5')?.model).toBe('claude-haiku-5-5')
@@ -129,7 +130,10 @@ describe('matching', () => {
     expect(rep.applied.find(a => a.profile === 'group-fable-5.2')?.model).toBe('claude-fable-5.2')
     expect(by['group-opus-5.5']).toMatchObject({ tier: 'strong', provenance: { tier: 'leaderboard' } })
     expect(by['group-haiku-5.5']!.tier).toBe('cheap')
-    expect(by['group-deepseek-v4.1-flash']!.tier).toBe('cheap')
+    // The board only lists the dated deepseek-v4.1-flash-1017: an undated profile name must not take its row.
+    expect(by['group-deepseek-v4.1-flash']!.provenance.tier).not.toBe('leaderboard')
+    expect(rep.applied.some(a => a.profile === 'group-deepseek-v4.1-flash')).toBe(false)
+    expect(rep.warnings.join('\n')).toContain('只有带日期版本的 deepseek-v4.1-flash-1017')
     expect(rep.applied.every(a => a.how === 'segment')).toBe(true)
   })
 })

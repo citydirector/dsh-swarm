@@ -35,6 +35,7 @@ export interface FetchLike {
         ok: boolean;
         status: number;
         text(): Promise<string>;
+        arrayBuffer?(): Promise<ArrayBuffer>;
     }>;
 }
 export interface AdapterContext {

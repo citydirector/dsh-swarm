@@ -33,6 +33,24 @@ export interface LiveBenchConfig {
     match: 'segment' | 'exact';
     /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
     fillPrice: boolean;
+    /** Profile ids kept on their matched dated row even when the board lists a newer date version. */
+    pinned: string[];
+    timeoutMs: number;
+}
+/** Epoch AI Benchmarking Hub data package (CC BY 4.0): several benchmarks → several strength keys. */
+export interface EpochConfig {
+    enabled: boolean;
+    /** Same semantics as LiveBenchConfig.refresh. */
+    refresh: 'manual' | 'startup';
+    maxAgeDays: number;
+    cacheFile: string;
+    /** profile id → Epoch model names (effort suffix stripped, date version kept). */
+    aliases: Record<string, string[]>;
+    match: 'segment' | 'exact';
+    /** Profile ids kept on their matched dated row even when the board lists a newer date version. */
+    pinned: string[];
+    /** Benchmark name (benchmark_metadata.csv) → strength keys with weights; replaces the built-in mapping. */
+    mapping?: Record<string, Record<string, number>>;
     timeoutMs: number;
 }
 /** Online price catalog (LiteLLM price table), including off-peak windows. */
@@ -116,6 +134,7 @@ export interface Config {
     catalogAutofill: boolean;
     leaderboards: {
         livebench: LiveBenchConfig;
+        epoch: EpochConfig;
     };
     prices: PricesConfig;
     /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */

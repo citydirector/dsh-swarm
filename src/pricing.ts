@@ -346,7 +346,7 @@ export interface OnlinePriceReport { applied: Array<{ profile: string; model: st
 export function applyOnlinePrices(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { segment: boolean; label?: string }): OnlinePriceReport {
   const source = opts.label ?? `${snapshot.source} ${snapshot.release}`
   const targets = profiles.filter(p => p.provenance.price !== 'user')
-  const { matches, how, warnings } = matchProfiles(targets, snapshot.rows.filter(r => r.price), aliases, source, { segment: opts.segment, equivalent: samePrice })
+  const { matches, how, warnings } = matchProfiles(targets, snapshot.rows.filter(r => r.price), aliases, source, { segment: opts.segment, equivalent: samePrice, versionGuard: false })
   const applied: OnlinePriceReport['applied'] = []
   for (const p of targets) {
     const row = matches.get(p.id)

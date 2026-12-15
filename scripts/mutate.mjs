@@ -57,6 +57,15 @@ export const MUTANTS = [
   { id: 'esc-structured-merged', file: 'src/swarm.ts', find: '    this.escalations.add(started.childId, normalizeRequests((result.structured as { escalations?: unknown } | undefined)?.escalations, started.name))', replace: '', spec: 'tests/escalation.spec.ts', rule: 'a structured escalations result is listed in full' },
   { id: 'esc-registered-listed', file: 'src/swarm.ts', find: '    const list = this.escalations.take(started.childId)', replace: '    const list: ReturnType<EscalationBook[\'take\']> = []', spec: 'tests/escalation.spec.ts', rule: 'requests registered with swarm_escalate reach the lead' },
   { id: 'esc-inline-none', file: 'src/escalation.ts', find: '  if (NONE_RE.test(body)) return 0', replace: '', spec: 'tests/escalation.spec.ts', rule: 'an escalation line that says none counts zero' },
+  // Epoch adapter, source order and the date-version guard in matching.
+  { id: 'epoch-best-effort', file: 'src/leaderboard/epoch.ts', find: 'if (prev === undefined || value > prev) best.set(model, value)', replace: 'best.set(model, value)', spec: 'tests/epoch.spec.ts', rule: 'several effort rows of one model keep the best score' },
+  { id: 'epoch-empty-score', file: 'src/leaderboard/epoch.ts', find: "if (!version || cell === undefined || cell.trim() === '') continue", replace: 'if (!version || cell === undefined) continue', spec: 'tests/epoch.spec.ts', rule: 'an empty score cell is dropped, not read as 0' },
+  { id: 'epoch-split-last', file: 'src/leaderboard/epoch.ts', find: "const i = v.lastIndexOf('_')", replace: "const i = v.indexOf('_')", spec: 'tests/epoch.spec.ts', rule: 'Model version splits at the last underscore' },
+  { id: 'zip-crc', file: 'src/leaderboard/epoch.ts', find: 'if (crc32(data) !== crc)', replace: 'if (false)', spec: 'tests/epoch.spec.ts', rule: 'damaged ZIP entries are rejected by CRC' },
+  { id: 'board-order', file: 'src/leaderboard/calibrate.ts', find: "export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch']", replace: "export const LEADERBOARD_ORDER: readonly string[] = ['epoch', 'livebench']", spec: 'tests/epoch.spec.ts', rule: 'Epoch calibrates after LiveBench and wins shared keys' },
+  { id: 'version-ambiguous', file: 'src/leaderboard/calibrate.ts', find: 'return group && group.size >= 2 ? [...group.values()] : undefined', replace: 'return undefined', spec: 'tests/epoch.spec.ts', rule: 'an undated name does not match when the board has several date versions' },
+  { id: 'version-segment-dated', file: 'src/leaderboard/calibrate.ts', find: 'if (guarded && outsideRun(t.tokens, needle).some(x => VERSION_TOKEN.test(x))) { dated.push(t.row.model); continue }', replace: '', spec: 'tests/epoch.spec.ts', rule: 'segment matching never takes a dated row for an undated name' },
+  { id: 'version-newer', file: 'src/leaderboard/calibrate.ts', find: 'if (!pinned.has(profile.id)) {', replace: 'if (false) {', spec: 'tests/epoch.spec.ts', rule: 'a binding older than a listed date version is not applied unless pinned' },
 ]
 
 function runSpec(spec) {

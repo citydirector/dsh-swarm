@@ -111,6 +111,7 @@ export declare class Swarm {
     loadProfiles(options?: {
         refreshLeaderboard?: boolean | 'if-stale';
         refreshPrices?: boolean | 'if-stale';
+        refreshEpoch?: boolean | 'if-stale';
     }): Promise<string[]>;
     /**
      * Startup refresh mode: `startup` always fetches; `manual` fetches when there is no cache yet or it is
@@ -118,6 +119,8 @@ export declare class Swarm {
      * manual refresh.
      */
     startupRefresh(): boolean | 'if-stale';
+    /** Same rule for the Epoch data package. */
+    epochStartupRefresh(): boolean | 'if-stale';
     /** Same rule for the price catalog. */
     priceStartupRefresh(): boolean | 'if-stale';
     start(): void;

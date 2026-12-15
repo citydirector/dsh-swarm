@@ -34,7 +34,9 @@ import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
 import { createWorktree, mergeSerial } from './isolation.ts'
 import type { WorktreeEntry } from './isolation.ts'
-import { ADAPTERS, calibrate, loadSnapshot } from './leaderboard/calibrate.ts'
+import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
+import type { CalibrationSource } from './leaderboard/calibrate.ts'
+import { EPOCH_MAPPING, mappingOption } from './leaderboard/epoch.ts'
 import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
 import type { PriceChange } from './pricing.ts'
 import type { LedgerRow, RunRow, SwarmStatus, TierRow, WarningRow } from './status.ts'
@@ -198,7 +200,7 @@ export class Swarm {
   // ── profiles ────────────────────────────────────────────────────────────
 
   /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
-  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale' } = {}): Promise<string[]> {
+  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const warnings: string[] = [...this.routingWarnings]
     let inputs = this.config.profiles
     if (inputs.length === 0) {
@@ -219,12 +221,19 @@ export class Swarm {
     const pc = this.config.prices?.litellm
     const wantPrices = options.refreshPrices ?? options.refreshLeaderboard
     const lb = this.config.leaderboards.livebench
-    // Both sources start together: offline, each waits up to its own timeout, and in series they would add up.
+    const ep = this.config.leaderboards.epoch
+    // All sources start together: offline, each waits up to its own timeout, and in series they would add up.
     const priceRefresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
     const pricesLoad = pc?.enabled ? loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs }, { url: pc.url }, pc.cacheFile, priceRefresh, { maxAgeDays: pc.maxAgeDays }) : undefined
     const lbRefresh = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' ? 'if-stale' as const : false
     const lbLoad = lb.enabled ? loadSnapshot(ADAPTERS.livebench!, { fetch: this.fetchImpl, timeoutMs: lb.timeoutMs },
       { generation: lb.generation, release: lb.release }, lb.cacheFile, lbRefresh, { maxAgeDays: lb.maxAgeDays }) : undefined
+    // Epoch has its own refresh setting; /swarm-scores refresh passes only refreshLeaderboard and refreshes it too.
+    const wantEpoch = options.refreshEpoch ?? options.refreshLeaderboard
+    const epRefresh = wantEpoch === true ? true : wantEpoch === 'if-stale' ? 'if-stale' as const : false
+    const epMapping = mappingOption(ep?.mapping)
+    const epLoad = ep?.enabled ? loadSnapshot(ADAPTERS.epoch!, { fetch: this.fetchImpl, timeoutMs: ep.timeoutMs },
+      epMapping ? { mapping: epMapping } : {}, ep.cacheFile, epRefresh, { maxAgeDays: ep.maxAgeDays }) : undefined
     if (pc?.enabled) {
       const res = await pricesLoad!
       warnings.push(...res.warnings)
@@ -241,18 +250,35 @@ export class Swarm {
     applyClock(normalized.profiles, this.now(), thresholds)
     const unknownTasks = Object.keys(this.config.effort?.byTask ?? {}).filter(k => !this.taskTypes.some(t => t.id === k))
     if (unknownTasks.length) warnings.push(`effort.byTask 里的任务类型 ${unknownTasks.join(', ')} 不存在，已忽略。`)
+    // Both boards load independently; calibration then runs LiveBench first and Epoch last, so Epoch wins
+    // a strength key both provide (user-written values are never touched).
+    const sources: CalibrationSource[] = []
     if (lb.enabled) {
       const res = await lbLoad!
       warnings.push(...res.warnings)
       // A stale cache that could not be refreshed is worth a warning in the Host log, not just an info line.
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiveBench 缓存已过期且重新拉取失败'}`)
-      if (res.snapshot) {
-        const report = calibrate(normalized.profiles, res.snapshot, lb.aliases, { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact' })
-        warnings.push(...report.warnings)
-        for (const a of report.applied) warnings.push(`LiveBench ${res.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}${a.how === 'segment' ? '；按名字片段唯一匹配，不对请写 leaderboards.livebench.aliases' : ''}）`)
-      }
-    } else if (options.refreshLeaderboard === true) {
+      if (res.snapshot) sources.push({ id: 'livebench', snapshot: res.snapshot, aliases: lb.aliases, opts: { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact', pinned: lb.pinned ?? [], configKey: 'leaderboards.livebench' } })
+    } else if (options.refreshLeaderboard === true && !ep?.enabled) {
       warnings.push('LiveBench 未启用（leaderboards.livebench.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { livebench: { enabled: true } }。')
+    }
+    if (ep?.enabled) {
+      const res = await epLoad!
+      warnings.push(...res.warnings)
+      if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'Epoch 缓存已过期且重新拉取失败'}`)
+      if (res.snapshot) {
+        const skipped = res.snapshot.skipped ?? []
+        if (skipped.length) warnings.push(`Epoch 数据包里 ${skipped.length} 个基准不可用，对应能力键这次不校准：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`)
+        // The configured mapping applies to a cached snapshot too (its rows hold per-benchmark scores).
+        sources.push({ id: 'epoch', snapshot: { ...res.snapshot, mapping: epMapping ?? EPOCH_MAPPING }, aliases: ep.aliases, opts: { fillPrice: false, thresholds, segment: ep.match !== 'exact', pinned: ep.pinned ?? [], configKey: 'leaderboards.epoch' } })
+      }
+    } else if (options.refreshLeaderboard === true && !lb.enabled) {
+      warnings.push('Epoch 未启用（leaderboards.epoch.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { epoch: { enabled: true } }。')
+    }
+    for (const { source, report } of calibrateInOrder(normalized.profiles, sources)) {
+      const label = source.id === 'epoch' ? 'Epoch' : 'LiveBench'
+      warnings.push(...report.warnings)
+      for (const a of report.applied) warnings.push(`${label} ${source.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}${a.how === 'segment' ? `；按名字片段唯一匹配，不对请写 leaderboards.${source.id}.aliases` : ''}）`)
     }
     deriveEffortCosts(normalized.profiles, this.effort)
     // After price sources and LiveBench: earlier these would report gaps that were filled since.
@@ -277,6 +303,11 @@ export class Swarm {
     return this.config.leaderboards.livebench.refresh === 'startup' ? true : 'if-stale'
   }
 
+  /** Same rule for the Epoch data package. */
+  epochStartupRefresh(): boolean | 'if-stale' {
+    return this.config.leaderboards.epoch?.refresh === 'startup' ? true : 'if-stale'
+  }
+
   /** Same rule for the price catalog. */
   priceStartupRefresh(): boolean | 'if-stale' {
     const pc = this.config.prices?.litellm
@@ -285,7 +316,7 @@ export class Swarm {
   }
 
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh() })
+    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh() })
       .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
   }
 

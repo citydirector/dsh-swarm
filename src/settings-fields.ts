@@ -524,11 +524,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: false,
         zh: [
           "LiveBench 能力分",
-          "用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
+          "不再推荐，改用 Epoch。用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
         ],
         en: [
           "LiveBench scores",
-          "Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
+          "Not recommended; use Epoch. Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
         ]
       },
       {
@@ -626,6 +626,65 @@ export const SETTING_GROUPS: SettingGroup[] = [
         en: [
           "LiveBench aliases",
           "Profile id → LiveBench model names, as a JSON object."
+        ]
+      },
+      {
+        path: [
+          "leaderboards",
+          "epoch",
+          "enabled"
+        ],
+        kind: "boolean",
+        default: false,
+        zh: [
+          "Epoch 能力分",
+          "用 Epoch AI 公开数据包（CC BY 4.0）补编码、智能体、数学、推理、看图、知识六项能力分。会联网。"
+        ],
+        en: [
+          "Epoch scores",
+          "Fill coding, agentic, math, reasoning, vision and knowledge from Epoch AI data (CC BY 4.0). Uses the network."
+        ]
+      },
+      {
+        path: [
+          "leaderboards",
+          "epoch",
+          "refresh"
+        ],
+        kind: "enum",
+        default: "manual",
+        options: [
+          "manual",
+          "startup"
+        ],
+        zh: [
+          "Epoch 拉取时机",
+          "manual：没有缓存或缓存过期时拉；startup：每次启动都拉。"
+        ],
+        en: [
+          "When to fetch Epoch",
+          "manual: when missing or stale; startup: on every start."
+        ]
+      },
+      {
+        path: [
+          "leaderboards",
+          "epoch",
+          "match"
+        ],
+        kind: "enum",
+        default: "segment",
+        options: [
+          "segment",
+          "exact"
+        ],
+        zh: [
+          "Epoch 名字匹配",
+          "segment 还接受名字片段唯一最贴近的一行；exact 只认同名。不带日期版本的名字不会对上带日期版本的行。"
+        ],
+        en: [
+          "Epoch name matching",
+          "segment or exact, as for LiveBench; undated names never match dated rows."
         ]
       },
       {
@@ -972,6 +1031,36 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "false": [
       "不用 LiveBench 的价格。",
       "Do not take prices from LiveBench."
+    ]
+  },
+  "leaderboards.epoch.enabled": {
+    "true": [
+      "会联网拉 Epoch AI 数据包，补六项能力分；同一能力键压过 LiveBench 的值，手写值不动。",
+      "Fetches Epoch AI scores; they win over LiveBench on shared keys."
+    ],
+    "false": [
+      "不从 Epoch 取分。",
+      "No Epoch data."
+    ]
+  },
+  "leaderboards.epoch.refresh": {
+    "manual": [
+      "启动时只在没有缓存或缓存过期时拉 Epoch；其余用 /swarm-scores refresh。",
+      "Fetch Epoch on start only when missing or stale."
+    ],
+    "startup": [
+      "每次启动都重新拉一次 Epoch 数据包。",
+      "Fetch Epoch on every start."
+    ]
+  },
+  "leaderboards.epoch.match": {
+    "segment": [
+      "没写别名、又没有完全同名时，接受名字片段唯一命中的那一行（不跨日期版本）。",
+      "Unique segment match allowed, never across date versions."
+    ],
+    "exact": [
+      "只认 Epoch 里完全同名或别名。",
+      "Exact Epoch name or alias only."
     ]
   },
   "catalogAutofill": {

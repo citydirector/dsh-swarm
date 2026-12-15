@@ -12,7 +12,7 @@ export type Speed = 'fast' | 'medium' | 'slow';
  * Strength keys a profile can score 0–5. Open-ended: a task type may name any
  * key; unknown keys fall back to the neutral default.
  */
-export declare const KNOWN_STRENGTHS: readonly ["coding", "agentic", "toolUse", "reasoning", "math", "longContext", "vision", "chinese", "writing", "instruction", "dataAnalysis", "research"];
+export declare const KNOWN_STRENGTHS: readonly ["coding", "agentic", "toolUse", "reasoning", "math", "longContext", "vision", "chinese", "writing", "instruction", "dataAnalysis", "research", "knowledge"];
 export type StrengthKey = typeof KNOWN_STRENGTHS[number] | (string & {});
 /** Where a profile field came from. User-written values always win. */
 export type Provenance = 'user' | 'catalog' | 'leaderboard' | 'online' | 'derived' | 'default';

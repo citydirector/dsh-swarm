@@ -2,7 +2,7 @@
  * Shared leaderboard plumbing: name matching through an alias table (exact
  * normalized names only), percentile scaling to 0–5, calibration that never
  * overwrites user values, a timestamped disk cache with offline fallback, and
- * the adapter registry (LiveBench implemented; others are interface stubs).
+ * the adapter registry (LiveBench and Epoch implemented; others are interface stubs).
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -11,6 +11,7 @@ import { costFromPrice, tierFromPrice } from '../price-tier.ts'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
 import { NotImplementedAdapterError } from './types.ts'
 import { liveBenchAdapter } from './livebench.ts'
+import { epochAdapter } from './epoch.ts'
 import { Ledger } from '../state.ts'
 
 /** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
@@ -46,6 +47,47 @@ export interface MatchOptions {
   segment?: boolean
   /** Several hits that are equivalent (e.g. identical prices) count as one; the shortest name is reported. */
   equivalent?: (a: BoardRow, b: BoardRow) => boolean
+  /**
+   * Date-version guard (default on). Without an alias, a profile name with no version suffix never
+   * takes a row whose base name has several versions on the board, and segment matching never lets
+   * it reach a row that carries a version token. Dated releases of one model are different models.
+   */
+  versionGuard?: boolean
+  /**
+   * With the guard on: profile ids whose matched dated row is kept even when the board lists a newer
+   * date version of the same base (a notice is still given). Others are not calibrated from that row.
+   */
+  pinned?: readonly string[]
+  /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
+  configKey?: string
+}
+
+/** A 4-digit (MMDD), 6-digit or 8-digit (YYYYMMDD) all-numeric token: a date-version suffix. */
+const VERSION_TOKEN = /^(?:\d{4}|\d{6}|\d{8})$/
+
+/**
+ * Split a trailing date-version token off a model name (after dropping the provider prefix):
+ * `deepseek-v4.1-flash-1017` → base `deepseek-v4.1-flash`, version `1017`. Names without one are
+ * returned whole as `base`.
+ */
+export function versionBase(name: string): { base: string; version?: string } {
+  const n = normalizeName(name)
+  const tokens = n.split(/[-._:/]+/).filter(Boolean)
+  const last = tokens[tokens.length - 1]
+  if (tokens.length < 2 || last === undefined || !VERSION_TOKEN.test(last)) return { base: n }
+  return { base: n.slice(0, n.lastIndexOf(last)).replace(/[-._:/]+$/, ''), version: last }
+}
+
+/** Grouping key of a base name, so `deepseek-v4.1-flash` and `deepseek-v4-1-flash` fall together. */
+const baseKey = (name: string): string => nameTokens(versionBase(name).base).join('-')
+
+/** Tokens of `hay` outside the first contiguous run of `needle` (all of `hay` when there is none). */
+function outsideRun(hay: readonly string[], needle: readonly string[]): string[] {
+  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
+    return [...hay.slice(0, i), ...hay.slice(i + needle.length)]
+  }
+  return [...hay]
 }
 
 /**
@@ -69,36 +111,96 @@ function resolve(found: Map<string, BoardRow>, equivalent?: MatchOptions['equiva
 }
 
 export function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts: MatchOptions = {}): MatchResult {
+  const guard = opts.versionGuard ?? true
   const index = new Map<string, BoardRow[]>()
   const full = new Map<string, BoardRow[]>()
+  // base key → distinct versions on the board (normalized name → one shown name); '' = no suffix.
+  const variants = new Map<string, Map<string, string>>()
   for (const row of rows) {
     const key = normalizeName(row.model)
     index.set(key, [...index.get(key) ?? [], row])
     const whole = row.model.trim().toLowerCase()
     full.set(whole, [...full.get(whole) ?? [], row])
+    if (guard) {
+      const group = variants.get(baseKey(row.model)) ?? new Map<string, string>()
+      if (!group.has(key)) group.set(key, row.model)
+      variants.set(baseKey(row.model), group)
+    }
+  }
+  /** Version variants of the row's base when there are two or more, else undefined. */
+  const versionsOf = (row: BoardRow): string[] | undefined => {
+    const group = variants.get(baseKey(row.model))
+    return group && group.size >= 2 ? [...group.values()] : undefined
   }
   const matches = new Map<string, BoardRow>()
   const how = new Map<string, 'exact' | 'alias' | 'segment'>()
   const warnings: string[] = []
   const tokenized = opts.segment ? rows.map(r => ({ row: r, tokens: nameTokens(r.model) })) : []
+  const pinned = new Set(opts.pinned ?? [])
+  const configKey = opts.configKey ?? 'leaderboards.<source>'
+  /**
+   * Record a match unless the row carries a date version and the board already has a newer one of the
+   * same base: providers swap versions behind one API name, so an old binding is not applied silently.
+   */
+  const accept = (profile: Profile, row: BoardRow, kind: 'exact' | 'alias' | 'segment'): void => {
+    const v = guard ? versionBase(row.model).version : undefined
+    if (v !== undefined) {
+      const others = [...variants.get(baseKey(row.model)) ?? []]
+        .map(([key, shown]) => ({ version: versionBase(key).version, shown }))
+        .filter((x): x is { version: string; shown: string } => x.version !== undefined && x.version !== v)
+      const odd = others.filter(x => x.version.length !== v.length)
+      if (odd.length) warnings.push(`${source}：档案 ${profile.id} 绑定的 ${row.model} 与榜上的 ${odd.map(x => x.shown).join('、')} 版本号位数不同，无法比较新旧，照常套用；请人工确认 API 当前对应哪个版本。`)
+      const newest = others.filter(x => x.version.length === v.length && x.version > v).sort((a, b) => a.version.localeCompare(b.version)).at(-1)
+      if (newest) {
+        if (!pinned.has(profile.id)) {
+          warnings.push(`${source}：档案 ${profile.id} 绑定 ${row.model}，榜上已有更新的 ${newest.shown}，这次不套用。如果 API 已换到 ${newest.shown}，请把别名改成 ${newest.shown}；确认仍用 ${row.model} 就在 ${configKey}.pinned 里列出该档案。`)
+          return
+        }
+        warnings.push(`${source}：档案 ${profile.id} 绑定 ${row.model}，榜上已有更新的 ${newest.shown}；该档案在 ${configKey}.pinned 里，照常套用。`)
+      }
+    }
+    matches.set(profile.id, row); how.set(profile.id, kind)
+  }
+  const ambiguousWarning = (profile: Profile, name: string, versions: string[]) =>
+    `${source}：档案 ${profile.id}（${name}）在榜单里有多个版本（${versions.slice(0, 6).join('、')}${versions.length > 6 ? ' 等' : ''}），不同版本的分数不混用，未采用。请在别名表里写准确的名字。`
   for (const profile of profiles) {
     const aliased = Boolean(aliases[profile.id]?.length)
     const names = aliased ? aliases[profile.id]! : [profile.route.model]
+    // The guard applies only to guessed matches of a name that does not state a version itself.
+    const guarded = guard && !aliased && versionBase(names[0]!).version === undefined
     const found = new Map<string, BoardRow>()
     // The full name first: an alias like `deepseek/deepseek-flash` must not collide with `x/deepseek-flash`
     // once the provider prefix is stripped.
     for (const name of names) for (const row of full.get(name.trim().toLowerCase()) ?? []) found.set(row.model, row)
     if (found.size === 0) for (const name of names) for (const row of index.get(normalizeName(name)) ?? []) found.set(row.model, row)
     const exact = resolve(found, opts.equivalent)
-    if (exact && exact !== 'many') { matches.set(profile.id, exact); how.set(profile.id, aliased ? 'alias' : 'exact'); continue }
+    if (exact && exact !== 'many') {
+      const versions = guarded ? versionsOf(exact) : undefined
+      if (versions) { warnings.push(ambiguousWarning(profile, names[0]!, versions)); continue }
+      accept(profile, exact, aliased ? 'alias' : 'exact'); continue
+    }
     if (exact === 'many') { warnings.push(`${source}：档案 ${profile.id} 匹配到多个模型（${[...found.keys()].slice(0, 6).join('、')}），未采用。请在别名表里写准确的名字。`); continue }
     const needle = nameTokens(names[0]!)
+    const dated: string[] = []
     if (opts.segment && !aliased && needle.length >= 2) {
       const seg = new Map<string, BoardRow>()
-      for (const t of tokenized) if (containsRun(t.tokens, needle)) seg.set(t.row.model, t.row)
+      for (const t of tokenized) {
+        if (!containsRun(t.tokens, needle)) continue
+        // An undated profile name never reaches a row whose extra tokens include a date version.
+        if (guarded && outsideRun(t.tokens, needle).some(x => VERSION_TOKEN.test(x))) { dated.push(t.row.model); continue }
+        seg.set(t.row.model, t.row)
+      }
       const picked = resolve(closest(seg, needle), opts.equivalent)
-      if (picked && picked !== 'many') { matches.set(profile.id, picked); how.set(profile.id, 'segment'); continue }
+      if (picked && picked !== 'many') {
+        const versions = guarded ? versionsOf(picked) : undefined
+        if (versions) { warnings.push(ambiguousWarning(profile, names[0]!, versions)); continue }
+        accept(profile, picked, 'segment'); continue
+      }
       if (picked === 'many') { const near = [...closest(seg, needle).keys()]; warnings.push(`${source}：档案 ${profile.id}（${names[0]}）按名字片段匹配到多个同样接近、价格或分数不同的模型（${near.slice(0, 6).join('、')}${near.length > 6 ? ' 等' : ''}），未采用。请在别名表里写准确的名字。`); continue }
+    }
+    if (dated.length) {
+      warnings.push(`${source}：档案 ${profile.id}（${names[0]}）在榜单里没有不带版本的同名模型，只有带日期版本的 ${dated.slice(0, 6).join('、')}${dated.length > 6 ? ' 等' : ''}；不同版本的分数不混用，未采用。确认对应哪个版本后写进别名表。`)
+      continue
     }
     const head = normalizeName(names[0]!).split('-').slice(0, 2).join('-')
     const hints = [...new Set([
@@ -135,8 +237,10 @@ export interface CalibrationReport {
 }
 
 /** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
-export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean }): CalibrationReport {
-  const { matches, how, warnings } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, { segment: opts.segment ?? false })
+export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean; pinned?: readonly string[]; configKey?: string }): CalibrationReport {
+  const { matches, how, warnings } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, {
+    segment: opts.segment ?? false, pinned: opts.pinned ?? [], configKey: opts.configKey ?? `leaderboards.${snapshot.source}`,
+  })
   const scaled = percentileScale(snapshot.rows)
   const applied: CalibrationReport['applied'] = []
   for (const profile of profiles) {
@@ -170,6 +274,26 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
     applied.push({ profile: profile.id, model: row.model, keys, how: how.get(profile.id) ?? 'exact' })
   }
   return { applied, warnings }
+}
+
+/**
+ * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
+ * wrote for the same key (never user-written ones), so the last listed wins.
+ */
+export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch']
+
+export interface CalibrationSource {
+  id: string
+  snapshot: BoardSnapshot
+  aliases: Record<string, string[]>
+  opts: Parameters<typeof calibrate>[3]
+}
+
+/** Calibrate from several sources in LEADERBOARD_ORDER (unknown ids last, in the given order). */
+export function calibrateInOrder(profiles: Profile[], sources: readonly CalibrationSource[]): Array<{ source: CalibrationSource; report: CalibrationReport }> {
+  const rank = (id: string) => { const i = LEADERBOARD_ORDER.indexOf(id); return i < 0 ? LEADERBOARD_ORDER.length : i }
+  return sources.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s.id) - rank(b.s.id) || a.i - b.i)
+    .map(({ s }) => ({ source: s, report: calibrate(profiles, s.snapshot, s.aliases, s.opts) }))
 }
 
 export interface CachedSnapshot { savedAt: string; snapshot: BoardSnapshot }
@@ -249,9 +373,10 @@ function stub(id: string, title: string, homepage: string): LeaderboardAdapter {
   return { id, title, homepage, license: 'unknown — check before use', implemented: false, fetchSnapshot: () => Promise.reject(new NotImplementedAdapterError(id)) }
 }
 
-/** Adapter registry. Only LiveBench is implemented. */
+/** Adapter registry. LiveBench and Epoch are implemented. */
 export const ADAPTERS: Record<string, LeaderboardAdapter> = {
   livebench: liveBenchAdapter,
+  epoch: epochAdapter,
   'aider-polyglot': stub('aider-polyglot', 'Aider polyglot', 'https://aider.chat/docs/leaderboards/'),
   lmarena: stub('lmarena', 'LMArena', 'https://lmarena.ai/leaderboard'),
   'swe-bench': stub('swe-bench', 'SWE-bench', 'https://www.swebench.com/'),

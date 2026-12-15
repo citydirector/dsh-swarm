@@ -18,7 +18,29 @@ export interface MatchOptions {
     segment?: boolean;
     /** Several hits that are equivalent (e.g. identical prices) count as one; the shortest name is reported. */
     equivalent?: (a: BoardRow, b: BoardRow) => boolean;
+    /**
+     * Date-version guard (default on). Without an alias, a profile name with no version suffix never
+     * takes a row whose base name has several versions on the board, and segment matching never lets
+     * it reach a row that carries a version token. Dated releases of one model are different models.
+     */
+    versionGuard?: boolean;
+    /**
+     * With the guard on: profile ids whose matched dated row is kept even when the board lists a newer
+     * date version of the same base (a notice is still given). Others are not calibrated from that row.
+     */
+    pinned?: readonly string[];
+    /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
+    configKey?: string;
 }
+/**
+ * Split a trailing date-version token off a model name (after dropping the provider prefix):
+ * `deepseek-v4.1-flash-1017` → base `deepseek-v4.1-flash`, version `1017`. Names without one are
+ * returned whole as `base`.
+ */
+export declare function versionBase(name: string): {
+    base: string;
+    version?: string;
+};
 export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts?: MatchOptions): MatchResult;
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
 export declare function percentileScale(rows: readonly BoardRow[]): Map<string, Record<string, number>>;
@@ -39,7 +61,25 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
         strong: number;
     };
     segment?: boolean;
+    pinned?: readonly string[];
+    configKey?: string;
 }): CalibrationReport;
+/**
+ * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
+ * wrote for the same key (never user-written ones), so the last listed wins.
+ */
+export declare const LEADERBOARD_ORDER: readonly string[];
+export interface CalibrationSource {
+    id: string;
+    snapshot: BoardSnapshot;
+    aliases: Record<string, string[]>;
+    opts: Parameters<typeof calibrate>[3];
+}
+/** Calibrate from several sources in LEADERBOARD_ORDER (unknown ids last, in the given order). */
+export declare function calibrateInOrder(profiles: Profile[], sources: readonly CalibrationSource[]): Array<{
+    source: CalibrationSource;
+    report: CalibrationReport;
+}>;
 export interface CachedSnapshot {
     savedAt: string;
     snapshot: BoardSnapshot;
@@ -69,5 +109,5 @@ export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCo
     maxAgeDays?: number;
     now?: number;
 }): Promise<LoadSnapshotResult>;
-/** Adapter registry. Only LiveBench is implemented. */
+/** Adapter registry. LiveBench and Epoch are implemented. */
 export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

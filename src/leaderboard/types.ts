@@ -32,7 +32,7 @@ export interface BoardSnapshot {
 }
 
 export interface FetchLike {
-  (url: string, init?: { signal?: AbortSignal }): Promise<{ ok: boolean; status: number; text(): Promise<string> }>
+  (url: string, init?: { signal?: AbortSignal }): Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>
 }
 
 export interface AdapterContext {

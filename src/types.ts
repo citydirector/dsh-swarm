@@ -17,7 +17,7 @@ export type Speed = 'fast' | 'medium' | 'slow'
  */
 export const KNOWN_STRENGTHS = [
   'coding', 'agentic', 'toolUse', 'reasoning', 'math', 'longContext', 'vision',
-  'chinese', 'writing', 'instruction', 'dataAnalysis', 'research',
+  'chinese', 'writing', 'instruction', 'dataAnalysis', 'research', 'knowledge',
 ] as const
 export type StrengthKey = typeof KNOWN_STRENGTHS[number] | (string & {})
 

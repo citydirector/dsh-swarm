@@ -690,11 +690,11 @@ window.__ModuleLoader__.load({
               default: false,
               zh: [
                 "LiveBench 能力分",
-                "用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
+                "不再推荐，改用 Epoch。用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
               ],
               en: [
                 "LiveBench scores",
-                "Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
+                "Not recommended; use Epoch. Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
               ]
             },
             {
@@ -792,6 +792,65 @@ window.__ModuleLoader__.load({
               en: [
                 "LiveBench aliases",
                 "Profile id → LiveBench model names, as a JSON object."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "epoch",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "Epoch 能力分",
+                "用 Epoch AI 公开数据包（CC BY 4.0）补编码、智能体、数学、推理、看图、知识六项能力分。会联网。"
+              ],
+              en: [
+                "Epoch scores",
+                "Fill coding, agentic, math, reasoning, vision and knowledge from Epoch AI data (CC BY 4.0). Uses the network."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "epoch",
+                "refresh"
+              ],
+              kind: "enum",
+              default: "manual",
+              options: [
+                "manual",
+                "startup"
+              ],
+              zh: [
+                "Epoch 拉取时机",
+                "manual：没有缓存或缓存过期时拉；startup：每次启动都拉。"
+              ],
+              en: [
+                "When to fetch Epoch",
+                "manual: when missing or stale; startup: on every start."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "epoch",
+                "match"
+              ],
+              kind: "enum",
+              default: "segment",
+              options: [
+                "segment",
+                "exact"
+              ],
+              zh: [
+                "Epoch 名字匹配",
+                "segment 还接受名字片段唯一最贴近的一行；exact 只认同名。不带日期版本的名字不会对上带日期版本的行。"
+              ],
+              en: [
+                "Epoch name matching",
+                "segment or exact, as for LiveBench; undated names never match dated rows."
               ]
             },
             {
@@ -1131,6 +1190,36 @@ window.__ModuleLoader__.load({
           "false": [
             "不用 LiveBench 的价格。",
             "Do not take prices from LiveBench."
+          ]
+        },
+        "leaderboards.epoch.enabled": {
+          "true": [
+            "会联网拉 Epoch AI 数据包，补六项能力分；同一能力键压过 LiveBench 的值，手写值不动。",
+            "Fetches Epoch AI scores; they win over LiveBench on shared keys."
+          ],
+          "false": [
+            "不从 Epoch 取分。",
+            "No Epoch data."
+          ]
+        },
+        "leaderboards.epoch.refresh": {
+          "manual": [
+            "启动时只在没有缓存或缓存过期时拉 Epoch；其余用 /swarm-scores refresh。",
+            "Fetch Epoch on start only when missing or stale."
+          ],
+          "startup": [
+            "每次启动都重新拉一次 Epoch 数据包。",
+            "Fetch Epoch on every start."
+          ]
+        },
+        "leaderboards.epoch.match": {
+          "segment": [
+            "没写别名、又没有完全同名时，接受名字片段唯一命中的那一行（不跨日期版本）。",
+            "Unique segment match allowed, never across date versions."
+          ],
+          "exact": [
+            "只认 Epoch 里完全同名或别名。",
+            "Exact Epoch name or alias only."
           ]
         },
         "catalogAutofill": {
@@ -2137,6 +2226,7 @@ window.__ModuleLoader__.load({
         "leaderboards.livebench.enabled": {
           zh: [
             ["作用", [
+              "不再推荐：LiveBench 的排名已不可靠，能力分改用 Epoch（leaderboards.epoch）。",
               "从 LiveBench 榜单拉分数，按类别换算成 0–5 的能力分写进匹配到的档案，选路时用来在同一档里挑更合适的模型。"
             ]],
             ["取值", [
@@ -2148,12 +2238,12 @@ window.__ModuleLoader__.load({
               "还可补价格（见 leaderboards.livebench.fillPrice「用 LiveBench 补价格」）。"
             ]],
             ["建议", [
-              "默认关闭。",
-              "档案没写能力分、想让选路有依据时再开。"
+              "默认关闭，建议保持关闭，改开 leaderboards.epoch。"
             ]]
           ],
           en: [
             ["What it does", [
+              "No longer recommended: LiveBench rankings are no longer reliable; use Epoch (leaderboards.epoch) for strengths.",
               "Fetches LiveBench scores, converts them to 0–5 strengths per category and writes them into matched profiles; routing uses them to pick the better model within a tier."
             ]],
             ["Values", [
@@ -2165,8 +2255,7 @@ window.__ModuleLoader__.load({
               "It can also fill prices (see leaderboards.livebench.fillPrice, “Price from LiveBench”)."
             ]],
             ["Advice", [
-              "Off by default.",
-              "Turn it on when profiles have no strengths and you want routing to rest on data."
+              "Off by default; keep it off and enable leaderboards.epoch instead."
             ]]
           ]
         },
@@ -2332,6 +2421,140 @@ window.__ModuleLoader__.load({
             ]]
           ]
         },
+        "leaderboards.epoch.enabled": {
+          zh: [
+            ["作用", [
+              "从 Epoch AI 公开数据包（epoch.ai/data/benchmark_data.zip）读五个基准的分数，按榜内百分位换算成 0–5 的能力分，写进匹配到的档案。",
+              ["基准与能力键", [
+                "MirrorCode → coding（编码）、agentic（智能体）",
+                "FrontierMath Tiers 1–3 v2 → math（数学）",
+                "ARC-AGI-2 → reasoning（推理）",
+                "Furniture Assembly → vision（看图）",
+                "SimpleQA Verified → knowledge（知识）"
+              ]],
+              "同一模型的多个思考强度取最高分；不同日期版本是不同的模型，分数不混用。"
+            ]],
+            ["取值", [
+              "开：联网拉取；缓存超过 maxAgeDays（默认 7 天）视为过期。",
+              "关：不从 Epoch 取分。"
+            ]],
+            ["没有来源的能力键", [
+              "toolUse、longContext、chinese、writing、instruction、dataAnalysis、research 没有对应基准，Epoch 不写这些键。"
+            ]],
+            ["授权", [
+              "数据按 CC BY 4.0 发布，使用时须署名：Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks。"
+            ]],
+            ["关联", [
+              "手写的能力分不会被覆盖。",
+              "与 LiveBench 同时启用时先套 LiveBench、后套 Epoch，同一能力键以 Epoch 为准。",
+              "别名绑定的日期版本在榜上已有更新版本时，不套用并提醒；确认仍用旧版本就写进 leaderboards.epoch.pinned。"
+            ]],
+            ["建议", [
+              "默认关闭。",
+              "想让选路按能力分挑模型时开启，出现版本或匹配提醒时补别名。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "Reads five benchmarks from the Epoch AI data package (epoch.ai/data/benchmark_data.zip), converts them to 0–5 strengths by in-board percentile and writes them into matched profiles.",
+              ["Benchmarks and keys", [
+                "MirrorCode → coding, agentic",
+                "FrontierMath Tiers 1–3 v2 → math",
+                "ARC-AGI-2 → reasoning",
+                "Furniture Assembly → vision",
+                "SimpleQA Verified → knowledge"
+              ]],
+              "Several effort levels of one model count as their best score; different date versions are different models and never share scores."
+            ]],
+            ["Values", [
+              "On: uses the network; a cache older than maxAgeDays (default 7) counts as stale.",
+              "Off: no Epoch data."
+            ]],
+            ["Keys without a source", [
+              "toolUse, longContext, chinese, writing, instruction, dataAnalysis and research have no benchmark here; Epoch does not write them."
+            ]],
+            ["License", [
+              "Published under CC BY 4.0; credit: Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks."
+            ]],
+            ["Related", [
+              "Handwritten strengths are never overwritten.",
+              "With LiveBench also on, LiveBench applies first and Epoch last, so Epoch wins shared keys.",
+              "When the board lists a newer date version than the one an alias binds, that row is not applied and a warning says so; list the profile in leaderboards.epoch.pinned to keep the old version."
+            ]],
+            ["Advice", [
+              "Off by default.",
+              "Turn it on when routing should rest on strengths; add aliases when a version or matching warning appears."
+            ]]
+          ]
+        },
+        "leaderboards.epoch.refresh": {
+          zh: [
+            ["作用", [
+              "什么时候联网更新 Epoch 数据包。"
+            ]],
+            ["取值", [
+              "缺失或过期时拉（manual）：启动时只在没有缓存或缓存过期时拉，其余用 /swarm-scores refresh。",
+              "每次启动都拉（startup）：每次启动都拉（约 2.4 MB）。"
+            ]],
+            ["关联", [
+              "仅在 Epoch 启用时有效；/swarm-scores refresh 总会重新拉。"
+            ]],
+            ["建议", [
+              "一般保持 manual。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "When to update the Epoch data package over the network."
+            ]],
+            ["Values", [
+              "When missing or stale (manual): on start only if there is no cache or it is stale, otherwise via /swarm-scores refresh.",
+              "Every start (startup): on every start (about 2.4 MB)."
+            ]],
+            ["Related", [
+              "Only matters when Epoch is enabled; /swarm-scores refresh always re-fetches."
+            ]],
+            ["Advice", [
+              "Keep manual."
+            ]]
+          ]
+        },
+        "leaderboards.epoch.match": {
+          zh: [
+            ["作用", [
+              "档案没写别名、Epoch 里又没有同名模型时怎么找。"
+            ]],
+            ["取值", [
+              "允许片段匹配（segment）：接受名字片段唯一命中的一行。",
+              "只认同名（exact）：只认同名或别名。"
+            ]],
+            ["版本守卫", [
+              "不带日期版本的档案名（如 deepseek-v4.1-flash）不会对上带日期版本的行（如 deepseek-v4.1-flash-1017）。",
+              "榜上同一基名有多个版本时，不靠名字猜，提示写别名。"
+            ]],
+            ["建议", [
+              "默认 segment。",
+              "出现匹配或版本提醒时，在 leaderboards.epoch.aliases 里写准确的名字（去掉 _思考强度，保留日期版本）。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "How to look up a profile that has no alias and no same-name model in the Epoch data."
+            ]],
+            ["Values", [
+              "Allow partial match (segment): accept the one row whose name segment matches uniquely.",
+              "Exact name only (exact): same name or alias only."
+            ]],
+            ["Version guard", [
+              "An undated profile name (e.g. deepseek-v4.1-flash) never matches a dated row (e.g. deepseek-v4.1-flash-1017).",
+              "When the board has several versions of one base name, nothing is guessed; add an alias."
+            ]],
+            ["Advice", [
+              "Default segment.",
+              "On a matching or version warning, write the exact name in leaderboards.epoch.aliases (effort suffix dropped, date version kept)."
+            ]]
+          ]
+        },
         "catalogAutofill": {
           zh: [
             ["作用", [
@@ -2494,7 +2717,9 @@ window.__ModuleLoader__.load({
         "prices.litellm.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
         "leaderboards.livebench.refresh": { manual: ["缺失或过期时拉", "When missing or stale"], startup: ["每次启动都拉", "Every start"] },
         "leaderboards.livebench.generation": { v2: ["v2（当前版）", "v2 (current)"], v1: ["v1（已冻结）", "v1 (frozen)"] },
-        "leaderboards.livebench.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] }
+        "leaderboards.livebench.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
+        "leaderboards.epoch.refresh": { manual: ["缺失或过期时拉", "When missing or stale"], startup: ["每次启动都拉", "Every start"] },
+        "leaderboards.epoch.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] }
       };
     
       // client-src/settings-model.ts
