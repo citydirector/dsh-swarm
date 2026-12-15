@@ -42,6 +42,12 @@ export const MUTANTS = [
   { id: 'log-inherited', file: 'src/usage.ts', find: 'own = (seq: number) => seq >= inherited', replace: 'own = (seq: number) => seq >= 0', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a log read by id skips the fork-inherited prefix' },
   { id: 'log-cursor', file: 'src/usage.ts', find: 'events = log.events.filter(e => typeof e.seq !== \'number\' || e.seq >= from)', replace: 'events = log.events', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a log read by id resumes at the cursor and never recounts' },
   { id: 'warn-once', file: 'src/usage.ts', find: '&& !c.warned) {', replace: ') {', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'an unreadable child is reported once, not on every fold' },
+  // Escalation relay.
+  { id: 'esc-notice', file: 'src/swarm.ts', find: 'if (count > 0) this.notify(started.parent, escalationNotice(', replace: 'if (count < 0) this.notify(started.parent, escalationNotice(', spec: 'tests/escalation.spec.ts', rule: 'a report with escalation requests makes swarm tell the parent' },
+  { id: 'esc-switch', file: 'src/swarm.ts', find: 'if (this.config.escalation?.relay !== false) {', replace: 'if (true) {', spec: 'tests/escalation.spec.ts', rule: 'escalation.relay=false turns the notice off' },
+  { id: 'esc-stop-at-heading', file: 'src/escalation.ts', find: '    if (NEXT_HEADING_RE.test(line)) break', replace: '    if (false) break', spec: 'tests/escalation.spec.ts', rule: 'only items under the escalation heading are counted' },
+  { id: 'esc-structured-first', file: 'src/escalation.ts', find: '  if (Array.isArray(list)) return list.length', replace: '  if (false) return list.length', spec: 'tests/escalation.spec.ts', rule: 'a structured escalations list wins over the text' },
+  { id: 'esc-batch-rule', file: 'src/escalation.ts', find: '一次提完：相关的操作合并成一条，别一步一申请。', replace: '', spec: 'tests/escalation.spec.ts', rule: 'children are told to batch escalation requests' },
 ]
 
 function runSpec(spec) {

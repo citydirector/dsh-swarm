@@ -6,6 +6,7 @@
 import type { Profile, TaskType, Tier, TierSpec } from './types.ts'
 import type { EffortPolicy } from './effort.ts'
 import { defaultEffort, factorFor, mapEffort, offeredEfforts } from './effort.ts'
+import { childEscalationPolicy, leadEscalationPolicy } from './escalation.ts'
 
 export interface PolicyInput {
   toolName: string
@@ -19,6 +20,8 @@ export interface PolicyInput {
   effort?: EffortPolicy
   /** nativeSubagent=takeover: native subagent calls are denied, so the policy says not to use them. */
   nativeTakeover?: boolean
+  /** escalation.relay: children batch escalation requests into their report; the lead handles them. */
+  escalation?: boolean
 }
 
 const TIER_ANALOGY_ZH: Record<Tier, string> = {
@@ -110,6 +113,7 @@ export function rootPolicy(input: PolicyInput): string {
     '只有 reason 里说清原因时，才用 profile 指定下面某个档案：',
     ...input.profiles.map(p => profileLine(p, input.effort)),
     ...input.isolation ? [`改代码的任务可以传 isolation=worktree：子代理在独立 git worktree 里工作；全部完成并验收后，用 swarm_merge 串行合并，冲突会返回清单。`] : [],
+    ...input.escalation ? [leadEscalationPolicy('zh')] : [],
   ].join('\n')
 }
 
@@ -129,12 +133,13 @@ function rootPolicyEn(input: PolicyInput): string {
     ...input.effort ? [`Reasoning effort: pass reasoning_effort (${offeredEfforts(input.profiles).join(' / ') || 'per profile'}) or omit it for the task-type × difficulty default. Effective cost = profile cost × effort factor; a cheap model at high effort can cost like a standard one. Cheap + high suits narrow, checkable, many-step work; expensive + low suits knowledge- and judgment-heavy work without long reasoning. strong at ${input.effort.highThreshold}+ needs a reason of ${input.effort.minStrongHighReasonChars}+ characters; at most ${input.effort.highConcurrency || 'unlimited'} high-effort children run at once (effort is lowered first).`] : [],
     'Pin a profile only with a stated reason:',
     ...input.profiles.map(p => profileLine(p, input.effort)),
+    ...input.escalation ? [leadEscalationPolicy('en')] : [],
   ].join('\n')
 }
 
-export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'swarm_delegate', nativeTakeover = false): string {
+export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'swarm_delegate', nativeTakeover = false, escalation = false): string {
   if (language === 'en') {
-    return `## Subagent (dsh-swarm)\nYou are a subagent at level ${depth}. Do the assigned task only; your final answer is your report: conclusion, evidence locations, open points. Do not ask the user; take sensible defaults and state them. If you delegate, you may set reasoning_effort within the range stated in the depth note.${nativeTakeover ? ` Delegate only with \`${toolName}\`; native \`subagent\` calls are denied.` : ''}`
+    return `## Subagent (dsh-swarm)\nYou are a subagent at level ${depth}. Do the assigned task only; your final answer is your report: conclusion, evidence locations, open points. Do not ask the user; take sensible defaults and state them. If you delegate, you may set reasoning_effort within the range stated in the depth note.${nativeTakeover ? ` Delegate only with \`${toolName}\`; native \`subagent\` calls are denied.` : ''}${escalation ? `\n${childEscalationPolicy('en')}` : ''}`
   }
   return [
     '## 子代理须知（dsh-swarm）',
@@ -142,6 +147,7 @@ export function childPolicy(depth: number, language: 'zh' | 'en', toolName = 'sw
     '不要向用户提问；缺信息就按合理默认做，在报告里写明假设。',
     `如果再往下派，\`${toolName}\` 同样填 task_type、difficulty、reason，可选 reasoning_effort（思考强度）；可用范围见「委派深度」里的说明，超出上限会被压到上限。检索、机械改动用 low 就够。`,
     ...nativeTakeover ? [`只能用 \`${toolName}\` 往下派；原生 \`subagent\` 工具已被插件接管，调用会被拒绝。`] : [],
+    ...escalation ? [childEscalationPolicy('zh')] : [],
   ].join('\n')
 }
 

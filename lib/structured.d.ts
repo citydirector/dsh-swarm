@@ -43,6 +43,33 @@ export declare const RESULT_SCHEMA: {
             };
             readonly description: "未验证或未确认的事项。";
         };
+        readonly escalations: {
+            readonly type: "array";
+            readonly description: "提权申请：被拒绝、需要上级用更高权限执行的操作，一次列全，相关的合并成一条。没有就省略。";
+            readonly items: {
+                readonly type: "object";
+                readonly additionalProperties: false;
+                readonly required: readonly ["action", "why"];
+                readonly properties: {
+                    readonly action: {
+                        readonly type: "string";
+                        readonly description: "确切的命令或路径。";
+                    };
+                    readonly why: {
+                        readonly type: "string";
+                        readonly description: "为什么需要。";
+                    };
+                    readonly changes: {
+                        readonly type: "string";
+                        readonly description: "会改动什么。";
+                    };
+                    readonly access: {
+                        readonly type: "string";
+                        readonly description: "需要的权限，如工作区外写入、danger-full-access、联网。";
+                    };
+                };
+            };
+        };
         readonly next: {
             readonly type: "string";
             readonly description: "可选：建议的下一步。";

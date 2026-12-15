@@ -46,6 +46,7 @@ import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTota
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts'
 import type { UsageStatus } from './status.ts'
 import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
+import { countEscalations, escalationNotice } from './escalation.ts'
 
 export interface DelegateArgs {
   description: string
@@ -648,12 +649,13 @@ export class Swarm {
     if (!agent || !this.config.enabled) return ''
     const depth = depthOf(agent)
     const nativeTakeover = this.config.nativeSubagent === 'takeover'
-    if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover)
+    const escalation = this.config.escalation?.relay !== false
+    if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover, escalation)
     if (!this.config.rootPolicy) return ''
     return rootPolicy({
       toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.profilesFor(this.rootId(agent)),
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
-      effort: this.effort, nativeTakeover,
+      effort: this.effort, nativeTakeover, escalation,
     })
   }
 
@@ -897,6 +899,10 @@ export class Swarm {
     this.tracker.end(started.root, started.childId)
     void this.endUsage(started.childId)
     this.patchRun(started.root, started.childId, { state: 'ended', endedAt: Date.now(), stopReason: result.stopReason })
+    if (this.config.escalation?.relay !== false) {
+      const count = countEscalations(textOf(result), result.structured)
+      if (count > 0) this.notify(started.parent, escalationNotice(started.name, count, depthOf(started.parent) === 0, this.config.language), false)
+    }
     const failureText = `${result.diagnostic ?? ''}\n${textOf(result)}`
     const failed = started.profile
     if (result.stopReason === 'error' && failed && isProviderFailure(failureText)) {

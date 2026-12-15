@@ -124,6 +124,9 @@ export interface Config {
     result: {
         structured: boolean;
     };
+    escalation: {
+        relay: boolean;
+    };
     /** Reply language of injected prompt text. */
     language: 'zh' | 'en';
 }
