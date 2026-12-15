@@ -129,6 +129,14 @@ export interface SessionLike {
     readEvents(fromSeq?: number): Promise<readonly EventLike[]>;
     isOwnSeq?(seq: number): boolean;
 }
+/**
+ * A complete child log read by id (the Host's `ctx.sessionQuery.readSession`, live first, else persisted).
+ * Events below `inheritedEventCount` are a fork-inherited prefix.
+ */
+export interface SessionLog {
+    inheritedEventCount: number;
+    events: readonly EventLike[];
+}
 export interface ChildUsage {
     id: string;
     name: string;
@@ -146,6 +154,12 @@ export interface UsageBookOptions {
     store: UsageStore;
     /** Child session lookup; undefined = not (yet) available. */
     sessionOf(childId: string): SessionLike | undefined;
+    /**
+     * Fallback read of a child's complete log by id, used when the live Session is missing or fails. The Host
+     * settles an activation only after the child Agent left the registry, so the final fold needs this path.
+     */
+    readLog?(childId: string): Promise<SessionLog | undefined>;
+    warn?(message: string): void;
 }
 export declare class UsageBook {
     private readonly options;
@@ -173,6 +187,7 @@ export declare class UsageBook {
     fold(id: string): Promise<boolean>;
     private foldOnce;
     private safeSession;
+    private warn;
     /** Fold every followed child of one root (awaited before routing). */
     refresh(root: string): Promise<boolean>;
     /**

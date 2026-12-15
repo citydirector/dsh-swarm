@@ -12,7 +12,7 @@ import { StatusPublisher } from './panel.ts';
 import type { Appender } from './panel.ts';
 import type { FetchLike } from './leaderboard/types.ts';
 import { UsageBook } from './usage.ts';
-import type { HitChoice, SessionLike } from './usage.ts';
+import type { HitChoice, SessionLike, SessionLog } from './usage.ts';
 import type { UsageStatus } from './status.ts';
 export interface DelegateArgs {
     description: string;
@@ -100,6 +100,7 @@ export declare class Swarm {
         appender?: Appender;
         now?: () => number;
         sessionOf?: (childId: string) => SessionLike | undefined;
+        readLog?: (childId: string) => Promise<SessionLog | undefined>;
     });
     /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
     loadProfiles(options?: {

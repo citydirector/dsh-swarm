@@ -20,7 +20,7 @@ import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
 import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
-import type { SessionLike } from './usage.ts'
+import type { SessionLike, SessionLog } from './usage.ts'
 import type { Profile } from './types.ts'
 
 // The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
@@ -40,7 +40,7 @@ export { PROJECTION_KEY, STATUS_RECORD, applyStatusEvent, formatStatus, isSwarmS
 export type { SwarmStatus, RunRow, RunState, TierRow, LedgerRow, WarningRow } from './status.ts'
 export { StatusPublisher } from './panel.ts'
 export { UsageBook, UsageStore, HitWindow, chooseHitRatio, foldUsage, hitRatio, priceRoutes, spend, streamUsage, validUsage } from './usage.ts'
-export type { HitChoice, HitSource, UsageTotals, SessionLike } from './usage.ts'
+export type { HitChoice, HitSource, UsageTotals, SessionLike, SessionLog } from './usage.ts'
 export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 export type { UsageRow, UsageStatus } from './status.ts'
 
@@ -132,7 +132,7 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
   } as unknown as ToolDefinition
 }
 
-export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined } = {}): Swarm | undefined {
+export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}): Swarm | undefined {
   const config = plainConfig(input)
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
   // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,

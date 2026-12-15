@@ -229,6 +229,62 @@ describe('UsageBook', () => {
   })
 })
 
+describe('UsageBook log fallback (child Agent already left the registry)', () => {
+  const setup = (live: Map<string, SessionLike>, readLog: (id: string) => Promise<{ inheritedEventCount: number; events: readonly EventLike[] } | undefined>) => {
+    const store = new UsageStore('')
+    const warnings: string[] = []
+    const book = new UsageBook({ windowCalls: 50, store, profileOf: r => (r === 'v/m' ? 'lite' : undefined), sessionOf: id => live.get(id), readLog, warn: m => warnings.push(m) })
+    return { store, book, warnings }
+  }
+
+  it('end() with no live session reads the log by id, counts it once and skips the inherited prefix', async () => {
+    const log = new FakeSession().push(msg({ inputTokens: 999, outputTokens: 9 }), msg({ inputTokens: 4, outputTokens: 2, cacheReadTokens: 36 }), msg({ inputTokens: 6, outputTokens: 1 }))
+    const reads: string[] = []
+    const { store, book, warnings } = setup(new Map(), async id => { reads.push(id); return { inheritedEventCount: 1, events: log.events } })
+    book.track('root', 'c1', { name: 'one', profileId: 'lite' })
+    expect(await book.end('c1')).toBe(true)
+    const row = book.children('root')[0]!
+    expect([row.ended, row.unknown, store.get('lite')!.calls, store.get('lite')!.inputTokens, store.get('lite')!.cacheReadTokens]).toEqual([true, false, 2, 10, 36])
+    expect([reads, warnings]).toEqual([['c1'], []])
+  })
+
+  it('a live session that folded earlier and then fails hands over at the cursor: only new events count', async () => {
+    const s = new FakeSession().push(msg({ inputTokens: 1, outputTokens: 1 }), msg({ inputTokens: 2, outputTokens: 1 }))
+    const live = new Map<string, SessionLike>([['c1', s]])
+    const { store, book, warnings } = setup(live, async () => ({ inheritedEventCount: 0, events: s.events }))
+    book.track('root', 'c1', { name: 'one', profileId: 'lite' })
+    await book.refresh('root')
+    expect(store.get('lite')!.calls).toBe(2)
+    s.push(msg({ inputTokens: 3, outputTokens: 1 }))
+    s.readEvents = async () => { throw new Error('session detached') }
+    expect(await book.end('c1')).toBe(true)
+    expect([store.get('lite')!.calls, store.get('lite')!.inputTokens]).toEqual([3, 6])
+    expect(warnings).toEqual([])
+  })
+
+  it('neither source readable: counted as unknown, one warning per child even across folds', async () => {
+    const live = new Map<string, SessionLike>([['c1', { readEvents: async () => { throw new Error('closed') } }]])
+    const { store, book, warnings } = setup(live, async () => { throw new Error('SESSION_QUERY_SESSION_NOT_FOUND') })
+    book.track('root', 'c1', { name: 'one', profileId: 'lite' })
+    expect(await book.refresh('root')).toBe(false)
+    expect(await book.end('c1')).toBe(false)
+    expect([book.children('root')[0]!.unknown, store.get('lite')]).toEqual([true, undefined])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('c1')
+    expect(warnings[0]).toContain('closed')
+    expect(warnings[0]).toContain('SESSION_QUERY_SESSION_NOT_FOUND')
+  })
+
+  it('no fallback configured and no live session: unknown without a warning (external backend)', async () => {
+    const store = new UsageStore('')
+    const warnings: string[] = []
+    const book = new UsageBook({ windowCalls: 50, store, profileOf: () => 'lite', sessionOf: () => undefined, warn: m => warnings.push(m) })
+    book.track('root', 'ext', { name: 'ext' })
+    expect(await book.end('ext')).toBe(false)
+    expect([book.children('root')[0]!.unknown, warnings]).toEqual([true, []])
+  })
+})
+
 describe('UsageStore', () => {
   const dir = () => mkdtempSync(join(tmpdir(), 'swarm-usage-'))
   const t = (calls: number) => ({ calls, inputTokens: calls * 10, cacheReadTokens: calls * 90, cacheWriteTokens: 0, outputTokens: calls, reasoningTokens: 0 })

@@ -52,6 +52,7 @@ export function addTotals(into: UsageTotals, add: UsageTotals): UsageTotals {
 
 const callTotals = (c: TokenCounts): UsageTotals => ({ calls: 1, ...c })
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+const errorText = (error: unknown): string => String((error as Error)?.message ?? error)
 
 /** TokenUsage → counts, or undefined when any present count is malformed (the whole record is dropped). */
 export function validUsage(u: unknown): TokenCounts | undefined {
@@ -300,6 +301,15 @@ export interface SessionLike {
   isOwnSeq?(seq: number): boolean
 }
 
+/**
+ * A complete child log read by id (the Host's `ctx.sessionQuery.readSession`, live first, else persisted).
+ * Events below `inheritedEventCount` are a fork-inherited prefix.
+ */
+export interface SessionLog {
+  inheritedEventCount: number
+  events: readonly EventLike[]
+}
+
 export interface ChildUsage {
   id: string
   name: string
@@ -319,6 +329,10 @@ interface Cursor {
   session?: SessionLike
   next: number
   lastRoute?: string
+  /** Some read of this child succeeded (live or by id). */
+  readable?: boolean
+  /** A read failure was already reported for this child. */
+  warned?: boolean
   /** Folds of one child run one after another: a read never starts before the previous one moved the cursor. */
   chain: Promise<boolean>
 }
@@ -330,6 +344,12 @@ export interface UsageBookOptions {
   store: UsageStore
   /** Child session lookup; undefined = not (yet) available. */
   sessionOf(childId: string): SessionLike | undefined
+  /**
+   * Fallback read of a child's complete log by id, used when the live Session is missing or fails. The Host
+   * settles an activation only after the child Agent left the registry, so the final fold needs this path.
+   */
+  readLog?(childId: string): Promise<SessionLog | undefined>
+  warn?(message: string): void
 }
 
 export class UsageBook {
@@ -384,13 +404,40 @@ export class UsageBook {
     if (this.cursors.get(id) !== c) return false
     c.session ??= this.safeSession(id)
     const session = c.session
-    if (!session) return false
-    let events: readonly EventLike[]
-    try { events = await session.readEvents(c.next) } catch { return false }
+    let events: readonly EventLike[] | undefined
+    let own: ((seq: number) => boolean) | undefined
+    let liveError: unknown
+    if (session) {
+      try {
+        events = await session.readEvents(c.next)
+        if (typeof session.isOwnSeq === 'function') own = (seq: number) => session.isOwnSeq!(seq)
+      } catch (error) {
+        liveError = error
+        // A released Agent's Session can stop serving reads; look it up again next time.
+        if (c.session === session) c.session = undefined
+      }
+    }
+    if (!events) {
+      let log: SessionLog | undefined
+      let logError: unknown
+      try { log = await this.options.readLog?.(id) } catch (error) { logError = error }
+      if (!log) {
+        if ((liveError !== undefined || logError !== undefined) && !c.warned) {
+          c.warned = true
+          const why = [liveError !== undefined ? `live read: ${errorText(liveError)}` : '', logError !== undefined ? `log read: ${errorText(logError)}` : ''].filter(Boolean).join('; ')
+          this.warn(`dsh-swarm: usage of child ${id} could not be read (${why})`)
+        }
+        return false
+      }
+      const from = c.next
+      events = log.events.filter(e => typeof e.seq !== 'number' || e.seq >= from)
+      const inherited = log.inheritedEventCount
+      own = (seq: number) => seq >= inherited
+    }
+    c.readable = true
     // Released (root forgotten) while the read was in flight: its rows and windows are gone, count nothing.
     if (this.cursors.get(id) !== c) return false
     if (!events.length) return false
-    const own = typeof session.isOwnSeq === 'function' ? (seq: number) => session.isOwnSeq!(seq) : undefined
     const res = foldUsage(events, { ...c.defaultRoute ? { defaultRoute: c.defaultRoute } : {}, ...c.lastRoute ? { lastRoute: c.lastRoute } : {}, ...own ? { isOwn: own } : {} })
     c.next = res.nextSeq ?? c.next + events.length
     if (res.lastRoute) c.lastRoute = res.lastRoute
@@ -416,6 +463,10 @@ export class UsageBook {
     try { return this.options.sessionOf(id) } catch { return undefined }
   }
 
+  private warn(message: string): void {
+    try { this.options.warn?.(message) } catch { /* a failing logger must not break accounting */ }
+  }
+
   /** Fold every followed child of one root (awaited before routing). */
   async refresh(root: string): Promise<boolean> {
     const results = await Promise.all([...this.cursors.values()].filter(c => c.root === root).map(c => this.fold(c.id)))
@@ -431,7 +482,7 @@ export class UsageBook {
     if (!c) return false
     const changed = await this.fold(id)
     const child = this.roots.get(c.root)?.children.get(id)
-    if (child) { child.ended = true; if (!c.session) child.unknown = true }
+    if (child) { child.ended = true; if (!c.readable) child.unknown = true }
     if (this.cursors.get(id) === c) this.cursors.delete(id)
     return changed
   }

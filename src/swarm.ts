@@ -43,7 +43,7 @@ import { StatusPublisher } from './panel.ts'
 import type { Appender } from './panel.ts'
 import type { FetchLike } from './leaderboard/types.ts'
 import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTotals, addTotals } from './usage.ts'
-import type { HitChoice, SessionLike } from './usage.ts'
+import type { HitChoice, SessionLike, SessionLog } from './usage.ts'
 import type { UsageStatus } from './status.ts'
 import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 
@@ -151,7 +151,7 @@ export class Swarm {
   /** Something was folded since the last save of the global usage file. */
   private usageDirty = false
 
-  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined } = {}) {
+  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}) {
     this.now = options.now ?? Date.now
     const usageCfg = config.usage
     const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => ctx.logger.warn(msg))
@@ -161,6 +161,12 @@ export class Swarm {
       profileOf: route => this.profiles.find(p => routeKey(p.route) === route)?.id,
       // Local children only: the Agent registry holds their Session. External backends stay undefined (unknown).
       sessionOf: options.sessionOf ?? (id => ((this.ctx.get('agents') as { get(id: string): unknown } | undefined)?.get(id) as Agent | undefined)?.session as unknown as SessionLike | undefined),
+      // The Host settles an activation after the child Agent left the registry; the final fold reads the log by id.
+      readLog: options.readLog ?? (async id => {
+        const query = this.ctx.get('sessionQuery') as { readSession(id: string): Promise<SessionLog> } | undefined
+        return query ? await query.readSession(id) : undefined
+      }),
+      warn: msg => ctx.logger.warn(msg),
     })
     this.health = new HealthBook(config.health.cooldownMs)
     this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => ctx.logger.warn(msg), record => this.changed(record.root))

@@ -44,7 +44,11 @@ class FakeSession implements SessionLike {
 
 interface Setup { ctx: Context; swarm: Swarm; root: Agent; starts: SubagentStartRequest[]; release: () => void; session(childId: string): FakeSession; file: string }
 
-async function setup(opts: { swarm?: Record<string, unknown>; lite?: Record<string, unknown>; capabilities?: Record<string, boolean> } = {}): Promise<Setup> {
+/**
+ * `hostLike`: model the Host's settlement order. The Agent registry drops the child before its activation
+ * settles, so `sessionOf` stops answering once released; the log stays readable by id (`readLog`).
+ */
+async function setup(opts: { swarm?: Record<string, unknown>; lite?: Record<string, unknown>; capabilities?: Record<string, boolean>; hostLike?: boolean } = {}): Promise<Setup> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -60,11 +64,14 @@ async function setup(opts: { swarm?: Record<string, unknown>; lite?: Record<stri
   const config = plugin.Config({ provider: 'mock', ledger: { file: '' }, catalogAutofill: false, profiles: [{ ...LITE, ...opts.lite }, ...OTHERS], usage: { file, ...usage }, ...rest } as never)
   const sessions = new Map<string, FakeSession>()
   const session = (id: string) => { let s = sessions.get(id); if (!s) { s = new FakeSession(); sessions.set(id, s) } return s }
+  let released = false
+  const sessionOf = (id: string) => (opts.hostLike && released ? undefined : session(id))
+  const readLog = opts.hostLike ? async (id: string) => ({ inheritedEventCount: 0, events: session(id).events }) : undefined
   let swarm!: Swarm
-  await ctx.plugin({ name: 'dsh-swarm-under-test', inject: plugin.inject, apply: (c: Context) => { swarm = plugin.apply(c, config, { sessionOf: session })! } })
+  await ctx.plugin({ name: 'dsh-swarm-under-test', inject: plugin.inject, apply: (c: Context) => { swarm = plugin.apply(c, config, { sessionOf, ...readLog ? { readLog } : {} })! } })
   await swarm.whenReady()
   const { agent } = await ctx.agents.create({ sessionId: brandString<SessionId>(`root-${Math.random().toString(36).slice(2)}`) })
-  return { ctx, swarm, root: agent, starts, release: releaseAll, session, file }
+  return { ctx, swarm, root: agent, starts, release: () => { released = true; releaseAll() }, session, file }
 }
 
 const ARGS = { description: 'look', prompt: 'find it', task_type: 'search', reason: '只读检索' }
@@ -110,6 +117,20 @@ describe('measured usage on the real runtime', () => {
     expect(saved.profiles.lite).toMatchObject({ calls: 26, cacheReadTokens: 26 * 900 })
     expect(readdirSync(join(s.file, '..')).filter(f => f.endsWith('.tmp'))).toEqual([])
     expect(s.swarm.status(s.root.id).usage!.rows.every(r => r.ended)).toBe(true)
+  })
+
+  it('the final fold reads the log by id when the child already left the Agent registry (no routing in between)', async () => {
+    const s = await setup({ hostLike: true })
+    const first = await delegate(s)
+    s.session(childOf(s, first)).message(3)
+    s.release()
+    await until(() => s.swarm.usage.store.saves >= 1)
+    expect(s.swarm.usage.store.get('lite')!.calls).toBe(3)
+    const row = s.swarm.status(s.root.id).usage!.rows.find(r => r.name === first.name)!
+    expect(row).toMatchObject({ calls: 3, cacheRead: 2700, ended: true })
+    expect(row.unknown).toBeUndefined()
+    const saved = JSON.parse(readFileSync(s.file, 'utf8')) as { profiles: Record<string, { calls: number }> }
+    expect(saved.profiles.lite!.calls).toBe(3)
   })
 
   it('the panel only reads what was folded: status() never reads child sessions', async () => {

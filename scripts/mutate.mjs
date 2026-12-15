@@ -37,6 +37,11 @@ export const MUTANTS = [
   { id: 'track-takes-over', file: 'src/usage.ts', find: 'r.children.set(id, { id, name: info.name, ...info.profileId', replace: 'if (!prev) r.children.set(id, { id, name: info.name, ...info.profileId', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a child tracked by swarm replaces the placeholder from an early start event' },
   { id: 'hand-cost-kept', file: 'src/profiles.ts', find: 'if (ratio === 0 || !p.price || p.price.cacheRead === undefined || userWrittenCost(p)) return p', replace: 'if (ratio === 0 || !p.price || p.price.cacheRead === undefined) return p', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a hand-written cost is never folded with a hit ratio' },
   { id: 'structured-off', file: 'src/swarm.ts', find: 'if (this.config.result?.structured === true) {', replace: 'if (true) {', spec: ['tests/cache-cost.spec.ts', 'tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'structured reports stay off unless enabled' },
+  // Final fold after the child Agent left the registry (the Host settles after removal).
+  { id: 'log-fallback', file: 'src/usage.ts', find: 'try { log = await this.options.readLog?.(id) }', replace: 'try { log = undefined }', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a child without a live session is read by id instead of counted as unknown' },
+  { id: 'log-inherited', file: 'src/usage.ts', find: 'own = (seq: number) => seq >= inherited', replace: 'own = (seq: number) => seq >= 0', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a log read by id skips the fork-inherited prefix' },
+  { id: 'log-cursor', file: 'src/usage.ts', find: 'events = log.events.filter(e => typeof e.seq !== \'number\' || e.seq >= from)', replace: 'events = log.events', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'a log read by id resumes at the cursor and never recounts' },
+  { id: 'warn-once', file: 'src/usage.ts', find: '&& !c.warned) {', replace: ') {', spec: ['tests/usage.spec.ts', 'tests/usage-host.spec.ts'], rule: 'an unreadable child is reported once, not on every fold' },
 ]
 
 function runSpec(spec) {
