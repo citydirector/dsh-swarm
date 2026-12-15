@@ -7,7 +7,7 @@ import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
 import type { WorktreeEntry } from './isolation.ts';
 import type { PriceChange } from './pricing.ts';
-import type { SwarmStatus } from './status.ts';
+import type { SwarmStatus, WarningRow } from './status.ts';
 import { StatusPublisher } from './panel.ts';
 import type { Appender } from './panel.ts';
 import type { FetchLike } from './leaderboard/types.ts';
@@ -101,6 +101,8 @@ export declare class Swarm {
     readonly escalations: EscalationBook;
     /** Tree root of each agent that registered requests, so a native child's list still reaches its lead. */
     private readonly escalationRoots;
+    /** Version-watch messages of the last profile load, shown in every tree's panel next to the guard reminders. */
+    versionNotices: WarningRow[];
     constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
         appender?: Appender;
         now?: () => number;
@@ -112,7 +114,10 @@ export declare class Swarm {
         refreshLeaderboard?: boolean | 'if-stale';
         refreshPrices?: boolean | 'if-stale';
         refreshEpoch?: boolean | 'if-stale';
+        refreshVersions?: boolean | 'if-stale';
     }): Promise<string[]>;
+    /** Replace the panel's version-watch rows. Unchanged texts keep their rows, so a reload publishes nothing new. */
+    private setVersionNotices;
     /**
      * Startup refresh mode: `startup` always fetches; `manual` fetches when there is no cache yet or it is
      * older than maxAgeDays (> 0). Enabling a source is the consent to fetch, so a first start needs no

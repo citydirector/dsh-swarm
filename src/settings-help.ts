@@ -1303,6 +1303,118 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
     ],
   },
+  'leaderboards.versions.enabled': {
+    zh: [
+      ['作用', [
+        '厂商会在同一个 API 名下换版本而不改名，榜单按版本逐个收录、而且滞后。这一项查出被监测档案的 API 名现在对应哪个发布版本，据此决定榜单分数能不能套用。',
+        '只对配置文件里 leaderboards.versions.watch 列出的档案生效；没有启用 LiveBench 或 Epoch 时不查询。',
+      ]],
+      ['取值', [
+        '开：联网查询；结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查。',
+        '关：不查询，带日期版本的行只靠别名和版本守卫。',
+      ]],
+      ['套用规则', [
+        '榜上有当前版本的行：自动对上这一行（等同别名），并提示是哪个来源确认的。',
+        '榜上还没有当前版本的行：这个榜单的任何行都不套用，保持原值并提示。',
+        '手写了别名：以别名为准；别名不是当前版本时不套用并提示，除非档案在该榜单的 pinned 里。',
+        '各来源都失败又没有缓存：记为未核实，不阻断，按原有的版本守卫处理。',
+      ]],
+      ['核实与推断', [
+        'models.dev 直接给出 API 名当前的版本，算核实。',
+        'OpenRouter 和 Hugging Face 只列出有哪些版本，取最新一版当作当前版本，算推断，提示里会写明「未直接核实」。',
+      ]],
+      ['watch 怎么写', [
+        '每个档案写 family（榜单上去掉日期后缀的名字），可选 modelsDev（models.dev 上的「提供方 id/模型 id」）和 huggingface（author、search）。',
+        '例：flash: { modelsDev: deepseek/deepseek-flash, family: deepseek-v4.1-flash, huggingface: { author: deepseek-ai, search: DeepSeek-V4.1-Flash } }。',
+      ]],
+      ['关联', [
+        '有发布日期时，版本新旧一律按日期比较，4 位 MMDD 后缀跨年也不会比错。',
+        '提示同时出现在 /swarm-scores 的输出、会话 swarm 标签页的「上游版本提醒」和 Host 日志里。',
+      ]],
+      ['建议', [
+        '默认关闭。',
+        '档案走的是会静默换版本的 API 名、又想用榜单分数时开启，并在 watch 里写上这些档案。',
+      ]],
+    ],
+    en: [
+      ['What it does', [
+        'Providers replace the model behind one API name without renaming it, and boards list releases one by one, later. This finds which dated release a watched profile\'s API name serves now and decides from that whether a board score may be applied.',
+        'Only profiles listed in leaderboards.versions.watch in the config file are covered; nothing is queried unless LiveBench or Epoch is enabled.',
+      ]],
+      ['Values', [
+        'On: uses the network; answers are cached in versions.json and resolved again after maxAgeDays (default 1).',
+        'Off: no queries; dated rows rely on aliases and the version guard.',
+      ]],
+      ['How scores apply', [
+        'The board has a row of the current release: that row is bound automatically (like an alias), and a notice names the source that confirmed it.',
+        'The board has no row of the current release yet: no row of that board is applied, values stay as they are, and a notice says so.',
+        'A handwritten alias decides the row; when it is not the current release it is not applied and a notice says so, unless the profile is in that board\'s pinned list.',
+        'Every source failed and there is no cache: the profile counts as unverified, nothing is blocked, and the ordinary version guard applies.',
+      ]],
+      ['Verified and inferred', [
+        'models.dev states the release behind an API name: verified.',
+        'OpenRouter and Hugging Face only list the releases; the newest is taken as current: inferred, and the notice says it was not verified directly.',
+      ]],
+      ['Writing watch', [
+        'Per profile: family (the board name without its date suffix), optionally modelsDev (provider id/model id on models.dev) and huggingface (author, search).',
+        'Example: flash: { modelsDev: deepseek/deepseek-flash, family: deepseek-v4.1-flash, huggingface: { author: deepseek-ai, search: DeepSeek-V4.1-Flash } }.',
+      ]],
+      ['Related', [
+        'With release dates known, versions are ordered by date, so a 4-digit MMDD suffix is not misread across a year boundary.',
+        'Notices appear in the /swarm-scores output, under Upstream versions in the swarm tab, and in the Host log.',
+      ]],
+      ['Advice', [
+        'Off by default.',
+        'Turn it on when a profile uses an API name that changes release silently and you want board scores for it; list those profiles in watch.',
+      ]],
+    ],
+  },
+  'leaderboards.versions.sources': {
+    zh: [
+      ['作用', [
+        '查询当前版本用哪些数据源、按什么顺序回退。都是公开接口，不需要密钥。',
+      ]],
+      ['取值', [
+        'models.dev：按 watch 里的 modelsDev 读条目，直接给出当前版本（核实）。',
+        'openrouter：按 family 取日期最新的发布（推断）。',
+        'huggingface：按 watch 里的 huggingface 查询取最新的仓库（推断），只适用于开源权重。',
+      ]],
+      ['回退', [
+        '前一个来源不可用（网络、非 200、内容无法解析）或没有该档案的条目，就用下一个，并提示原因，例：models.dev 不可用（HTTP 503），已改用 OpenRouter 的版本数据；当前版本按最新发布推断，未直接核实。',
+        '全部失败读本地缓存并写明缓存日期；没有缓存记为未核实。失败的结果不写进缓存。',
+        '同一原因在一次刷新里只提示一次。',
+      ]],
+      ['一致性', [
+        'models.dev 给出的版本早于另一个来源上同型号的最新发布时，提示 models.dev 可能还没更新。',
+      ]],
+      ['建议', [
+        '保持默认的 ["models.dev", "openrouter"]。',
+        '模型有开源权重、又想多一个备用来源时，在末尾加上 "huggingface"。',
+      ]],
+    ],
+    en: [
+      ['What it does', [
+        'Which sources resolve the current release, and in what fallback order. All are public endpoints; no key is needed.',
+      ]],
+      ['Values', [
+        'models.dev: reads the entry named by modelsDev in watch and states the current release (verified).',
+        'openrouter: takes the newest release of the family (inferred).',
+        'huggingface: takes the newest repository of the huggingface query in watch (inferred); open weights only.',
+      ]],
+      ['Fallback', [
+        'When a source is unavailable (network, non-200, unreadable content) or lacks the profile, the next one is used and a notice gives the reason, for example: models.dev unavailable (HTTP 503), using OpenRouter instead; the current release is inferred from the newest one.',
+        'When all fail the local cache is read and its date is stated; without a cache the profile is unverified. Failed results are never cached.',
+        'One reason is reported once per refresh.',
+      ]],
+      ['Consistency', [
+        'When models.dev states a release older than the newest one another source lists for the same model, a notice says models.dev may not be updated yet.',
+      ]],
+      ['Advice', [
+        'Keep the default ["models.dev", "openrouter"].',
+        'Append "huggingface" when the model has open weights and you want one more fallback.',
+      ]],
+    ],
+  },
   'catalogAutofill': {
     zh: [
       ['作用', [

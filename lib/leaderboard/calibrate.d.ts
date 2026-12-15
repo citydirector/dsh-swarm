@@ -7,6 +7,8 @@ export interface MatchResult {
     /** How each match was made: `exact`, `alias` or `segment`. */
     how: Map<string, 'exact' | 'alias' | 'segment'>;
     warnings: string[];
+    /** The subset of `warnings` that comes from version watch (`served`): bindings, missing rows, alias conflicts. */
+    notices: string[];
 }
 /** Name split into tokens on `-`, `.`, `_`, `:`, `/` (so `opus-5.5` and `claude-opus-5-5` share `opus 5 5`). */
 export declare function nameTokens(name: string): string[];
@@ -31,6 +33,34 @@ export interface MatchOptions {
     pinned?: readonly string[];
     /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
     configKey?: string;
+    /**
+     * Release dates of date versions. Where both versions have a date they are ordered by it, so an MMDD
+     * token is not misread across a year boundary; tokens are compared only when a date is missing.
+     */
+    versionDates?: VersionDates;
+    /**
+     * Profile id → the release its API name serves now (version watch). Such a profile takes the board row
+     * of exactly that release and no other; a user alias still decides the row, but is applied only when it
+     * is that release or the profile is pinned.
+     */
+    served?: Readonly<Record<string, ServedVersion>>;
+}
+/** Release dates known for date versions: base key → version token (`''` = the unsuffixed release) → `YYYY-MM-DD`. */
+export type VersionDates = Record<string, Record<string, string>>;
+/** The release an API name currently serves, as resolved by version watch (see versions.ts). */
+export interface ServedVersion {
+    /** Base key (see `baseKey`) of the served model. */
+    base: string;
+    /** Date-version token; undefined = the first release, which carries no suffix. */
+    version?: string;
+    /** Release date, `YYYY-MM-DD`. */
+    date?: string;
+    /** Display name of the source that gave it. */
+    source: string;
+    /** True when it is the newest listed release, taken as what the API name points at; false when a source states it. */
+    inferred: boolean;
+    /** Day the value was cached, when no source could be read this time. */
+    cachedAt?: string;
 }
 /**
  * Split a trailing date-version token off a model name (after dropping the provider prefix):
@@ -41,6 +71,35 @@ export declare function versionBase(name: string): {
     base: string;
     version?: string;
 };
+/** Grouping key of a base name, so `deepseek-v4.1-flash` and `deepseek-v4-1-flash` fall together. */
+export declare const baseKey: (name: string) => string;
+/** An 8-digit token states its own date. Shorter ones (MMDD, 6 digits) do not name the year reliably. */
+export declare function tokenDate(token: string | undefined): string | undefined;
+/** Release date of one version of a base: the table first, else the date an 8-digit token states. */
+export declare function versionDate(dates: VersionDates | undefined, base: string, version: string | undefined): string | undefined;
+/**
+ * Order two versions of one base: negative when `a` is older, positive when newer, 0 when the same.
+ * Dates decide when both are known; otherwise tokens of equal length are compared as text. `undefined`
+ * means the two cannot be ordered.
+ */
+export declare function compareVersions(a: {
+    version?: string;
+    date?: string;
+}, b: {
+    version?: string;
+    date?: string;
+}): number | undefined;
+/** Short name of a release in messages: its version token, or a phrase for the unsuffixed first release. */
+export declare function servedName(served: {
+    version?: string;
+}): string;
+/** A release with its date: `1214（2026-12-14 发布）`. */
+export declare function servedLabel(served: {
+    version?: string;
+    date?: string;
+}): string;
+/** A served release with its date and where the answer came from: `1214（2026-12-14 发布，来源 models.dev）`. */
+export declare function servedText(served: ServedVersion): string;
 export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts?: MatchOptions): MatchResult;
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
 export declare function percentileScale(rows: readonly BoardRow[]): Map<string, Record<string, number>>;
@@ -52,6 +111,8 @@ export interface CalibrationReport {
         how: 'exact' | 'alias' | 'segment';
     }>;
     warnings: string[];
+    /** The warnings that come from version watch (also listed in `warnings`). */
+    versionNotices: string[];
 }
 /** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
 export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: {
@@ -63,6 +124,8 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
     segment?: boolean;
     pinned?: readonly string[];
     configKey?: string;
+    served?: MatchOptions['served'];
+    versionDates?: VersionDates;
 }): CalibrationReport;
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one

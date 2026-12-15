@@ -53,6 +53,30 @@ export interface EpochConfig {
     mapping?: Record<string, Record<string, number>>;
     timeoutMs: number;
 }
+/** How one profile's upstream version is watched (see versions.ts). */
+export interface VersionWatch {
+    /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
+    modelsDev?: string;
+    /** Model family whose dated releases are the candidates (the board name without its date suffix). */
+    family: string;
+    /** Hugging Face listing, read only when `huggingface` is among the sources. */
+    huggingface?: {
+        author?: string;
+        search?: string;
+    };
+}
+/** Upstream version watch: which dated release each watched profile's API name serves now. */
+export interface VersionsConfig {
+    enabled: boolean;
+    /** Sources in fallback order. */
+    sources: Array<'models.dev' | 'openrouter' | 'huggingface'>;
+    /** profile id → watch settings. */
+    watch: Record<string, VersionWatch>;
+    cacheFile: string;
+    /** A cached answer older than this is resolved again at startup; 0 = never expires. */
+    maxAgeDays: number;
+    timeoutMs: number;
+}
 /** Online price catalog (LiteLLM price table), including off-peak windows. */
 export interface PriceSourceConfig {
     enabled: boolean;
@@ -135,6 +159,7 @@ export interface Config {
     leaderboards: {
         livebench: LiveBenchConfig;
         epoch: EpochConfig;
+        versions: VersionsConfig;
     };
     prices: PricesConfig;
     /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */

@@ -46,9 +46,10 @@ export interface TierRow {
     max: number;
     queued: number;
 }
+/** `version`: an upstream version-watch message (which release a profile serves, fallbacks); the others are native-guard reminders. */
 export interface WarningRow {
     at: string;
-    outcome: 'native-warned' | 'native-denied';
+    outcome: 'native-warned' | 'native-denied' | 'version';
     text: string;
 }
 export interface LedgerRow {

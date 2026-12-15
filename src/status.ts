@@ -46,7 +46,8 @@ export interface RunRow {
 
 export interface TierRow { tier: Tier; running: number; max: number; queued: number }
 
-export interface WarningRow { at: string; outcome: 'native-warned' | 'native-denied'; text: string }
+/** `version`: an upstream version-watch message (which release a profile serves, fallbacks); the others are native-guard reminders. */
+export interface WarningRow { at: string; outcome: 'native-warned' | 'native-denied' | 'version'; text: string }
 
 export interface LedgerRow {
   at: string
@@ -211,10 +212,17 @@ export function formatStatus(status: SwarmStatus, options: { language?: 'zh' | '
       lines.push(`- ${label}${what} · ${stateLabel(r, zh ? 'zh' : 'en')} · ${r.profile ?? '-'} (${r.model ?? '-'}) · ${zh ? '强度' : 'effort'} ${r.effort ?? '-'} · ${tierShown} · ${duration(elapsed(r, now))}${r.source === 'native' ? (zh ? ' · 原生' : ' · native') : ''}${r.stopReason && r.state !== 'running' ? ` · ${r.stopReason}` : ''}`)
     }
   }
-  if (status.warnings.length > 0) {
+  const guard = status.warnings.filter(w => w.outcome !== 'version')
+  if (guard.length > 0) {
     lines.push('')
     lines.push(zh ? '原生守卫提醒：' : 'native guard:')
-    for (const w of status.warnings) lines.push(`- ${w.at} ${w.outcome}: ${w.text}`)
+    for (const w of guard) lines.push(`- ${w.at} ${w.outcome}: ${w.text}`)
+  }
+  const versions = status.warnings.filter(w => w.outcome === 'version')
+  if (versions.length > 0) {
+    lines.push('')
+    lines.push(zh ? '上游版本提醒：' : 'upstream versions:')
+    for (const w of versions) lines.push(`- ${w.at} ${w.text}`)
   }
   if (status.usage?.rows.length) {
     const u = status.usage

@@ -14,7 +14,7 @@ export const COPY = {
     tiers: '档位占用', tree: '子代理树', high: '高强度', depth: '最大深度', queuedN: (n: number) => `排队 ${n}`,
     runs: '子代理', none: '无',
     cols: ['名称', 'profile', '模型', '强度', '档位', '状态', '耗时'],
-    native: '原生', warnings: '原生守卫提醒', ledger: (n: number) => `最近分派（${n} 条）`,
+    native: '原生', warnings: '原生守卫提醒', versions: '上游版本提醒', ledger: (n: number) => `最近分派（${n} 条）`,
     updated: (s: string) => `更新于 ${s} 前`,
     usage: '子代理用量', usageCols: ['名称', 'profile', '调用', '输入', '缓存读/写', '输出', '命中率', '花费'],
     usageTotal: '合计', unknown: '用量未知', unpriced: (r: string) => `未计价：${r}`,
@@ -25,7 +25,7 @@ export const COPY = {
     tiers: 'Tiers', tree: 'Tree', high: 'High effort', depth: 'max depth', queuedN: (n: number) => `${n} queued`,
     runs: 'Subagents', none: 'none',
     cols: ['Name', 'Profile', 'Model', 'Effort', 'Tier', 'State', 'Time'],
-    native: 'native', warnings: 'Native guard', ledger: (n: number) => `Recent dispatches (${n})`,
+    native: 'native', warnings: 'Native guard', versions: 'Upstream versions', ledger: (n: number) => `Recent dispatches (${n})`,
     updated: (s: string) => `updated ${s} ago`,
     usage: 'Subagent usage', usageCols: ['Name', 'Profile', 'Calls', 'Input', 'Cache r/w', 'Output', 'Hit', 'Cost'],
     usageTotal: 'Total', unknown: 'usage unknown', unpriced: (r: string) => `unpriced: ${r}`,
@@ -73,6 +73,8 @@ export interface PanelView {
   tiers: Array<{ tier: string; text: string; full: boolean }>
   runs: RunView[]
   warnings: string[]
+  /** Upstream version-watch messages (WarningRow outcome `version`), kept apart from the guard reminders. */
+  versions: string[]
   ledger: string[]
   ledgerTitle: string
   updated: string
@@ -124,7 +126,7 @@ export function usageView(u: UsageStatus | undefined, lang: Lang): UsageView | u
 export function panelView(status: SwarmStatus | null | undefined, now: number, lang: Lang): PanelView {
   const t = COPY[lang]
   if (!status || (status.runs.length === 0 && status.ledger.length === 0 && status.warnings.length === 0)) {
-    return { empty: true, summary: [], tiers: [], runs: [], warnings: [], ledger: [], ledgerTitle: '', updated: '', live: false }
+    return { empty: true, summary: [], tiers: [], runs: [], warnings: [], versions: [], ledger: [], ledgerTitle: '', updated: '', live: false }
   }
   const tiers = status.tiers.map(x => ({
     tier: x.tier,
@@ -147,7 +149,8 @@ export function panelView(status: SwarmStatus | null | undefined, now: number, l
     summary,
     tiers,
     runs: status.runs.map(r => runView(r, now, lang)),
-    warnings: status.warnings.slice().reverse().map(w => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
+    warnings: status.warnings.filter(w => w.outcome !== 'version').reverse().map(w => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
+    versions: status.warnings.filter(w => w.outcome === 'version').map(w => w.text),
     ledger,
     ledgerTitle: t.ledger(ledger.length),
     updated: t.updated(duration(now - status.at)),

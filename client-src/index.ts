@@ -112,6 +112,8 @@ export function createPanel(React: ReactLike) {
       view.usage?.note ? h('div', { style: { opacity: 0.7, fontSize: F.small } }, view.usage.note) : null,
       view.warnings.length > 0 ? h('div', { style: section }, t.warnings) : null,
       view.warnings.length > 0 ? h('ul', { style: { margin: 0, paddingLeft: 18 } }, ...view.warnings.map((w, i) => h('li', { key: i, style: { color: 'var(--warning, #b7791f)' } }, w))) : null,
+      view.versions.length > 0 ? h('div', { style: section }, t.versions) : null,
+      view.versions.length > 0 ? h('ul', { 'data-swarm-versions': 'list', style: { margin: 0, paddingLeft: 18 } }, ...view.versions.map((w, i) => h('li', { key: i, style: { color: 'var(--warning, #b7791f)' } }, w))) : null,
       view.ledger.length > 0 ? h('div', { style: section }, view.ledgerTitle) : null,
       view.ledger.length > 0 ? h('ul', { style: { margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: F.code } }, ...view.ledger.map((x, i) => h('li', { key: i }, x))) : null)
   }

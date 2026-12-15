@@ -66,6 +66,13 @@ export const MUTANTS = [
   { id: 'version-ambiguous', file: 'src/leaderboard/calibrate.ts', find: 'return group && group.size >= 2 ? [...group.values()] : undefined', replace: 'return undefined', spec: 'tests/epoch.spec.ts', rule: 'an undated name does not match when the board has several date versions' },
   { id: 'version-segment-dated', file: 'src/leaderboard/calibrate.ts', find: 'if (guarded && outsideRun(t.tokens, needle).some(x => VERSION_TOKEN.test(x))) { dated.push(t.row.model); continue }', replace: '', spec: 'tests/epoch.spec.ts', rule: 'segment matching never takes a dated row for an undated name' },
   { id: 'version-newer', file: 'src/leaderboard/calibrate.ts', find: 'if (!pinned.has(profile.id)) {', replace: 'if (false) {', spec: 'tests/epoch.spec.ts', rule: 'a binding older than a listed date version is not applied unless pinned' },
+  // Upstream version watch: which release an API name serves, and which board row that allows.
+  { id: 'watch-floating-alias', file: 'src/versions.ts', find: "    if (item.id.startsWith('~')) continue", replace: '', spec: 'tests/versions.spec.ts', rule: 'a floating alias is not counted as a release' },
+  { id: 'watch-newest-by-date', file: 'src/versions.ts', find: 'for (const r of list) if (!best || r.date > best.date) best = r', replace: 'for (const r of list) if (!best) best = r', spec: 'tests/versions.spec.ts', rule: 'the inferred current release is the one with the latest date' },
+  { id: 'watch-no-failed-cache', file: 'src/versions.ts', find: '  if (resolved > 0) {', replace: '  if (true) {', spec: 'tests/versions.spec.ts', rule: 'a refresh that resolved nothing leaves the cache untouched' },
+  { id: 'watch-missing-row', file: 'src/leaderboard/calibrate.ts', find: '    if (served && !aliased) {', replace: '    if (false) {', spec: 'tests/versions.spec.ts', rule: 'a watched profile takes the row of its served release or no row' },
+  { id: 'watch-alias-conflict', file: 'src/leaderboard/calibrate.ts', find: 'if (served && !isServed(exact, served)) {', replace: 'if (false) {', spec: 'tests/versions.spec.ts', rule: 'an alias naming another release than the served one is not applied unless pinned' },
+  { id: 'watch-date-order', file: 'src/leaderboard/calibrate.ts', find: 'if (a.date && b.date) return a.date < b.date ? -1 : a.date > b.date ? 1 : 0', replace: '', spec: 'tests/versions.spec.ts', rule: 'versions with known release dates are ordered by date, not by token' },
 ]
 
 function runSpec(spec) {

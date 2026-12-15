@@ -689,6 +689,48 @@ export const SETTING_GROUPS: SettingGroup[] = [
       },
       {
         path: [
+          "leaderboards",
+          "versions",
+          "enabled"
+        ],
+        kind: "boolean",
+        default: false,
+        zh: [
+          "上游版本监测",
+          "查出被监测档案的 API 名现在对应哪个发布版本，榜单分数只在版本对得上时套用。会联网；监测哪些档案写在配置文件的 leaderboards.versions.watch。"
+        ],
+        en: [
+          "Upstream version watch",
+          "Finds which dated release a watched profile's API name serves now; board scores apply only to that release. Uses the network; the watched profiles are listed in leaderboards.versions.watch in the config file."
+        ]
+      },
+      {
+        path: [
+          "leaderboards",
+          "versions",
+          "sources"
+        ],
+        kind: "json",
+        default: [
+          "models.dev",
+          "openrouter"
+        ],
+        options: [
+          "models.dev",
+          "openrouter",
+          "huggingface"
+        ],
+        zh: [
+          "版本数据源（按顺序回退）",
+          "JSON 数组，可用 models.dev、openrouter、huggingface。前一个失败就用下一个并提示；只有 models.dev 直接给出当前版本，其余按最新发布推断。"
+        ],
+        en: [
+          "Version sources (fallback order)",
+          "A JSON array of models.dev, openrouter, huggingface. The next one is used when one fails, with a notice; only models.dev states the current version, the others infer it from the newest release."
+        ]
+      },
+      {
+        path: [
           "catalogAutofill"
         ],
         kind: "boolean",
@@ -1061,6 +1103,16 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "exact": [
       "只认 Epoch 里完全同名或别名。",
       "Exact Epoch name or alias only."
+    ]
+  },
+  "leaderboards.versions.enabled": {
+    "true": [
+      "会联网查询 watch 里各档案当前对应的发布版本；榜上有这个版本就自动对上，没有就不套用旧版本的分数。",
+      "Queries the release each watched profile serves; its board row is bound automatically, and other releases' scores are not applied."
+    ],
+    "false": [
+      "不查询上游版本；带日期版本的行只靠别名和版本守卫判断。",
+      "No version queries; dated rows rely on aliases and the version guard."
     ]
   },
   "catalogAutofill": {

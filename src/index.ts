@@ -33,6 +33,9 @@ export { select, rankCandidates, scoreFor, shiftTier } from './select.ts'
 export * from './effort.ts'
 export { normalizeProfiles, autofillFromCatalog, withCacheHit, userWrittenCost } from './profiles.ts'
 export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/calibrate.ts'
+export type { ServedVersion, VersionDates } from './leaderboard/calibrate.ts'
+export { loadVersions, resolveServed } from './versions.ts'
+export type { Release, VersionSourceId, WatchSpec } from './versions.ts'
 export { liveBenchAdapter } from './leaderboard/livebench.ts'
 export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts'
 export type { PriceSchedule, PricePeriod, PriceWindow, PriceNow } from './pricing.ts'
@@ -264,7 +267,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands
     child.effect(() => commands.register({
       name: 'swarm-scores',
-      description: 'dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、LiveBench 和 Epoch 并重新校准',
+      description: 'dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、LiveBench、Epoch 和上游版本并重新校准',
       input: { hint: '[refresh]' },
       handler: async (invocation: { rawInput?: string }) => {
         const refresh = /refresh/.test(invocation.rawInput ?? '')

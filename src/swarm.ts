@@ -37,6 +37,8 @@ import type { WorktreeEntry } from './isolation.ts'
 import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
 import type { CalibrationSource } from './leaderboard/calibrate.ts'
 import { EPOCH_MAPPING, mappingOption } from './leaderboard/epoch.ts'
+import { loadVersions } from './versions.ts'
+import type { VersionsResult } from './versions.ts'
 import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
 import type { PriceChange } from './pricing.ts'
 import type { LedgerRow, RunRow, SwarmStatus, TierRow, WarningRow } from './status.ts'
@@ -157,6 +159,8 @@ export class Swarm {
   readonly escalations = new EscalationBook()
   /** Tree root of each agent that registered requests, so a native child's list still reaches its lead. */
   private readonly escalationRoots = new Map<string, string>()
+  /** Version-watch messages of the last profile load, shown in every tree's panel next to the guard reminders. */
+  versionNotices: WarningRow[] = []
 
   constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}) {
     this.now = options.now ?? Date.now
@@ -200,7 +204,7 @@ export class Swarm {
   // ── profiles ────────────────────────────────────────────────────────────
 
   /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
-  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale' } = {}): Promise<string[]> {
+  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale'; refreshVersions?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const warnings: string[] = [...this.routingWarnings]
     let inputs = this.config.profiles
     if (inputs.length === 0) {
@@ -234,6 +238,15 @@ export class Swarm {
     const epMapping = mappingOption(ep?.mapping)
     const epLoad = ep?.enabled ? loadSnapshot(ADAPTERS.epoch!, { fetch: this.fetchImpl, timeoutMs: ep.timeoutMs },
       epMapping ? { mapping: epMapping } : {}, ep.cacheFile, epRefresh, { maxAgeDays: ep.maxAgeDays }) : undefined
+    // Version watch only decides which board row applies, so it is not queried without a board.
+    const vc = this.config.leaderboards.versions
+    const wantVersions = options.refreshVersions ?? options.refreshLeaderboard
+    const watching = Boolean(vc?.enabled) && Object.keys(vc?.watch ?? {}).length > 0
+    const versionsLoad: Promise<VersionsResult> | undefined = watching && (lb.enabled || ep?.enabled)
+      ? loadVersions({ fetch: this.fetchImpl, timeoutMs: vc.timeoutMs }, { sources: vc.sources ?? [], watch: vc.watch, cacheFile: vc.cacheFile, maxAgeDays: vc.maxAgeDays },
+        wantVersions === true ? true : wantVersions === 'if-stale' ? 'if-stale' : false, this.now())
+        .catch((error: unknown): VersionsResult => ({ served: {}, dates: {}, unverified: {}, notices: [`上游版本监测出错（${String((error as Error)?.message ?? error)}），这次按原有的版本守卫处理。`], info: [], fetched: false }))
+      : undefined
     if (pc?.enabled) {
       const res = await pricesLoad!
       warnings.push(...res.warnings)
@@ -253,12 +266,24 @@ export class Swarm {
     // Both boards load independently; calibration then runs LiveBench first and Epoch last, so Epoch wins
     // a strength key both provide (user-written values are never touched).
     const sources: CalibrationSource[] = []
+    const versionNotices: string[] = []
+    let watchOpts: Pick<CalibrationSource['opts'], 'served' | 'versionDates'> = {}
+    if (versionsLoad) {
+      const res = await versionsLoad
+      const known = new Set(normalized.profiles.map(p => p.id))
+      for (const id of Object.keys(vc.watch)) if (!known.has(id)) res.notices.push(`leaderboards.versions.watch 里的档案 ${id} 不存在，已忽略。`)
+      warnings.push(...res.info, ...res.notices)
+      versionNotices.push(...res.notices)
+      watchOpts = { served: res.served, versionDates: res.dates }
+    } else if (watching) {
+      warnings.push('上游版本监测已启用，但没有启用任何榜单（leaderboards.livebench / leaderboards.epoch），这次不查询。')
+    }
     if (lb.enabled) {
       const res = await lbLoad!
       warnings.push(...res.warnings)
       // A stale cache that could not be refreshed is worth a warning in the Host log, not just an info line.
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiveBench 缓存已过期且重新拉取失败'}`)
-      if (res.snapshot) sources.push({ id: 'livebench', snapshot: res.snapshot, aliases: lb.aliases, opts: { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact', pinned: lb.pinned ?? [], configKey: 'leaderboards.livebench' } })
+      if (res.snapshot) sources.push({ id: 'livebench', snapshot: res.snapshot, aliases: lb.aliases, opts: { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact', pinned: lb.pinned ?? [], configKey: 'leaderboards.livebench', ...watchOpts } })
     } else if (options.refreshLeaderboard === true && !ep?.enabled) {
       warnings.push('LiveBench 未启用（leaderboards.livebench.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { livebench: { enabled: true } }。')
     }
@@ -270,7 +295,7 @@ export class Swarm {
         const skipped = res.snapshot.skipped ?? []
         if (skipped.length) warnings.push(`Epoch 数据包里 ${skipped.length} 个基准不可用，对应能力键这次不校准：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`)
         // The configured mapping applies to a cached snapshot too (its rows hold per-benchmark scores).
-        sources.push({ id: 'epoch', snapshot: { ...res.snapshot, mapping: epMapping ?? EPOCH_MAPPING }, aliases: ep.aliases, opts: { fillPrice: false, thresholds, segment: ep.match !== 'exact', pinned: ep.pinned ?? [], configKey: 'leaderboards.epoch' } })
+        sources.push({ id: 'epoch', snapshot: { ...res.snapshot, mapping: epMapping ?? EPOCH_MAPPING }, aliases: ep.aliases, opts: { fillPrice: false, thresholds, segment: ep.match !== 'exact', pinned: ep.pinned ?? [], configKey: 'leaderboards.epoch', ...watchOpts } })
       }
     } else if (options.refreshLeaderboard === true && !lb.enabled) {
       warnings.push('Epoch 未启用（leaderboards.epoch.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { epoch: { enabled: true } }。')
@@ -278,6 +303,7 @@ export class Swarm {
     for (const { source, report } of calibrateInOrder(normalized.profiles, sources)) {
       const label = source.id === 'epoch' ? 'Epoch' : 'LiveBench'
       warnings.push(...report.warnings)
+      versionNotices.push(...report.versionNotices)
       for (const a of report.applied) warnings.push(`${label} ${source.snapshot.release}：${a.profile} ← ${a.model}（${a.keys.join(', ') || '无新字段'}${a.how === 'segment' ? `；按名字片段唯一匹配，不对请写 leaderboards.${source.id}.aliases` : ''}）`)
     }
     deriveEffortCosts(normalized.profiles, this.effort)
@@ -290,8 +316,21 @@ export class Swarm {
     if (this.lastSwitch && this.now() - this.lastSwitch.seenAt >= after) this.lastSwitch = undefined
     this.armPriceClock()
     this.warnings = warnings
-    for (const w of warnings) this.ctx.logger.info(`dsh-swarm: ${w}`)
+    // Version-watch messages go three ways: the warnings above, the Host log at warn level, and the panel.
+    const noticed = [...new Set(versionNotices)]
+    for (const w of warnings) if (!noticed.includes(w)) this.ctx.logger.info(`dsh-swarm: ${w}`)
+    for (const w of noticed) this.ctx.logger.warn(`dsh-swarm: ${w}`)
+    this.setVersionNotices(noticed)
     return warnings
+  }
+
+  /** Replace the panel's version-watch rows. Unchanged texts keep their rows, so a reload publishes nothing new. */
+  private setVersionNotices(texts: readonly string[]): void {
+    const rows = texts.slice(0, 12).map(t => t.slice(0, 300))
+    if (rows.length === this.versionNotices.length && rows.every((t, i) => this.versionNotices[i]!.text === t)) return
+    const at = new Date(this.now()).toISOString()
+    this.versionNotices = rows.map(text => ({ at, outcome: 'version' as const, text }))
+    for (const root of this.rootAgents.keys()) this.changed(root)
   }
 
   /**
@@ -316,7 +355,7 @@ export class Swarm {
   }
 
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh() })
+    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh(), refreshVersions: 'if-stale' })
       .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
   }
 
@@ -523,7 +562,7 @@ export class Swarm {
       v: STATUS_VERSION, root, at: Date.now(), tiers,
       high: { running: this.tracker.highLoad(root), max: this.effort.highConcurrency, threshold: this.effort.highThreshold },
       tree: { running: tree.running, limit: tree.limit, ...maxDepth !== undefined ? { maxDepth } : {} },
-      runs: rows, warnings, ledger,
+      runs: rows, warnings: [...warnings, ...this.versionNotices], ledger,
       ...usage ? { usage } : {},
     }
   }

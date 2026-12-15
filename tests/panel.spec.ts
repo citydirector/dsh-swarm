@@ -118,7 +118,8 @@ describe('session panel (swarmStatus projection fed by plugin records)', () => {
   it('writes ignorable plugin records outside the model-visible surface, and skips unchanged snapshots', async () => {
     const s = await setup({ swarm: { panel: { debounceMs: 10 } } })
     await callTool(s, 'swarm_delegate', { description: 'look', prompt: 'p', task_type: 'search', reason: '只读' })
-    await wait(80)
+    // Poll instead of a fixed delay: under a loaded full run the debounced publish can land late.
+    for (let i = 0; i < 40 && s.swarm.publisher!.state.appended === 0; i++) await wait(50)
     await s.swarm.publisher!.settle()
     const before = s.swarm.publisher!.state.appended
     expect(before).toBeGreaterThan(0)

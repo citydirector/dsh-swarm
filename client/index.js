@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
           cols: ["名称", "profile", "模型", "强度", "档位", "状态", "耗时"],
           native: "原生",
           warnings: "原生守卫提醒",
+          versions: "上游版本提醒",
           ledger: (n) => `最近分派（${n} 条）`,
           updated: (s) => `更新于 ${s} 前`,
           usage: "子代理用量",
@@ -92,6 +93,7 @@ window.__ModuleLoader__.load({
           cols: ["Name", "Profile", "Model", "Effort", "Tier", "State", "Time"],
           native: "native",
           warnings: "Native guard",
+          versions: "Upstream versions",
           ledger: (n) => `Recent dispatches (${n})`,
           updated: (s) => `updated ${s} ago`,
           usage: "Subagent usage",
@@ -157,7 +159,7 @@ window.__ModuleLoader__.load({
       function panelView(status, now, lang2) {
         const t = COPY[lang2];
         if (!status || status.runs.length === 0 && status.ledger.length === 0 && status.warnings.length === 0) {
-          return { empty: true, summary: [], tiers: [], runs: [], warnings: [], ledger: [], ledgerTitle: "", updated: "", live: false };
+          return { empty: true, summary: [], tiers: [], runs: [], warnings: [], versions: [], ledger: [], ledgerTitle: "", updated: "", live: false };
         }
         const tiers = status.tiers.map((x) => ({
           tier: x.tier,
@@ -180,7 +182,8 @@ window.__ModuleLoader__.load({
           summary,
           tiers,
           runs: status.runs.map((r) => runView(r, now, lang2)),
-          warnings: status.warnings.slice().reverse().map((w) => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
+          warnings: status.warnings.filter((w) => w.outcome !== "version").reverse().map((w) => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
+          versions: status.warnings.filter((w) => w.outcome === "version").map((w) => w.text),
           ledger,
           ledgerTitle: t.ledger(ledger.length),
           updated: t.updated(duration(now - status.at)),
@@ -855,6 +858,48 @@ window.__ModuleLoader__.load({
             },
             {
               path: [
+                "leaderboards",
+                "versions",
+                "enabled"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "上游版本监测",
+                "查出被监测档案的 API 名现在对应哪个发布版本，榜单分数只在版本对得上时套用。会联网；监测哪些档案写在配置文件的 leaderboards.versions.watch。"
+              ],
+              en: [
+                "Upstream version watch",
+                "Finds which dated release a watched profile's API name serves now; board scores apply only to that release. Uses the network; the watched profiles are listed in leaderboards.versions.watch in the config file."
+              ]
+            },
+            {
+              path: [
+                "leaderboards",
+                "versions",
+                "sources"
+              ],
+              kind: "json",
+              default: [
+                "models.dev",
+                "openrouter"
+              ],
+              options: [
+                "models.dev",
+                "openrouter",
+                "huggingface"
+              ],
+              zh: [
+                "版本数据源（按顺序回退）",
+                "JSON 数组，可用 models.dev、openrouter、huggingface。前一个失败就用下一个并提示；只有 models.dev 直接给出当前版本，其余按最新发布推断。"
+              ],
+              en: [
+                "Version sources (fallback order)",
+                "A JSON array of models.dev, openrouter, huggingface. The next one is used when one fails, with a notice; only models.dev states the current version, the others infer it from the newest release."
+              ]
+            },
+            {
+              path: [
                 "catalogAutofill"
               ],
               kind: "boolean",
@@ -1220,6 +1265,16 @@ window.__ModuleLoader__.load({
           "exact": [
             "只认 Epoch 里完全同名或别名。",
             "Exact Epoch name or alias only."
+          ]
+        },
+        "leaderboards.versions.enabled": {
+          "true": [
+            "会联网查询 watch 里各档案当前对应的发布版本；榜上有这个版本就自动对上，没有就不套用旧版本的分数。",
+            "Queries the release each watched profile serves; its board row is bound automatically, and other releases' scores are not applied."
+          ],
+          "false": [
+            "不查询上游版本；带日期版本的行只靠别名和版本守卫判断。",
+            "No version queries; dated rows rely on aliases and the version guard."
           ]
         },
         "catalogAutofill": {
@@ -2555,6 +2610,118 @@ window.__ModuleLoader__.load({
             ]]
           ]
         },
+        "leaderboards.versions.enabled": {
+          zh: [
+            ["作用", [
+              "厂商会在同一个 API 名下换版本而不改名，榜单按版本逐个收录、而且滞后。这一项查出被监测档案的 API 名现在对应哪个发布版本，据此决定榜单分数能不能套用。",
+              "只对配置文件里 leaderboards.versions.watch 列出的档案生效；没有启用 LiveBench 或 Epoch 时不查询。"
+            ]],
+            ["取值", [
+              "开：联网查询；结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查。",
+              "关：不查询，带日期版本的行只靠别名和版本守卫。"
+            ]],
+            ["套用规则", [
+              "榜上有当前版本的行：自动对上这一行（等同别名），并提示是哪个来源确认的。",
+              "榜上还没有当前版本的行：这个榜单的任何行都不套用，保持原值并提示。",
+              "手写了别名：以别名为准；别名不是当前版本时不套用并提示，除非档案在该榜单的 pinned 里。",
+              "各来源都失败又没有缓存：记为未核实，不阻断，按原有的版本守卫处理。"
+            ]],
+            ["核实与推断", [
+              "models.dev 直接给出 API 名当前的版本，算核实。",
+              "OpenRouter 和 Hugging Face 只列出有哪些版本，取最新一版当作当前版本，算推断，提示里会写明「未直接核实」。"
+            ]],
+            ["watch 怎么写", [
+              "每个档案写 family（榜单上去掉日期后缀的名字），可选 modelsDev（models.dev 上的「提供方 id/模型 id」）和 huggingface（author、search）。",
+              "例：flash: { modelsDev: deepseek/deepseek-flash, family: deepseek-v4.1-flash, huggingface: { author: deepseek-ai, search: DeepSeek-V4.1-Flash } }。"
+            ]],
+            ["关联", [
+              "有发布日期时，版本新旧一律按日期比较，4 位 MMDD 后缀跨年也不会比错。",
+              "提示同时出现在 /swarm-scores 的输出、会话 swarm 标签页的「上游版本提醒」和 Host 日志里。"
+            ]],
+            ["建议", [
+              "默认关闭。",
+              "档案走的是会静默换版本的 API 名、又想用榜单分数时开启，并在 watch 里写上这些档案。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "Providers replace the model behind one API name without renaming it, and boards list releases one by one, later. This finds which dated release a watched profile's API name serves now and decides from that whether a board score may be applied.",
+              "Only profiles listed in leaderboards.versions.watch in the config file are covered; nothing is queried unless LiveBench or Epoch is enabled."
+            ]],
+            ["Values", [
+              "On: uses the network; answers are cached in versions.json and resolved again after maxAgeDays (default 1).",
+              "Off: no queries; dated rows rely on aliases and the version guard."
+            ]],
+            ["How scores apply", [
+              "The board has a row of the current release: that row is bound automatically (like an alias), and a notice names the source that confirmed it.",
+              "The board has no row of the current release yet: no row of that board is applied, values stay as they are, and a notice says so.",
+              "A handwritten alias decides the row; when it is not the current release it is not applied and a notice says so, unless the profile is in that board's pinned list.",
+              "Every source failed and there is no cache: the profile counts as unverified, nothing is blocked, and the ordinary version guard applies."
+            ]],
+            ["Verified and inferred", [
+              "models.dev states the release behind an API name: verified.",
+              "OpenRouter and Hugging Face only list the releases; the newest is taken as current: inferred, and the notice says it was not verified directly."
+            ]],
+            ["Writing watch", [
+              "Per profile: family (the board name without its date suffix), optionally modelsDev (provider id/model id on models.dev) and huggingface (author, search).",
+              "Example: flash: { modelsDev: deepseek/deepseek-flash, family: deepseek-v4.1-flash, huggingface: { author: deepseek-ai, search: DeepSeek-V4.1-Flash } }."
+            ]],
+            ["Related", [
+              "With release dates known, versions are ordered by date, so a 4-digit MMDD suffix is not misread across a year boundary.",
+              "Notices appear in the /swarm-scores output, under Upstream versions in the swarm tab, and in the Host log."
+            ]],
+            ["Advice", [
+              "Off by default.",
+              "Turn it on when a profile uses an API name that changes release silently and you want board scores for it; list those profiles in watch."
+            ]]
+          ]
+        },
+        "leaderboards.versions.sources": {
+          zh: [
+            ["作用", [
+              "查询当前版本用哪些数据源、按什么顺序回退。都是公开接口，不需要密钥。"
+            ]],
+            ["取值", [
+              "models.dev：按 watch 里的 modelsDev 读条目，直接给出当前版本（核实）。",
+              "openrouter：按 family 取日期最新的发布（推断）。",
+              "huggingface：按 watch 里的 huggingface 查询取最新的仓库（推断），只适用于开源权重。"
+            ]],
+            ["回退", [
+              "前一个来源不可用（网络、非 200、内容无法解析）或没有该档案的条目，就用下一个，并提示原因，例：models.dev 不可用（HTTP 503），已改用 OpenRouter 的版本数据；当前版本按最新发布推断，未直接核实。",
+              "全部失败读本地缓存并写明缓存日期；没有缓存记为未核实。失败的结果不写进缓存。",
+              "同一原因在一次刷新里只提示一次。"
+            ]],
+            ["一致性", [
+              "models.dev 给出的版本早于另一个来源上同型号的最新发布时，提示 models.dev 可能还没更新。"
+            ]],
+            ["建议", [
+              '保持默认的 ["models.dev", "openrouter"]。',
+              '模型有开源权重、又想多一个备用来源时，在末尾加上 "huggingface"。'
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "Which sources resolve the current release, and in what fallback order. All are public endpoints; no key is needed."
+            ]],
+            ["Values", [
+              "models.dev: reads the entry named by modelsDev in watch and states the current release (verified).",
+              "openrouter: takes the newest release of the family (inferred).",
+              "huggingface: takes the newest repository of the huggingface query in watch (inferred); open weights only."
+            ]],
+            ["Fallback", [
+              "When a source is unavailable (network, non-200, unreadable content) or lacks the profile, the next one is used and a notice gives the reason, for example: models.dev unavailable (HTTP 503), using OpenRouter instead; the current release is inferred from the newest one.",
+              "When all fail the local cache is read and its date is stated; without a cache the profile is unverified. Failed results are never cached.",
+              "One reason is reported once per refresh."
+            ]],
+            ["Consistency", [
+              "When models.dev states a release older than the newest one another source lists for the same model, a notice says models.dev may not be updated yet."
+            ]],
+            ["Advice", [
+              'Keep the default ["models.dev", "openrouter"].',
+              'Append "huggingface" when the model has open weights and you want one more fallback.'
+            ]]
+          ]
+        },
         "catalogAutofill": {
           zh: [
             ["作用", [
@@ -2762,6 +2929,10 @@ window.__ModuleLoader__.load({
             if (t === "") return "clear";
             try {
               const v = JSON.parse(t);
+              if (Array.isArray(field.default)) {
+                if (!Array.isArray(v) || v.some((s) => typeof s !== "string" || field.options !== void 0 && !field.options.includes(s))) return void 0;
+                return { value: v };
+              }
               if (v === null || typeof v !== "object" || Array.isArray(v)) return void 0;
               for (const x of Object.values(v)) if (!Array.isArray(x) || x.some((s) => typeof s !== "string")) return void 0;
               return { value: v };
@@ -2930,7 +3101,7 @@ window.__ModuleLoader__.load({
           overridden: "已改",
           reset: "恢复默认",
           invalidNumber: "请填非负整数",
-          invalidJson: "JSON 格式不对：要一个对象，值是字符串数组",
+          invalidJson: "JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值",
           more: "说明与建议",
           form: { unavailable: "配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）", readOnly: "配置只读", saveFailed: "保存没有生效，请检查输入后再试", saving: "保存中…", save: "保存" }
         },
@@ -2941,7 +3112,7 @@ window.__ModuleLoader__.load({
           overridden: "Changed",
           reset: "Reset",
           invalidNumber: "Enter a whole number ≥ 0",
-          invalidJson: "Invalid JSON: an object whose values are string arrays",
+          invalidJson: "Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values",
           more: "Details and advice",
           form: { unavailable: "Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)", readOnly: "Read only", saveFailed: "The save did not land; check the values and try again", saving: "Saving…", save: "Save" }
         }
@@ -3255,6 +3426,8 @@ window.__ModuleLoader__.load({
             view.usage?.note ? h("div", { style: { opacity: 0.7, fontSize: F.small } }, view.usage.note) : null,
             view.warnings.length > 0 ? h("div", { style: section }, t.warnings) : null,
             view.warnings.length > 0 ? h("ul", { style: { margin: 0, paddingLeft: 18 } }, ...view.warnings.map((w, i) => h("li", { key: i, style: { color: "var(--warning, #b7791f)" } }, w))) : null,
+            view.versions.length > 0 ? h("div", { style: section }, t.versions) : null,
+            view.versions.length > 0 ? h("ul", { "data-swarm-versions": "list", style: { margin: 0, paddingLeft: 18 } }, ...view.versions.map((w, i) => h("li", { key: i, style: { color: "var(--warning, #b7791f)" } }, w))) : null,
             view.ledger.length > 0 ? h("div", { style: section }, view.ledgerTitle) : null,
             view.ledger.length > 0 ? h("ul", { style: { margin: 0, paddingLeft: 18, fontFamily: "var(--font-mono, monospace)", fontSize: F.code } }, ...view.ledger.map((x, i) => h("li", { key: i }, x))) : null
           );

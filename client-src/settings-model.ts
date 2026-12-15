@@ -84,6 +84,11 @@ export function parseText(field: SettingField, text: string): { value: unknown }
       if (t === '') return 'clear'
       try {
         const v = JSON.parse(t) as unknown
+        // A field whose default is a list takes a list of strings, limited to `options` when the field names them.
+        if (Array.isArray(field.default)) {
+          if (!Array.isArray(v) || v.some(s => typeof s !== 'string' || (field.options !== undefined && !field.options.includes(s)))) return undefined
+          return { value: v }
+        }
         if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined
         // aliases: { profileId: string[] }
         for (const x of Object.values(v as Record<string, unknown>)) if (!Array.isArray(x) || x.some(s => typeof s !== 'string')) return undefined

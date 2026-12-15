@@ -59,6 +59,29 @@ export interface EpochConfig {
   timeoutMs: number
 }
 
+/** How one profile's upstream version is watched (see versions.ts). */
+export interface VersionWatch {
+  /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
+  modelsDev?: string
+  /** Model family whose dated releases are the candidates (the board name without its date suffix). */
+  family: string
+  /** Hugging Face listing, read only when `huggingface` is among the sources. */
+  huggingface?: { author?: string; search?: string }
+}
+
+/** Upstream version watch: which dated release each watched profile's API name serves now. */
+export interface VersionsConfig {
+  enabled: boolean
+  /** Sources in fallback order. */
+  sources: Array<'models.dev' | 'openrouter' | 'huggingface'>
+  /** profile id → watch settings. */
+  watch: Record<string, VersionWatch>
+  cacheFile: string
+  /** A cached answer older than this is resolved again at startup; 0 = never expires. */
+  maxAgeDays: number
+  timeoutMs: number
+}
+
 /** Online price catalog (LiteLLM price table), including off-peak windows. */
 export interface PriceSourceConfig {
   enabled: boolean
@@ -122,7 +145,7 @@ export interface Config {
   /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
-  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig }
+  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; versions: VersionsConfig }
   prices: PricesConfig
   /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
   usage: UsageConfig
@@ -324,6 +347,21 @@ export const Config: z<Config> = z.object({
       pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
       mapping: z.dict(z.dict(z.number().min(0))).description('基准名（benchmark_metadata.csv 的 benchmark 列）→ 能力键与权重，整体替换内置映射。不写用内置的五个基准。'),
       timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    versions: z.object({
+      enabled: z.boolean().default(false).description('上游版本监测：查出被监测档案的 API 名当前对应哪个发布版本，榜单分数只在版本对得上时套用。会联网。只对 watch 里列出的档案生效。'),
+      sources: z.array(z.union(['models.dev', 'openrouter', 'huggingface'] as const)).default(['models.dev', 'openrouter']).description('数据源，按顺序回退。models.dev 直接给出 API 名当前的版本；openrouter 和 huggingface 只列出有哪些日期版本，取最新一版当作当前版本（推断，未直接核实）。前一个失败或没有该档案的条目时用下一个，并给出提示。'),
+      watch: z.dict(z.object({
+        modelsDev: z.string().description('models.dev 上的「提供方 id/模型 id」，写档案路由实际调用的官方 API 名，如 deepseek/deepseek-flash。不写就不查 models.dev。'),
+        family: z.string().description('型号基名：榜单上去掉日期后缀的名字，如 deepseek-v4.1-flash。必填。'),
+        huggingface: z.object({
+          author: z.string().description('Hugging Face 上的作者，如 deepseek-ai。'),
+          search: z.string().description('搜索词，如 DeepSeek-V4.1-Flash。'),
+        }).description('可选，只有开源权重的模型才有；sources 里列了 huggingface 才会查。'),
+      })).default({}).description('档案 id → 监测设置。只在配置文件里写，例：{ flash: { modelsDev: "deepseek/deepseek-flash", family: "deepseek-v4.1-flash" } }。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/versions.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。各来源都失败时读它，失败的结果不会写进去。'),
+      maxAgeDays: z.natural().default(1).description('缓存按天过期：启动时发现某个被监测档案没有缓存、或缓存超过这么多天，就重新查询一次；查询失败继续用旧缓存并提醒。0 表示永不过期（没有缓存时仍查一次）。'),
+      timeoutMs: z.natural().default(15_000).description('每个来源单次请求的超时（毫秒）。各来源同时请求，总等待不超过这个值。'),
     }).default({} as never),
   }).default({} as never),
   prices: z.object({

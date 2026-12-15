@@ -24,6 +24,8 @@ export interface MatchResult {
   /** How each match was made: `exact`, `alias` or `segment`. */
   how: Map<string, 'exact' | 'alias' | 'segment'>
   warnings: string[]
+  /** The subset of `warnings` that comes from version watch (`served`): bindings, missing rows, alias conflicts. */
+  notices: string[]
 }
 
 /** Name split into tokens on `-`, `.`, `_`, `:`, `/` (so `opus-5.5` and `claude-opus-5-5` share `opus 5 5`). */
@@ -60,6 +62,36 @@ export interface MatchOptions {
   pinned?: readonly string[]
   /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
   configKey?: string
+  /**
+   * Release dates of date versions. Where both versions have a date they are ordered by it, so an MMDD
+   * token is not misread across a year boundary; tokens are compared only when a date is missing.
+   */
+  versionDates?: VersionDates
+  /**
+   * Profile id → the release its API name serves now (version watch). Such a profile takes the board row
+   * of exactly that release and no other; a user alias still decides the row, but is applied only when it
+   * is that release or the profile is pinned.
+   */
+  served?: Readonly<Record<string, ServedVersion>>
+}
+
+/** Release dates known for date versions: base key → version token (`''` = the unsuffixed release) → `YYYY-MM-DD`. */
+export type VersionDates = Record<string, Record<string, string>>
+
+/** The release an API name currently serves, as resolved by version watch (see versions.ts). */
+export interface ServedVersion {
+  /** Base key (see `baseKey`) of the served model. */
+  base: string
+  /** Date-version token; undefined = the first release, which carries no suffix. */
+  version?: string
+  /** Release date, `YYYY-MM-DD`. */
+  date?: string
+  /** Display name of the source that gave it. */
+  source: string
+  /** True when it is the newest listed release, taken as what the API name points at; false when a source states it. */
+  inferred: boolean
+  /** Day the value was cached, when no source could be read this time. */
+  cachedAt?: string
 }
 
 /** A 4-digit (MMDD), 6-digit or 8-digit (YYYYMMDD) all-numeric token: a date-version suffix. */
@@ -79,7 +111,53 @@ export function versionBase(name: string): { base: string; version?: string } {
 }
 
 /** Grouping key of a base name, so `deepseek-v4.1-flash` and `deepseek-v4-1-flash` fall together. */
-const baseKey = (name: string): string => nameTokens(versionBase(name).base).join('-')
+export const baseKey = (name: string): string => nameTokens(versionBase(name).base).join('-')
+
+/** An 8-digit token states its own date. Shorter ones (MMDD, 6 digits) do not name the year reliably. */
+export function tokenDate(token: string | undefined): string | undefined {
+  const m = /^(20\d{2})(\d{2})(\d{2})$/.exec(token ?? '')
+  if (!m) return undefined
+  const month = Number(m[2])
+  const day = Number(m[3])
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? `${m[1]}-${m[2]}-${m[3]}` : undefined
+}
+
+/** Release date of one version of a base: the table first, else the date an 8-digit token states. */
+export function versionDate(dates: VersionDates | undefined, base: string, version: string | undefined): string | undefined {
+  return dates?.[base]?.[version ?? ''] ?? tokenDate(version)
+}
+
+/**
+ * Order two versions of one base: negative when `a` is older, positive when newer, 0 when the same.
+ * Dates decide when both are known; otherwise tokens of equal length are compared as text. `undefined`
+ * means the two cannot be ordered.
+ */
+export function compareVersions(a: { version?: string; date?: string }, b: { version?: string; date?: string }): number | undefined {
+  if (a.date && b.date) return a.date < b.date ? -1 : a.date > b.date ? 1 : 0
+  if (a.version !== undefined && b.version !== undefined && a.version.length === b.version.length) return a.version < b.version ? -1 : a.version > b.version ? 1 : 0
+  return undefined
+}
+
+/** Short name of a release in messages: its version token, or a phrase for the unsuffixed first release. */
+export function servedName(served: { version?: string }): string {
+  return served.version ?? '不带日期后缀的初版'
+}
+
+/** A release with its date: `1214（2026-12-14 发布）`. */
+export function servedLabel(served: { version?: string; date?: string }): string {
+  return `${servedName(served)}${served.date ? `（${served.date} 发布）` : ''}`
+}
+
+/** A served release with its date and where the answer came from: `1214（2026-12-14 发布，来源 models.dev）`. */
+export function servedText(served: ServedVersion): string {
+  const parts = [
+    ...served.date ? [`${served.date} 发布`] : [],
+    `来源 ${served.source}`,
+    ...served.inferred ? ['按最新发布推断，未直接核实'] : [],
+    ...served.cachedAt ? [`${served.cachedAt} 的缓存`] : [],
+  ]
+  return `${servedName(served)}（${parts.join('，')}）`
+}
 
 /** Tokens of `hay` outside the first contiguous run of `needle` (all of `hay` when there is none). */
 function outsideRun(hay: readonly string[], needle: readonly string[]): string[] {
@@ -135,6 +213,18 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
   const matches = new Map<string, BoardRow>()
   const how = new Map<string, 'exact' | 'alias' | 'segment'>()
   const warnings: string[] = []
+  const notices: string[] = []
+  const note = (text: string): void => { warnings.push(text); notices.push(text) }
+  const dateOf = (name: string): string | undefined => versionDate(opts.versionDates, baseKey(name), versionBase(name).version)
+  /** Whether a board row is the release a profile's API name serves now. */
+  const isServed = (row: BoardRow, served: ServedVersion): boolean => {
+    if (baseKey(row.model) !== served.base) return false
+    const v = versionBase(row.model).version
+    if (v !== undefined && v === served.version) return true
+    const d = dateOf(row.model)
+    if (d !== undefined && served.date !== undefined) return d === served.date
+    return v === undefined && served.version === undefined
+  }
   const tokenized = opts.segment ? rows.map(r => ({ row: r, tokens: nameTokens(r.model) })) : []
   const pinned = new Set(opts.pinned ?? [])
   const configKey = opts.configKey ?? 'leaderboards.<source>'
@@ -142,16 +232,21 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
    * Record a match unless the row carries a date version and the board already has a newer one of the
    * same base: providers swap versions behind one API name, so an old binding is not applied silently.
    */
-  const accept = (profile: Profile, row: BoardRow, kind: 'exact' | 'alias' | 'segment'): void => {
-    const v = guard ? versionBase(row.model).version : undefined
-    if (v !== undefined) {
+  const accept = (profile: Profile, row: BoardRow, kind: 'exact' | 'alias' | 'segment', served?: ServedVersion): void => {
+    const own = { version: versionBase(row.model).version, date: dateOf(row.model) }
+    if (guard && (own.version !== undefined || own.date !== undefined)) {
       const others = [...variants.get(baseKey(row.model)) ?? []]
-        .map(([key, shown]) => ({ version: versionBase(key).version, shown }))
-        .filter((x): x is { version: string; shown: string } => x.version !== undefined && x.version !== v)
-      const odd = others.filter(x => x.version.length !== v.length)
-      if (odd.length) warnings.push(`${source}：档案 ${profile.id} 绑定的 ${row.model} 与榜上的 ${odd.map(x => x.shown).join('、')} 版本号位数不同，无法比较新旧，照常套用；请人工确认 API 当前对应哪个版本。`)
-      const newest = others.filter(x => x.version.length === v.length && x.version > v).sort((a, b) => a.version.localeCompare(b.version)).at(-1)
-      if (newest) {
+        .map(([key, shown]) => ({ version: versionBase(key).version, date: dateOf(key), shown }))
+        .filter(x => x.version !== own.version)
+        .map(x => ({ ...x, order: compareVersions(x, own) }))
+      // Both carry a version token, but neither dates nor tokens of equal length order them.
+      const odd = others.filter(x => x.order === undefined && x.version !== undefined && own.version !== undefined)
+      if (odd.length && !served) warnings.push(`${source}：档案 ${profile.id} 绑定的 ${row.model} 与榜上的 ${odd.map(x => x.shown).join('、')} 版本号位数不同，无法比较新旧，照常套用；请人工确认 API 当前对应哪个版本。`)
+      const newest = others.filter(x => x.order !== undefined && x.order > 0).sort((a, b) => compareVersions(a, b) ?? 0).at(-1)
+      if (newest && served) {
+        // The row is the release a source reports as current; a newer row means that report may lag.
+        note(`${source}：档案 ${profile.id} 对上的 ${row.model} 是 ${served.source} 给出的当前版本，但榜上还有更新的 ${newest.shown}；版本数据可能滞后，请核对。`)
+      } else if (newest) {
         if (!pinned.has(profile.id)) {
           warnings.push(`${source}：档案 ${profile.id} 绑定 ${row.model}，榜上已有更新的 ${newest.shown}，这次不套用。如果 API 已换到 ${newest.shown}，请把别名改成 ${newest.shown}；确认仍用 ${row.model} 就在 ${configKey}.pinned 里列出该档案。`)
           return
@@ -168,6 +263,22 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
     const names = aliased ? aliases[profile.id]! : [profile.route.model]
     // The guard applies only to guessed matches of a name that does not state a version itself.
     const guarded = guard && !aliased && versionBase(names[0]!).version === undefined
+    const served = opts.served?.[profile.id]
+    if (served && !aliased) {
+      // Version watch knows the release: bind to its row, like an alias, or to nothing.
+      const hits = new Map<string, BoardRow>()
+      for (const row of rows) if (isServed(row, served)) hits.set(row.model, row)
+      const picked = resolve(hits, opts.equivalent)
+      if (picked === 'many') note(`${source}：档案 ${profile.id} 当前为 ${servedText(served)}，榜上有多行对应这个版本（${[...hits.keys()].slice(0, 6).join('、')}），未采用。请在别名表里写准确的名字。`)
+      else if (!picked) note(`${source}：档案 ${profile.id} 当前为 ${servedText(served)}，榜上还没有 ${servedName(served)} 的成绩，保持原值。`)
+      else {
+        note(served.inferred || served.cachedAt
+          ? `${source}：档案 ${profile.id} 当前为 ${servedText(served)}，已对上榜上的 ${picked.model}。`
+          : `${source}：档案 ${profile.id} 按 ${served.source} 确认当前为 ${servedLabel(served)}，已对上榜上的 ${picked.model}。`)
+        accept(profile, picked, 'alias', served)
+      }
+      continue
+    }
     const found = new Map<string, BoardRow>()
     // The full name first: an alias like `deepseek/deepseek-flash` must not collide with `x/deepseek-flash`
     // once the provider prefix is stripped.
@@ -175,9 +286,18 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
     if (found.size === 0) for (const name of names) for (const row of index.get(normalizeName(name)) ?? []) found.set(row.model, row)
     const exact = resolve(found, opts.equivalent)
     if (exact && exact !== 'many') {
+      if (served && !isServed(exact, served)) {
+        // The user's alias names another release than the one served now.
+        const keep = pinned.has(profile.id)
+        note(`${source}：档案 ${profile.id} 的别名 ${exact.model} 不是当前版本 ${servedText(served)}${keep
+          ? `；该档案在 ${configKey}.pinned 里，照常套用。`
+          : `，这次不套用。删掉别名或改成当前版本即可自动对上；确认 API 仍是 ${exact.model} 就在 ${configKey}.pinned 里列出该档案。`}`)
+        if (keep) { matches.set(profile.id, exact); how.set(profile.id, 'alias') }
+        continue
+      }
       const versions = guarded ? versionsOf(exact) : undefined
       if (versions) { warnings.push(ambiguousWarning(profile, names[0]!, versions)); continue }
-      accept(profile, exact, aliased ? 'alias' : 'exact'); continue
+      accept(profile, exact, aliased ? 'alias' : 'exact', served); continue
     }
     if (exact === 'many') { warnings.push(`${source}：档案 ${profile.id} 匹配到多个模型（${[...found.keys()].slice(0, 6).join('、')}），未采用。请在别名表里写准确的名字。`); continue }
     const needle = nameTokens(names[0]!)
@@ -209,7 +329,7 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
     ])].slice(0, 3)
     warnings.push(`${source}：档案 ${profile.id}（${names.join('、')}）在榜单里没有${opts.segment && !aliased ? '同名或唯一片段匹配' : '完全同名'}的模型，未采用${hints.length ? `。相近的有 ${hints.join('、')}，确认后写进别名表` : ''}。`)
   }
-  return { matches, how, warnings }
+  return { matches, how, warnings, notices }
 }
 
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
@@ -234,12 +354,15 @@ export function percentileScale(rows: readonly BoardRow[]): Map<string, Record<s
 export interface CalibrationReport {
   applied: Array<{ profile: string; model: string; keys: string[]; how: 'exact' | 'alias' | 'segment' }>
   warnings: string[]
+  /** The warnings that come from version watch (also listed in `warnings`). */
+  versionNotices: string[]
 }
 
 /** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
-export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean; pinned?: readonly string[]; configKey?: string }): CalibrationReport {
-  const { matches, how, warnings } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, {
+export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean; pinned?: readonly string[]; configKey?: string; served?: MatchOptions['served']; versionDates?: VersionDates }): CalibrationReport {
+  const { matches, how, warnings, notices } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, {
     segment: opts.segment ?? false, pinned: opts.pinned ?? [], configKey: opts.configKey ?? `leaderboards.${snapshot.source}`,
+    ...opts.served ? { served: opts.served } : {}, ...opts.versionDates ? { versionDates: opts.versionDates } : {},
   })
   const scaled = percentileScale(snapshot.rows)
   const applied: CalibrationReport['applied'] = []
@@ -273,7 +396,7 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
     }
     applied.push({ profile: profile.id, model: row.model, keys, how: how.get(profile.id) ?? 'exact' })
   }
-  return { applied, warnings }
+  return { applied, warnings, versionNotices: notices }
 }
 
 /**
