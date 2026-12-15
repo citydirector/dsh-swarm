@@ -46,7 +46,7 @@ import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTota
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts'
 import type { UsageStatus } from './status.ts'
 import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
-import { countEscalations, escalationNotice } from './escalation.ts'
+import { EscalationBook, countEscalations, escalationListNotice, escalationMergedNotice, escalationNotice, normalizeRequests } from './escalation.ts'
 
 export interface DelegateArgs {
   description: string
@@ -151,6 +151,10 @@ export class Swarm {
   readonly usage: UsageBook
   /** Something was folded since the last save of the global usage file. */
   private usageDirty = false
+  /** Escalation requests registered with swarm_escalate, per agent, until that agent settles. */
+  readonly escalations = new EscalationBook()
+  /** Tree root of each agent that registered requests, so a native child's list still reaches its lead. */
+  private readonly escalationRoots = new Map<string, string>()
 
   constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}) {
     this.now = options.now ?? Date.now
@@ -405,6 +409,8 @@ export class Swarm {
     this.timers.clear()
     if (this.priceTimer) { clearTimeout(this.priceTimer); this.priceTimer = undefined }
     this.publisher?.dispose()
+    this.escalations.clear()
+    this.escalationRoots.clear()
   }
 
   // ── session panel ───────────────────────────────────────────────────────
@@ -899,10 +905,7 @@ export class Swarm {
     this.tracker.end(started.root, started.childId)
     void this.endUsage(started.childId)
     this.patchRun(started.root, started.childId, { state: 'ended', endedAt: Date.now(), stopReason: result.stopReason })
-    if (this.config.escalation?.relay !== false) {
-      const count = countEscalations(textOf(result), result.structured)
-      if (count > 0) this.notify(started.parent, escalationNotice(started.name, count, depthOf(started.parent) === 0, this.config.language), false)
-    }
+    if (this.config.escalation?.relay !== false) this.relayEscalations(started, result)
     const failureText = `${result.diagnostic ?? ''}\n${textOf(result)}`
     const failed = started.profile
     if (result.stopReason === 'error' && failed && isProviderFailure(failureText)) {
@@ -919,6 +922,57 @@ export class Swarm {
       }
     }
     this.drain(started.root)
+  }
+
+  /**
+   * swarm_escalate: a subagent registers the operations it needs wider access for. The list is held per
+   * agent and relayed when that agent settles (relayEscalations). The lead has its own approval path.
+   */
+  escalate(agent: Agent, requests: unknown): { registered: number; total: number; note: string } {
+    const zh = this.config.language === 'zh'
+    if (depthOf(agent) === 0) {
+      return { registered: 0, total: 0, note: zh ? '主代理不需要登记提权申请：直接用你自己的工具执行，需要时会走审批。' : 'The lead does not register escalation requests: run the operation with your own tools; approval is asked when needed.' }
+    }
+    const from = this.started.get(agent.id)?.name ?? (agent as { name?: string }).name ?? agent.id
+    const items = normalizeRequests(requests, from)
+    if (items.length === 0) throw new Error(zh ? 'swarm_escalate：requests 里没有有效条目，每条都要有非空的 action 和 why。' : 'swarm_escalate: no valid entry in requests; each needs a non-empty action and why.')
+    const registered = this.escalations.add(agent.id, items)
+    this.escalationRoots.set(agent.id, this.rootId(agent))
+    const total = this.escalations.peek(agent.id).length
+    return {
+      registered, total,
+      note: zh
+        ? `已登记 ${registered} 项（重复的已合并），当前共 ${total} 项，你结束时由 dsh-swarm 交给上级。被拒绝的操作不要重试，继续做现有权限能做的事；报告里写一句登记了几项即可。`
+        : `Registered ${registered} (duplicates merged); ${total} in total, handed to your parent by dsh-swarm when you finish. Do not retry denied operations; keep doing what your access allows; your report only needs the count.`,
+    }
+  }
+
+  /**
+   * At settlement: the child's registered list plus a structured `escalations` result, deduplicated. An
+   * intermediate parent that is still running gets them merged into its own list (they go up when it
+   * settles); the lead, or the lead in place of an intermediate that already settled, gets one notice with
+   * the full list. With no registered or structured request, a report section is only counted (fallback).
+   */
+  private relayEscalations(started: Started, result: SubagentResult): void {
+    const language = this.config.language
+    this.escalationRoots.delete(started.childId)
+    this.escalations.add(started.childId, normalizeRequests((result.structured as { escalations?: unknown } | undefined)?.escalations, started.name))
+    const list = this.escalations.take(started.childId)
+    const parent = started.parent
+    const parentIsLead = depthOf(parent) === 0
+    if (list.length === 0) {
+      const count = countEscalations(textOf(result), result.structured)
+      if (count > 0) this.notify(parent, escalationNotice(started.name, count, parentIsLead, language), false)
+      return
+    }
+    if (!parentIsLead && this.started.has(parent.id)) {
+      this.escalations.add(parent.id, list)
+      this.escalationRoots.set(parent.id, started.root)
+      this.notify(parent, escalationMergedNotice(started.name, list.length, language), false)
+      return
+    }
+    const lead = parentIsLead ? parent : this.rootAgent(started.root)
+    if (lead) this.notify(lead, escalationListNotice(started.name, list, language), false)
   }
 
   /** Native child observed at start (e.g. via `subagent`): count it under its route's tier. */
@@ -965,6 +1019,14 @@ export class Swarm {
   onChildEnd(info: SubagentRunEndInfo): void {
     if (this.started.has(info.id)) return
     void this.endUsage(info.id)
+    // A native child that registered requests: hand them to its tree's lead.
+    const orphan = this.escalations.take(info.id)
+    const orphanRoot = this.escalationRoots.get(info.id)
+    this.escalationRoots.delete(info.id)
+    if (orphan.length > 0 && orphanRoot && this.config.escalation?.relay !== false) {
+      const lead = this.rootAgent(orphanRoot)
+      if (lead) this.notify(lead, escalationListNotice(orphan[0]!.from[0] ?? info.id, orphan, this.config.language), false)
+    }
     this.patchRun(undefined, info.id, { state: 'ended', endedAt: Date.now(), stopReason: info.stopReason })
     this.tracker.end(undefined, info.id)
     for (const root of new Set(this.pending.map(p => p.root))) this.drain(root)

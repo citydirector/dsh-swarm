@@ -22,6 +22,7 @@ import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
 import type { SessionLike, SessionLog } from './usage.ts'
 import type { Profile } from './types.ts'
+import { ESCALATE_TOOL, NOTICE_MAX_ITEMS } from './escalation.ts'
 
 // The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
 // service serves the `dsh-swarm` namespace. Code and tests use the plain schema from config.ts.
@@ -42,6 +43,8 @@ export { StatusPublisher } from './panel.ts'
 export { UsageBook, UsageStore, HitWindow, chooseHitRatio, foldUsage, hitRatio, priceRoutes, spend, streamUsage, validUsage } from './usage.ts'
 export type { HitChoice, HitSource, UsageTotals, SessionLike, SessionLog } from './usage.ts'
 export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
+export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, escalationMergedNotice, normalizeRequests } from './escalation.ts'
+export type { EscalationItem } from './escalation.ts'
 export type { UsageRow, UsageStatus } from './status.ts'
 
 export const name = 'dsh-swarm'
@@ -132,6 +135,43 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
   } as unknown as ToolDefinition
 }
 
+export function escalateDefinition(swarm: Swarm): ToolDefinition {
+  const item = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['action', 'why'],
+    properties: {
+      action: { type: 'string', description: '确切的命令或路径。' },
+      why: { type: 'string', description: '为什么需要。' },
+      changes: { type: 'string', description: '会改动什么。' },
+      access: { type: 'string', description: '需要的权限，如工作区外写入、danger-full-access、联网。' },
+    },
+  }
+  return {
+    name: ESCALATE_TOOL,
+    host: 'independent',
+    description: '子代理专用：登记被拒绝、需要上级用更高权限执行的操作。一次调用交齐全部需求，相关的合并成一条。'
+      + 'dsh-swarm 在你结束时把清单交给上级（中间层会逐层并上去），所以报告里不必重抄。主代理不用这个工具。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['requests'],
+      properties: {
+        requests: { type: 'array', minItems: 1, maxItems: NOTICE_MAX_ITEMS, items: item, description: '提权申请清单。' },
+      },
+    },
+    output: {
+      schema: { type: 'object' },
+      render: (_args: unknown, value: unknown) => [{ type: 'text', text: (value as { note: string }).note }],
+    },
+    isConcurrencySafe: () => true,
+    async execute(args: unknown, exec: ToolCtx) {
+      if (!exec.agent) throw new Error(`${ESCALATE_TOOL} 需要调用方 Agent`)
+      return swarm.escalate(exec.agent, (args as { requests?: unknown } | undefined)?.requests)
+    },
+  } as unknown as ToolDefinition
+}
+
 export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}): Swarm | undefined {
   const config = plainConfig(input)
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
@@ -171,6 +211,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
   // from the DSH catalog appear in the root policy's profile lines, which are rebuilt on every assembly.
   ctx.effect(() => ctx.tools.register(delegateDefinition(swarm)), 'dsh-swarm swarm_delegate')
   if (config.isolation.enabled) ctx.effect(() => ctx.tools.register(mergeDefinition(swarm)), 'dsh-swarm merge')
+  if (config.escalation?.relay !== false) ctx.effect(() => ctx.tools.register(escalateDefinition(swarm)), 'dsh-swarm escalate')
 
   // Native subagent calls: `guard` and `takeover` deny; `warn` (default) lets the call run and attaches the
   // reminder to the next model request through tools/post-execute `additionalContexts`.

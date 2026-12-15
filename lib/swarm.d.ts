@@ -14,6 +14,7 @@ import type { FetchLike } from './leaderboard/types.ts';
 import { UsageBook } from './usage.ts';
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts';
 import type { UsageStatus } from './status.ts';
+import { EscalationBook } from './escalation.ts';
 export interface DelegateArgs {
     description: string;
     prompt: string;
@@ -96,6 +97,10 @@ export declare class Swarm {
     readonly usage: UsageBook;
     /** Something was folded since the last save of the global usage file. */
     private usageDirty;
+    /** Escalation requests registered with swarm_escalate, per agent, until that agent settles. */
+    readonly escalations: EscalationBook;
+    /** Tree root of each agent that registered requests, so a native child's list still reaches its lead. */
+    private readonly escalationRoots;
     constructor(ctx: Context, config: Config, fetchImpl?: FetchLike, options?: {
         appender?: Appender;
         now?: () => number;
@@ -204,6 +209,22 @@ export declare class Swarm {
     cwdOf(agent: Agent): string;
     private notify;
     private onSettled;
+    /**
+     * swarm_escalate: a subagent registers the operations it needs wider access for. The list is held per
+     * agent and relayed when that agent settles (relayEscalations). The lead has its own approval path.
+     */
+    escalate(agent: Agent, requests: unknown): {
+        registered: number;
+        total: number;
+        note: string;
+    };
+    /**
+     * At settlement: the child's registered list plus a structured `escalations` result, deduplicated. An
+     * intermediate parent that is still running gets them merged into its own list (they go up when it
+     * settles); the lead, or the lead in place of an intermediate that already settled, gets one notice with
+     * the full list. With no registered or structured request, a report section is only counted (fallback).
+     */
+    private relayEscalations;
     /** Native child observed at start (e.g. via `subagent`): count it under its route's tier. */
     onChildStart(info: SubagentRunInfo): void;
     isHigh(effort: string | undefined, profile?: Pick<Profile, 'efforts'>): boolean;

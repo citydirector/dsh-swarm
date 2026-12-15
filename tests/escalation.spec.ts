@@ -1,6 +1,7 @@
 /**
- * Escalation relay: children batch denied operations into one report section; swarm counts them at
- * settlement and tells the parent (the lead runs them, an intermediate agent merges them upward).
+ * Escalation relay: children register denied operations with swarm_escalate (or a structured result);
+ * at settlement swarm merges them into a running intermediate parent's list or sends the lead one notice
+ * with the full list. A report section is only counted, as a fallback.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync } from 'node:fs'
@@ -17,7 +18,7 @@ import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { mountScriptedProvider } from './scripted-provider.ts'
 import * as plugin from '../src/index.ts'
 import type { Swarm } from '../src/swarm.ts'
-import { countEscalations, escalationNotice } from '../src/escalation.ts'
+import { EscalationBook, NOTICE_MAX_ITEMS, countEscalations, escalationListNotice, escalationNotice, normalizeRequests } from '../src/escalation.ts'
 import { childPolicy, rootPolicy } from '../src/prompt.ts'
 import { RESULT_SCHEMA } from '../src/structured.ts'
 
@@ -53,11 +54,12 @@ describe('countEscalations', () => {
 })
 
 describe('escalation prompts', () => {
-  it('children are told to batch once; the switch removes it', () => {
+  it('children are told to register once with the tool; the switch removes it', () => {
     const on = childPolicy(1, 'zh', 'swarm_delegate', false, true)
     expect(on).toContain('提权申请')
-    expect(on).toContain('一次提完')
-    expect(on).toContain('去重合并')
+    expect(on).toContain('用一次 `swarm_escalate` 调用登记')
+    expect(on).toContain('别一步一申请')
+    expect(on).toContain('不要重复登记')
     expect(childPolicy(1, 'zh', 'swarm_delegate', false, false)).not.toContain('提权申请')
     expect(childPolicy(2, 'en', 'swarm_delegate', false, true)).toContain('Escalation requests')
   })
@@ -73,6 +75,11 @@ describe('escalation prompts', () => {
     expect(RESULT_SCHEMA.properties.escalations.items.required).toEqual(['action', 'why'])
   })
 
+  it('the lead policy names the tool and the notice', () => {
+    const base = { toolName: 'swarm_delegate', tiers: { cheap: { maxConcurrent: 6, note: '' }, standard: { maxConcurrent: 4, note: '' }, strong: { maxConcurrent: 2, note: '' } }, taskTypes: [], profiles: [], minStrongReasonChars: 12, isolation: false, language: 'zh' as const }
+    expect(rootPolicy({ ...base, escalation: true } as never)).toContain('swarm_escalate')
+  })
+
   it('the notice differs for the lead and for an intermediate agent', () => {
     expect(escalationNotice('a', 2, true, 'zh')).toContain('用你自己的工具执行')
     expect(escalationNotice('a/b', 2, false, 'zh')).toContain('不要执行')
@@ -84,14 +91,14 @@ afterEach(async () => { for (const c of contexts.splice(0)) await c.fiber.dispos
 
 const PROFILES = [{ id: 'lite', route: { provider: 'vendor-a', model: 'lite-1' }, tier: 'cheap', cost: 1, strengths: { coding: 3 } }]
 
-async function setup(reply: string, swarmCfg: Record<string, unknown> = {}): Promise<{ swarm: Swarm; root: Agent; notices: string[] }> {
+async function setup(reply: string, swarmCfg: Record<string, unknown> = {}, providerCfg: Record<string, unknown> = {}): Promise<{ swarm: Swarm; root: Agent; notices: string[] }> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, {})
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime, { maxActiveSubagents: 8, maxDepth: 1 })
-  await mountScriptedProvider(ctx, { name: 'mock', reply })
+  await mountScriptedProvider(ctx, { name: 'mock', reply, ...providerCfg })
   const file = join(mkdtempSync(join(tmpdir(), 'swarm-esc-')), 'usage.json')
   const config = plugin.Config({ provider: 'mock', ledger: { file: '' }, catalogAutofill: false, profiles: PROFILES, usage: { file }, ...swarmCfg } as never)
   let swarm!: Swarm
@@ -133,5 +140,111 @@ describe('escalation relay on the real runtime', () => {
     await until(() => b.swarm.status(b.root.id).runs.every(r => r.state === 'ended'))
     await new Promise(r => setTimeout(r, 50))
     expect(b.notices.filter(n => n.includes('提权申请'))).toEqual([])
+  })
+})
+
+describe('EscalationBook and normalizeRequests', () => {
+  it('drops entries without a non-empty action or why and keeps the optional fields', () => {
+    const items = normalizeRequests([
+      { action: 'node build.mjs', why: '要启动子进程', changes: '生成 lib/', access: 'danger-full-access' },
+      { action: '  ', why: 'x' }, { action: 'y', why: '' }, { why: 'z' }, null, 'git push',
+    ], 'a')
+    expect(items).toEqual([{ action: 'node build.mjs', why: '要启动子进程', changes: '生成 lib/', access: 'danger-full-access', from: ['a'] }])
+    expect(normalizeRequests(undefined, 'a')).toEqual([])
+  })
+
+  it('clips long fields so a notice stays bounded', () => {
+    const [item] = normalizeRequests([{ action: 'x'.repeat(1000), why: 'y' }], 'a')
+    expect(item!.action.length).toBe(300)
+  })
+
+  it('a request registered twice is kept once, with both requesters; take empties the list', () => {
+    const book = new EscalationBook()
+    expect(book.add('p', normalizeRequests([{ action: 'git push origin main', why: '推送' }], 'a'))).toBe(1)
+    expect(book.add('p', normalizeRequests([{ action: ' GIT  push origin main ', why: '推送', access: '联网' }, { action: 'npm i', why: '装依赖' }], 'b'))).toBe(1)
+    const list = book.take('p')
+    expect(list.map(x => x.action)).toEqual(['git push origin main', 'npm i'])
+    expect(list[0]!.from).toEqual(['a', 'b'])
+    expect(list[0]!.access).toBe('联网')
+    expect(book.peek('p')).toEqual([])
+  })
+
+  it('the list notice shows every item with its requesters and counts the rest past the cap', () => {
+    const items = normalizeRequests([{ action: 'run x', why: 'w1', access: 'full' }], 'mid/c1')
+    const text = escalationListNotice('mid', items, 'zh')
+    expect(text).toContain('共 1 项提权申请')
+    expect(text).toContain('run x（来自 mid/c1）')
+    expect(text).toContain('权限：full')
+    const many = normalizeRequests(Array.from({ length: NOTICE_MAX_ITEMS + 3 }, (_, i) => ({ action: `op-${i}`, why: 'w' })), 'c')
+    const capped = escalationListNotice('c', many, 'zh')
+    expect(capped).toContain(`op-${NOTICE_MAX_ITEMS - 1}`)
+    expect(capped).not.toContain(`op-${NOTICE_MAX_ITEMS}\n`)
+    expect(capped).toContain('另有 3 项未列出')
+  })
+})
+
+describe('swarm_escalate on the real runtime', () => {
+  it('requests registered during the run reach the lead in full when the child settles, with no report section', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const s = await setup('做完了，登记了 2 项提权申请。', {}, { onStart: () => gate })
+    await s.swarm.delegate(ARGS as never, s.root, new AbortController().signal)
+    await until(() => s.swarm.status(s.root.id).runs.some(r => r.state === 'running'))
+    const childId = s.swarm.status(s.root.id).runs.find(r => r.state === 'running')!.id
+    const child = { id: childId, options: { subagentDepth: 1 } } as never
+    const first = s.swarm.escalate(child, [{ action: 'node scripts/build.mjs', why: '要启动子进程' }, { action: 'git push origin main', why: '推送', access: '联网' }])
+    expect(first.registered).toBe(2)
+    expect(s.swarm.escalate(child, [{ action: 'git push origin main', why: '推送' }]).total).toBe(2)
+    release()
+    await until(() => s.notices.some(n => n.includes('提权申请')))
+    const hits = s.notices.filter(n => n.includes('提权申请'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toContain('共 2 项提权申请')
+    expect(hits[0]).toContain('node scripts/build.mjs')
+    expect(hits[0]).toContain('git push origin main')
+    expect(s.swarm.escalations.peek(childId)).toEqual([])
+  })
+
+  it('a structured escalations result is listed in full', async () => {
+    const s = await setup('ok', { result: { structured: true } }, { structured: { status: 'done', summary: 'ok', escalations: [{ action: 'npm publish --dry-run', why: '要联网' }] } })
+    await s.swarm.delegate(ARGS as never, s.root, new AbortController().signal)
+    await until(() => s.notices.some(n => n.includes('提权申请')))
+    const hits = s.notices.filter(n => n.includes('提权申请'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toContain('npm publish --dry-run')
+  })
+
+  it('the lead does not register; an empty or invalid list is rejected', async () => {
+    const s = await setup('ok')
+    const lead = s.swarm.escalate(s.root, [{ action: 'x', why: 'y' }])
+    expect(lead.registered).toBe(0)
+    expect(s.swarm.escalations.peek(s.root.id)).toEqual([])
+    expect(() => s.swarm.escalate({ id: 'c', options: { subagentDepth: 1 } } as never, [{ action: '', why: 'y' }])).toThrow(/action/)
+  })
+
+  it('a running intermediate parent gets the list merged; when it settles the merged list reaches the lead', async () => {
+    const s = await setup('ok')
+    const sw = s.swarm as unknown as { started: Map<string, unknown>; relayEscalations(started: unknown, result: unknown): void }
+    const mid = { id: 'mid', options: { subagentDepth: 1 } }
+    sw.started.set('mid', { childId: 'mid', name: 'mid', root: s.root.id, parent: s.root })
+    s.swarm.escalate({ id: 'c1', options: { subagentDepth: 2 } } as never, [{ action: 'write D:/x', why: '工作区外' }])
+    sw.relayEscalations({ childId: 'c1', name: 'mid/c1', root: s.root.id, parent: mid }, { output: [{ type: 'text', text: '做完了' }], stopReason: 'completed' })
+    expect(s.swarm.escalations.peek('mid').map(x => x.action)).toEqual(['write D:/x'])
+    expect(s.notices.filter(n => n.includes('提权申请'))).toEqual([])
+    sw.started.delete('mid')
+    sw.relayEscalations({ childId: 'mid', name: 'mid', root: s.root.id, parent: s.root }, { output: [{ type: 'text', text: '做完了' }], stopReason: 'completed' })
+    const hits = s.notices.filter(n => n.includes('提权申请'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toContain('write D:/x（来自 c1）')
+  })
+
+  it('the list of a child whose intermediate parent already settled goes to the lead', async () => {
+    const s = await setup('ok')
+    const sw = s.swarm as unknown as { relayEscalations(started: unknown, result: unknown): void }
+    s.swarm.escalate({ id: 'c2', options: { subagentDepth: 2 } } as never, [{ action: 'git push', why: '推送' }])
+    sw.relayEscalations({ childId: 'c2', name: 'gone/c2', root: s.root.id, parent: { id: 'gone', options: { subagentDepth: 1 } } }, { output: [], stopReason: 'completed' })
+    const hits = s.notices.filter(n => n.includes('提权申请'))
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toContain('git push')
   })
 })

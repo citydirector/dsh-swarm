@@ -23,6 +23,8 @@ export { StatusPublisher } from './panel.ts';
 export { UsageBook, UsageStore, HitWindow, chooseHitRatio, foldUsage, hitRatio, priceRoutes, spend, streamUsage, validUsage } from './usage.ts';
 export type { HitChoice, HitSource, UsageTotals, SessionLike, SessionLog } from './usage.ts';
 export { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts';
+export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, escalationMergedNotice, normalizeRequests } from './escalation.ts';
+export type { EscalationItem } from './escalation.ts';
 export type { UsageRow, UsageStatus } from './status.ts';
 export declare const name = "dsh-swarm";
 export declare const inject: string[];
@@ -30,6 +32,7 @@ export declare const inject: string[];
 export declare function delegateDefinition(swarm: Swarm): ToolDefinition;
 export declare function renderDelegate(value: unknown): string;
 export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
+export declare function escalateDefinition(swarm: Swarm): ToolDefinition;
 export declare function apply(ctx: Context, input: Config, options?: {
     appender?: Appender;
     sessionOf?: (childId: string) => SessionLike | undefined;
