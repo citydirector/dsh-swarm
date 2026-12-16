@@ -28,6 +28,8 @@ export declare function loadHostAppender(): Promise<Appender | undefined>;
 export declare class StatusPublisher {
     private readonly options;
     private readonly timers;
+    /** Publications a timer started; settle() waits for them too. */
+    private readonly inflight;
     private readonly last;
     private appender;
     private disposed;
@@ -45,7 +47,10 @@ export declare class StatusPublisher {
     changed(root: string): void;
     publish(root: string): Promise<boolean>;
     forget(root: string): void;
-    /** Resolves once queued publications have run (tests). */
+    /**
+     * Resolves once queued publications have run (tests). A timer that already fired has left `timers`
+     * while its publish() may still be awaiting the appender, so those are awaited as well.
+     */
     settle(): Promise<void>;
     dispose(): void;
 }

@@ -83,7 +83,8 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 describe('session panel (swarmStatus projection fed by plugin records)', () => {
   it('pushes running, queued and downgraded children with tier occupancy to the root Session projection', async () => {
-    const s = await setup({ hold: true, swarm: { queue: { downgradeAfterMs: 80 }, panel: { debounceMs: 10 } } })
+    // The queue must outlast the first read even on a loaded machine; the downgrade is then polled for.
+    const s = await setup({ hold: true, swarm: { queue: { downgradeAfterMs: 400 }, panel: { debounceMs: 10 } } })
     expect(projected(s)).toBeNull()
     for (let i = 0; i < 2; i++) await callTool(s, 'swarm_delegate', { description: `strong-${i}`, prompt: 'p', task_type: 'debug-hard', reason: REASON })
     await callTool(s, 'swarm_delegate', { description: 'third', prompt: 'p', task_type: 'debug-hard', reason: REASON })
@@ -97,8 +98,11 @@ describe('session panel (swarmStatus projection fed by plugin records)', () => {
     expect(v.ledger.map(l => l.outcome)).toEqual(['started', 'started', 'queued'])
 
     // queue-then-downgrade: the queued row becomes a running, downgraded row (same queuedAt, new child id).
-    await wait(250)
-    await s.swarm.publisher!.settle()
+    for (let i = 0; i < 60; i++) {
+      await wait(50)
+      await s.swarm.publisher!.settle()
+      if (projected(s)!.runs.find(r => r.description === 'third')?.state === 'running') break
+    }
     v = projected(s)!
     const third = v.runs.find(r => r.description === 'third')!
     expect(third).toMatchObject({ state: 'running', downgraded: true, requestedTier: 'strong', tier: 'standard', profile: 'flash' })

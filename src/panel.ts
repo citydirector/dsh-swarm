@@ -32,6 +32,8 @@ export async function loadHostAppender(): Promise<Appender | undefined> {
 
 export class StatusPublisher {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Publications a timer started; settle() waits for them too. */
+  private readonly inflight = new Set<Promise<boolean>>()
   private readonly last = new Map<string, string>()
   private appender: Promise<Appender | undefined> | undefined
   private disposed = false
@@ -55,7 +57,12 @@ export class StatusPublisher {
     if (this.disposed || !root || root === '-') return
     if (this.timers.has(root)) return
     // A macrotask: never append from inside another append's publication (the store refuses reentry).
-    const timer = setTimeout(() => { this.timers.delete(root); void this.publish(root) }, this.options.debounceMs)
+    const timer = setTimeout(() => {
+      this.timers.delete(root)
+      const p = this.publish(root)
+      this.inflight.add(p)
+      void p.finally(() => this.inflight.delete(p))
+    }, this.options.debounceMs)
     timer.unref?.()
     this.timers.set(root, timer)
   }
@@ -105,11 +112,15 @@ export class StatusPublisher {
     this.last.delete(root)
   }
 
-  /** Resolves once queued publications have run (tests). */
+  /**
+   * Resolves once queued publications have run (tests). A timer that already fired has left `timers`
+   * while its publish() may still be awaiting the appender, so those are awaited as well.
+   */
   async settle(): Promise<void> {
     const roots = [...this.timers.keys()]
     for (const root of roots) { clearTimeout(this.timers.get(root)!); this.timers.delete(root) }
     for (const root of roots) await this.publish(root)
+    await Promise.all([...this.inflight])
   }
 
   dispose(): void {
