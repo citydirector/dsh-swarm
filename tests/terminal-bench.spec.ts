@@ -19,7 +19,7 @@ import { Config } from '../src/config.ts'
 import { Swarm } from '../src/swarm.ts'
 
 const policy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade' as const, defaultStrength: 2.5, tierThresholds: { standard: 1, strong: 6 } }
-const opts = { fillPrice: false, thresholds: policy.tierThresholds }
+const opts = {}
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'terminal-bench')
 const fx = (name: string): string => readFileSync(join(FIXTURES, name), 'utf8')
@@ -252,7 +252,7 @@ describe('calibration from Terminal-Bench', () => {
   })
 
   it('calibrates after Epoch, so agentic comes from Terminal-Bench and the rest stays Epoch\'s', () => {
-    expect(LEADERBOARD_ORDER).toEqual(['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'])
+    expect(LEADERBOARD_ORDER).toEqual(['epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'])
     const make = () => normalizeProfiles([
       { id: 'm', route: { provider: 'p', model: 'gpt-6.3-astra' } },
       { id: 'u', route: { provider: 'p', model: 'gpt-6.3-astra' }, strengths: { agentic: 1 } },
@@ -364,7 +364,7 @@ describe('config and wiring', () => {
     const off = new Swarm(ctx, make(dir, {}, false), fetch)
     expect(off.boardStartupRefresh('terminalbench')).toBe('if-stale')
     await off.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    await off.loadProfiles({ refreshLeaderboard: off.startupRefresh(), refreshEpoch: off.epochStartupRefresh(), refreshBoards: { terminalbench: true, arcprize: true }, refreshVersions: 'if-stale' })
+    await off.loadProfiles({ refreshLeaderboard: 'if-stale', refreshBoards: { epoch: off.boardStartupRefresh('epoch'), terminalbench: true, arcprize: true }, refreshVersions: 'if-stale' })
     expect(fetch.calls).toEqual([])
     expect(existsSync(join(dir, 'tb.json'))).toBe(false)
     expect(byId(off, 'astra').strengths.agentic).toBeUndefined()
@@ -397,7 +397,7 @@ describe('config and wiring', () => {
     // Next start with a fresh cache: no request, same result.
     const offline = fakeFetch({})
     const cached = new Swarm(ctx, make(dir, { enabled: true }, true), offline)
-    await cached.loadProfiles({ refreshEpoch: false, refreshBoards: { terminalbench: cached.boardStartupRefresh('terminalbench') } })
+    await cached.loadProfiles({ refreshBoards: { epoch: false, terminalbench: cached.boardStartupRefresh('terminalbench') } })
     expect(offline.calls).toEqual([])
     expect(byId(cached, 'astra').strengths.agentic).toBe(5)
     cached.dispose()

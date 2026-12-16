@@ -9,7 +9,7 @@ import type { HitSource } from './usage.ts';
 export declare const SETTINGS_ROUTE = "/api/dsh-swarm/settings";
 export declare const SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
 /** Score boards a strength can come from; each is its own source on the page. Order as LEADERBOARD_ORDER. */
-export declare const BOARD_SOURCES: readonly ["livebench", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass"];
+export declare const BOARD_SOURCES: readonly ["epoch", "terminalbench", "arcprize", "lechmazur", "opencompass"];
 export type BoardSourceId = typeof BOARD_SOURCES[number];
 /** Where an effective value came from, as the page names it. */
 export type SourceId = 'user' | 'user-global' | 'litellm' | BoardSourceId | 'leaderboard' | 'catalog' | 'whitelist' | 'measured-session' | 'measured-global' | 'derived' | 'default';

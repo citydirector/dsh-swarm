@@ -9,9 +9,9 @@
 #     下面的 efforts 只是示范写法，必须按你所选模型的实际支持情况填写（或删掉，让插件从目录自动补）。
 # - profile id（cheap-fast、strong-a 等）是中性名，可以改成你喜欢的名字，routing 和 aliases 里要同步改。
 # - 设想的结构：两家便宜档、三家标准档、两家强档，分别来自不同供应商，各自写能力档案。
-# - strengths：0–5 的初始估计，不是测出来的数。打开 leaderboards.livebench 后，
-#   `/swarm-scores refresh` 会用 LiveBench 2.0 分数补上没填的项；你手填的值永远优先。
-# - 价格：DSH 模型目录不带价格。这里只写 tier；fillPrice 会从 LiveBench cost.csv 补价格（只补没填的）。
+# - strengths：0–5 的初始估计，不是测出来的数。打开 leaderboards.epoch 后，
+#   `/swarm-scores refresh` 会用 Epoch AI 的分数补上没填的项；你手填的值永远优先。
+# - 价格：DSH 模型目录不带价格。这里只写 tier；打开 prices.litellm 后按在线价格表补价格（只补没填的）。
 #
 # 分档类比 Gemini：strong ≈ Pro，standard ≈ Flash，cheap ≈ Flash-Lite（参考 docs/tiers-gemini.md）。
 #
@@ -111,18 +111,17 @@
       ceilingByDepth: { 2: medium, 3: low }
       childNotAboveParent: true
     leaderboards:
-      livebench:
+      epoch:
         enabled: true
         refresh: manual
         maxAgeDays: 7                           # 启动时没有缓存、或缓存超过 7 天，就自动拉一次（失败继续用旧缓存）；0 = 缓存永不过期
-        generation: v2
-        # 档案 id → LiveBench 表里的模型行名。没写别名时先按 route.model 完全同名匹配，
-        # 再按名字片段匹配（match: segment，默认）：片段外多余部分最少的那一行唯一时才采用。
-        # 匹配不上或有歧义会在 /swarm-scores 里告警，不会被乱配。占位名要换成 LiveBench 里的准确名字（或删掉）。
+        # 档案 id → Epoch 数据包里的模型名（去掉末尾的 _思考强度，保留日期版本）。没写别名时先按 route.model 完全同名匹配，
+        # 再按名字片段匹配（match: segment，默认）：唯一命中时才采用。
+        # 匹配不上或有歧义会在 /swarm-scores 里告警，不会被乱配。占位名要换成 Epoch 里的准确名字（或删掉）。
         match: segment
         aliases:
-          cheap-fast: [REPLACE-livebench-row-cheap-fast]
-          strong-a: [REPLACE-livebench-row-strong-a]
+          cheap-fast: [REPLACE-epoch-model-cheap-fast]
+          strong-a: [REPLACE-epoch-model-strong-a]
     # 在线价格（LiteLLM 公开价格表，含峰谷时段）。只给没手写 price 的档案定价；手写 price 整体优先，
     # 手写里有没有 periods 都不会混入在线的时段。tier / cost 没手写时随当前时段的价格变化。
     prices:

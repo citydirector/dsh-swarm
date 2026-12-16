@@ -409,7 +409,7 @@ describe('board rows of a known served release', () => {
 
   it('calibrate writes the served release\'s scores, or none, and returns the notices', () => {
     const snap: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('deepseek-v4.1-flash-1017', { B: 10 }), row('deepseek-v4.1-flash-1214', { B: 90 })], mapping: { B: { coding: 1 } } }
-    const o = { fillPrice: false, thresholds: policy.tierThresholds, served: { flash: STATED }, versionDates: DATES }
+    const o = { served: { flash: STATED }, versionDates: DATES }
     const p = [prof('flash', 'gw')]
     const report = calibrate(p, snap, {}, o)
     expect(report.applied.map(a => [a.profile, a.model, a.how])).toEqual([['flash', 'deepseek-v4.1-flash-1214', 'alias']])
@@ -421,7 +421,7 @@ describe('board rows of a known served release', () => {
     expect(q[0]!.strengths.coding).toBeUndefined()
     expect(none.versionNotices[0]).toContain('保持原值')
     // Without version watch nothing is reported under that heading.
-    expect(calibrate([prof('flash', 'gw')], snap, {}, { fillPrice: false, thresholds: policy.tierThresholds }).versionNotices).toEqual([])
+    expect(calibrate([prof('flash', 'gw')], snap, {}, {}).versionNotices).toEqual([])
   })
 })
 
@@ -464,7 +464,7 @@ describe('config, settings and wiring', () => {
     expect(parseText(field, '[1]')).toBeUndefined()
     expect(parseText(field, '')).toBe('clear')
     // Alias tables still take an object of string arrays, not a list.
-    const aliases = SETTING_FIELDS.find(f => f.path.join('.') === 'leaderboards.livebench.aliases')!
+    const aliases = SETTING_FIELDS.find(f => f.path.join('.') === 'prices.litellm.aliases')!
     expect(parseText(aliases, '["models.dev"]')).toBeUndefined()
     expect(parseText(aliases, '{"a": ["x"]}')).toEqual({ value: { a: ['x'] } })
   })

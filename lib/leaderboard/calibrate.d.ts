@@ -31,7 +31,7 @@ export interface MatchOptions {
      * date version of the same base (a notice is still given). Others are not calibrated from that row.
      */
     pinned?: readonly string[];
-    /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
+    /** Config path named in the newer-version warning, e.g. `leaderboards.epoch`. */
     configKey?: string;
     /**
      * Release dates of date versions. Where both versions have a date they are ordered by it, so an MMDD
@@ -114,13 +114,8 @@ export interface CalibrationReport {
     /** The warnings that come from version watch (also listed in `warnings`). */
     versionNotices: string[];
 }
-/** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
+/** Write leaderboard-derived strengths into profiles; user-written fields are untouched. */
 export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: {
-    fillPrice: boolean;
-    thresholds: {
-        standard: number;
-        strong: number;
-    };
     segment?: boolean;
     pinned?: readonly string[];
     configKey?: string;
@@ -178,5 +173,5 @@ export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCo
     maxAgeDays?: number;
     now?: number;
 }): Promise<LoadSnapshotResult>;
-/** Adapter registry. LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
+/** Adapter registry. Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
 export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

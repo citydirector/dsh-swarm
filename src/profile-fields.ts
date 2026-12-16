@@ -14,7 +14,7 @@ export const SETTINGS_SAVE_ROUTE = '/api/dsh-swarm/settings/save'
 // ── sources ─────────────────────────────────────────────────────────────────
 
 /** Score boards a strength can come from; each is its own source on the page. Order as LEADERBOARD_ORDER. */
-export const BOARD_SOURCES = ['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'] as const
+export const BOARD_SOURCES = ['epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'] as const
 export type BoardSourceId = typeof BOARD_SOURCES[number]
 const isBoardSource = (s: string | undefined): s is BoardSourceId => (BOARD_SOURCES as readonly string[]).includes(s ?? '')
 
@@ -27,7 +27,6 @@ export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
   'user': ['手写', 'Hand-written'],
   'user-global': ['手写（全局 usage.cacheHitRatio）', 'Hand-written (global usage.cacheHitRatio)'],
   'litellm': ['LiteLLM 价格', 'LiteLLM prices'],
-  'livebench': ['LiveBench', 'LiveBench'],
   'epoch': ['Epoch', 'Epoch'],
   'terminalbench': ['Terminal-Bench', 'Terminal-Bench'],
   'arcprize': ['ARC Prize', 'ARC Prize'],

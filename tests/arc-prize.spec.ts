@@ -19,7 +19,7 @@ import { Config } from '../src/config.ts'
 import { Swarm } from '../src/swarm.ts'
 
 const policy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade' as const, defaultStrength: 2.5, tierThresholds: { standard: 1, strong: 6 } }
-const opts = { fillPrice: false, thresholds: policy.tierThresholds }
+const opts = {}
 
 const PAGE = readFileSync(join(import.meta.dirname, 'fixtures', 'arc-prize', 'leaderboard.html'), 'utf8')
 
@@ -207,18 +207,17 @@ describe('calibration from ARC Prize', () => {
     // claude-fable-5.2 is bottom on both Epoch benchmarks (0) and top on ARC-AGI-3 Standard (5).
     const epoch: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('claude-fable-5.2', { 'ARC-AGI-2': 10, 'MirrorCode': 10 }), row('other-model', { 'ARC-AGI-2': 90, 'MirrorCode': 90 })], mapping: { 'ARC-AGI-2': { reasoning: 1 }, 'MirrorCode': { coding: 1, agentic: 1 } } }
     const tb: BoardSnapshot = { source: 'terminalbench', release: '4-1-0', fetchedAt: 't', urls: [], license: '', rows: [row('claude-fable-5.2', { 'Terminal-Bench 4.1': 50 }), row('other-model', { 'Terminal-Bench 4.1': 10 })], mapping: TB_MAPPING }
-    const live: BoardSnapshot = { source: 'livebench', release: 'v2', fetchedAt: 't', urls: [], license: '', rows: [row('claude-fable-5.2', { Reasoning: 10 }), row('other-model', { Reasoning: 90 })], mapping: { Reasoning: { reasoning: 1 } } }
     const arc = snapshotOf(rowsFromArc(PAGE).rows)
     const profiles = make()
-    const out = calibrateInOrder(profiles, [{ id: 'arcprize', snapshot: arc, aliases: {}, opts }, { id: 'terminalbench', snapshot: tb, aliases: {}, opts }, { id: 'epoch', snapshot: epoch, aliases: {}, opts }, { id: 'livebench', snapshot: live, aliases: {}, opts }])
-    expect(out.map(o => o.source.id)).toEqual(['livebench', 'epoch', 'terminalbench', 'arcprize'])
+    const out = calibrateInOrder(profiles, [{ id: 'arcprize', snapshot: arc, aliases: {}, opts }, { id: 'terminalbench', snapshot: tb, aliases: {}, opts }, { id: 'epoch', snapshot: epoch, aliases: {}, opts }])
+    expect(out.map(o => o.source.id)).toEqual(['epoch', 'terminalbench', 'arcprize'])
     expect([profiles[0]!.strengths.reasoning, profiles[0]!.strengths.agentic, profiles[0]!.strengths.coding]).toEqual([5, 5, 0])
     // A user-written value is never overwritten.
     expect([profiles[1]!.strengths.reasoning, profiles[1]!.strengths.agentic]).toEqual([1, 5])
     expect(profiles[1]!.provenance['strengths.reasoning']).toBe('user')
     // Without ARC Prize, Epoch's reasoning stays.
     const solo = make()
-    calibrateInOrder(solo, [{ id: 'epoch', snapshot: epoch, aliases: {}, opts }, { id: 'livebench', snapshot: live, aliases: {}, opts }])
+    calibrateInOrder(solo, [{ id: 'epoch', snapshot: epoch, aliases: {}, opts }])
     expect(solo[0]!.strengths.reasoning).toBe(0)
     // A model without an ARC-AGI-3 Standard score keeps Epoch's reasoning: the missing score is not a 0.
     const opus = normalizeProfiles([{ id: 'o', route: { provider: 'p', model: 'claude-opus-5.5' } }], policy).profiles
@@ -309,7 +308,7 @@ describe('config and wiring', () => {
     const off = new Swarm(ctx, make(dir, {}, false), fetch)
     expect(off.boardStartupRefresh('arcprize')).toBe('if-stale')
     await off.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    await off.loadProfiles({ refreshLeaderboard: off.startupRefresh(), refreshEpoch: off.epochStartupRefresh(), refreshBoards: { terminalbench: true, arcprize: true }, refreshVersions: 'if-stale' })
+    await off.loadProfiles({ refreshLeaderboard: 'if-stale', refreshBoards: { epoch: off.boardStartupRefresh('epoch'), terminalbench: true, arcprize: true }, refreshVersions: 'if-stale' })
     expect(fetch.calls).toEqual([])
     expect(readdirSync(dir)).toEqual(['epoch.json'])
     expect(byId(off, 'fable').strengths.reasoning).toBeUndefined()
@@ -340,7 +339,7 @@ describe('config and wiring', () => {
     // Next start with a fresh cache: no request, same result.
     const offline = fakeFetch({})
     const cached = new Swarm(ctx, make(dir, { enabled: true }, true), offline)
-    await cached.loadProfiles({ refreshEpoch: false, refreshBoards: { arcprize: cached.boardStartupRefresh('arcprize') } })
+    await cached.loadProfiles({ refreshBoards: { epoch: false, arcprize: cached.boardStartupRefresh('arcprize') } })
     expect(offline.calls).toEqual([])
     expect(byId(cached, 'fable').strengths.reasoning).toBe(5)
     cached.dispose()

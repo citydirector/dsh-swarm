@@ -36,7 +36,7 @@ export interface PriceSchedule {
     baseLabel: string;
     /** First active period wins. */
     periods: PricePeriod[];
-    source: 'user' | 'online' | 'leaderboard';
+    source: 'user' | 'online';
     /** Where the online row came from (catalog key and its `source` URL). */
     origin?: string;
 }

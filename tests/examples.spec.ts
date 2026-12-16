@@ -1,4 +1,4 @@
-/** The shipped example config (placeholder ids only) validates and routes as documented; LiveBench matching via inline fixtures; pi-ai catalog facts behind docs/tiers-gemini.md. */
+/** The shipped example config (placeholder ids only) validates and routes as documented; leaderboard matching via inline rows; pi-ai catalog facts behind docs/tiers-gemini.md. */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -14,7 +14,7 @@ import type { Config as ConfigT } from '../src/config.ts'
 import { normalizeProfiles } from '../src/profiles.ts'
 import { select } from '../src/select.ts'
 import { calibrate } from '../src/leaderboard/calibrate.ts'
-import { parseCsv, rowsFromTable, V2_MAPPING } from '../src/leaderboard/livebench.ts'
+import type { BoardSnapshot } from '../src/leaderboard/types.ts'
 
 function load(name: string): ConfigT {
   const doc = parse(readFileSync(join(import.meta.dirname, '..', 'examples', name), 'utf8')) as Array<{ id: string; config: unknown }>
@@ -30,6 +30,10 @@ function route(cfg: ConfigT, taskType: string, difficulty: 'low' | 'medium' | 'h
   })
   return { d, warnings }
 }
+
+/** Rows of a small board: model names only, one benchmark column. */
+const BOARD_ROWS = ['deepseek-v4.1-flash-1017', 'kimi-k3.1-pro', 'gemini-3-flash', 'gemini-3-pro'].map((model, i) => ({ model, scores: { B: 10 + i * 20 } }))
+const boardSnapshot = (): BoardSnapshot => ({ source: 'epoch', release: 'inline', fetchedAt: '', urls: [], license: '', rows: BOARD_ROWS, mapping: { B: { coding: 1 } } })
 
 describe('examples', () => {
   it('mixed: placeholder-only structure; cheap work goes to the cheap tier, hard debugging to the strong tier', () => {
@@ -52,7 +56,7 @@ describe('examples', () => {
     expect(second.kind === 'start' && second.profile.id).toBe('strong-b')
   })
 
-  it('LiveBench matches aliases or exact ids only and warns for the rest (inline fixture)', () => {
+  it('the board matches aliases or exact ids only and warns for the rest (inline rows)', () => {
     // Inline profiles + aliases: the matching logic is tested here, independent of any example file.
     const cfg = (Config as unknown as (v: unknown) => ConfigT)({
       profiles: [
@@ -62,24 +66,20 @@ describe('examples', () => {
         { id: 'bad-alias', route: { provider: 'example', model: 'gateway-name-2' }, tier: 'strong' },
         { id: 'placeholder', route: { provider: 'REPLACE-provider-a', model: 'REPLACE-model-cheap-fast' }, tier: 'cheap' },
       ],
-      leaderboards: { livebench: { enabled: true, aliases: { 'by-alias': ['deepseek-v4.1-flash-1017'], 'bad-alias': ['not-on-the-board'] } } },
+      leaderboards: { epoch: { enabled: true, aliases: { 'by-alias': ['deepseek-v4.1-flash-1017'], 'bad-alias': ['not-on-the-board'] } } },
     })
     const { profiles } = normalizeProfiles(cfg.profiles, cfg.selection)
-    const fx = (n: string) => readFileSync(join(import.meta.dirname, 'fixtures', 'livebench', n), 'utf8')
-    const rows = rowsFromTable(parseCsv(fx('v2-20261106-table.csv')), JSON.parse(fx('v2-20261106-categories.json')))
-    const report = calibrate(profiles, { source: 'livebench', release: 'v2-20261106', fetchedAt: '', urls: [], license: '', rows, mapping: V2_MAPPING }, cfg.leaderboards.livebench.aliases, { fillPrice: false, thresholds: cfg.selection.tierThresholds })
+    const report = calibrate(profiles, boardSnapshot(), cfg.leaderboards.epoch.aliases, {})
     expect(report.applied.map(a => a.profile).sort()).toEqual(['by-alias', 'by-exact-id'])
     for (const id of ['near-miss', 'bad-alias', 'placeholder']) expect(report.warnings.filter(w => w.includes(`档案 ${id}`)).length).toBe(1)
     // User-written strengths survive calibration.
     expect(profiles.find(p => p.id === 'by-alias')!.strengths.chinese).toBe(5)
   })
 
-  it('mixed: placeholder aliases never match a LiveBench row', () => {
+  it('mixed: placeholder aliases never match a board row', () => {
     const cfg = load('mixed.patch.yml')
     const { profiles } = normalizeProfiles(cfg.profiles, cfg.selection)
-    const fx = (n: string) => readFileSync(join(import.meta.dirname, 'fixtures', 'livebench', n), 'utf8')
-    const rows = rowsFromTable(parseCsv(fx('v2-20261106-table.csv')), JSON.parse(fx('v2-20261106-categories.json')))
-    const report = calibrate(profiles, { source: 'livebench', release: 'v2-20261106', fetchedAt: '', urls: [], license: '', rows, mapping: V2_MAPPING }, cfg.leaderboards.livebench.aliases, { fillPrice: false, thresholds: cfg.selection.tierThresholds })
+    const report = calibrate(profiles, boardSnapshot(), cfg.leaderboards.epoch.aliases, {})
     expect(report.applied).toEqual([])
     expect(report.warnings.length).toBe(profiles.length)
   })

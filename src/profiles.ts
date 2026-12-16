@@ -51,7 +51,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     else {
       tier = 'standard'; provenance.tier = 'default'
       // Whitelist-generated profiles are reported once by the caller; a price source may still set their tier.
-      if (input.origin !== 'host-whitelist') warnings.push(`档案 ${input.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源 / LiveBench 按价格定档。`)
+      if (input.origin !== 'host-whitelist') warnings.push(`档案 ${input.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。`)
     }
     let cost: number
     if (input.cost !== undefined) { cost = input.cost; provenance.cost = 'user' }
@@ -116,7 +116,7 @@ export function coverageWarnings(profiles: readonly Profile[], policy: Pick<Sele
 /**
  * Neutral profiles from the Host whitelist when the user wrote none. The tier
  * is left unset (provenance `default`, standard for now) so that a price
- * source or LiveBench price can set it.
+ * source can set it.
  */
 export function profilesFromRoutes(routes: readonly Route[]): ProfileInput[] {
   return routes.map(route => ({
@@ -189,7 +189,7 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
 
 function noPriceWarnings(profiles: readonly Profile[]): string[] {
   return profiles.filter(p => !p.price && p.provenance.cost === 'default')
-    .map(p => `档案 ${p.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${p.tier} 档默认值 ${p.cost}。可以手写 price，或启用 prices.litellm / LiveBench。`)
+    .map(p => `档案 ${p.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${p.tier} 档默认值 ${p.cost}。可以手写 price，或启用 prices.litellm。`)
 }
 
 /**
@@ -222,8 +222,8 @@ export function userWrittenCost(p: Pick<Profile, 'provenance' | 'priceDriven'>):
 export function withCacheHit(p: Profile, hit: { ratio: number; source: string; calls?: number }, thresholds: SelectionPolicy['tierThresholds'], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile {
   const ratio = clampHit(hit.ratio)
   if (ratio === 0 || !p.price || p.price.cacheRead === undefined || userWrittenCost(p)) return p
-  const costDriven = p.priceDriven?.cost === true || p.provenance.cost === 'leaderboard' || p.provenance.cost === 'online'
-  const tierDriven = p.priceDriven?.tier === true || p.provenance.tier === 'leaderboard' || p.provenance.tier === 'online'
+  const costDriven = p.priceDriven?.cost === true || p.provenance.cost === 'online'
+  const tierDriven = p.priceDriven?.tier === true || p.provenance.tier === 'online'
   const copy: Profile = {
     ...p,
     provenance: { ...p.provenance },

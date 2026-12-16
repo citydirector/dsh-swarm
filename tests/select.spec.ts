@@ -157,7 +157,7 @@ describe('profiles', () => {
     expect(c.tiers.strong.maxConcurrent).toBe(2)
     expect(c.taskTypes.length).toBeGreaterThan(10)
     expect(c.profiles).toEqual([])
-    expect(c.leaderboards.livebench.enabled).toBe(false)
+    expect(c.leaderboards.epoch.enabled).toBe(false)
   })
 
   it('ships the agreed defaults (2026-12-13)', () => {
@@ -166,11 +166,11 @@ describe('profiles', () => {
     expect(c.selection.onTierFull).toBe('queue-then-downgrade')
     expect(c.queue).toMatchObject({ enabled: true, downgradeAfterMs: 120_000, maxWaitMs: 1_800_000 })
     expect(c.toolName).toBe('swarm_delegate')
-    expect(c.leaderboards.livebench).toMatchObject({ enabled: false, generation: 'v2', refresh: 'manual', maxAgeDays: 7 })
+    expect(c.leaderboards.epoch).toMatchObject({ enabled: false, refresh: 'manual', maxAgeDays: 7 })
     expect(c.ledger.file).toBe('.dsh-swarm/dispatch.jsonl')
     expect(c.isolation).toMatchObject({ enabled: false, root: '.dsh-swarm/worktrees' })
     // maxAgeDays: 0 is accepted (never expires).
-    const z = (Config as unknown as (v: unknown) => import('../src/config.ts').Config)({ leaderboards: { livebench: { maxAgeDays: 0 } } })
-    expect(z.leaderboards.livebench.maxAgeDays).toBe(0)
+    const z = (Config as unknown as (v: unknown) => import('../src/config.ts').Config)({ leaderboards: { epoch: { maxAgeDays: 0 } } })
+    expect(z.leaderboards.epoch.maxAgeDays).toBe(0)
   })
 })

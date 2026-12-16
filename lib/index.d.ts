@@ -16,7 +16,6 @@ export { ADAPTERS, calibrate, matchProfiles, loadSnapshot } from './leaderboard/
 export type { ServedVersion, VersionDates } from './leaderboard/calibrate.ts';
 export { loadVersions, resolveServed } from './versions.ts';
 export type { Release, VersionSourceId, WatchSpec } from './versions.ts';
-export { liveBenchAdapter } from './leaderboard/livebench.ts';
 export { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from './pricing.ts';
 export type { PriceSchedule, PricePeriod, PriceWindow, PriceNow } from './pricing.ts';
 export type { LeaderboardAdapter, BoardSnapshot, BoardRow } from './leaderboard/types.ts';

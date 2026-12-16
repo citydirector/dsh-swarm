@@ -278,11 +278,13 @@ window.__ModuleLoader__.load({
           on: ["会联网读 OpenCompass 司南榜单数据，补 chinese。", "Fetches OpenCompass board data for chinese."],
           what: {
             zh: [
-              "读 OpenCompass 司南（上海人工智能实验室）官方自建榜在 CDN 上的 JSON，按榜内百分位换算成 0–5。",
+              "读 OpenCompass 司南（上海人工智能实验室）官方自建榜在 CDN 上的 JSON，取总分按榜内百分位换算成 0–5。",
+              "榜单没有单列中文维度；评测以中文题为主，用总分代表中文能力。",
               "榜单按期更新，新模型要等下一期才收录。"
             ],
             en: [
-              "Reads the JSON of the OpenCompass official board (Shanghai AI Laboratory) from its CDN and converts it to 0–5 by in-board percentile.",
+              "Reads the JSON of the OpenCompass official board (Shanghai AI Laboratory) from its CDN and converts the overall score to 0–5 by in-board percentile.",
+              "The board has no Chinese-only dimension; its items are mostly Chinese, so the overall score stands for Chinese ability.",
               "The board is published in rounds; a new model appears in the next round."
             ]
           },
@@ -339,7 +341,7 @@ window.__ModuleLoader__.load({
             ["授权", [b.license[0]]],
             ["关联", [
               "手写的能力分不会被覆盖。",
-              "多个榜单写同一能力键时，按 LiveBench、Epoch、Terminal-Bench、ARC Prize、lechmazur 写作、OpenCompass 的顺序套用，后面的为准。",
+              "多个榜单写同一能力键时，按 Epoch、Terminal-Bench、ARC Prize、lechmazur 写作、OpenCompass 的顺序套用，后面的为准。",
               `别名绑定的日期版本在榜上已有更新版本时，不套用并提醒；确认仍用旧版本就写进 ${pinned}。`
             ]],
             ["建议", b.advice.zh]
@@ -352,7 +354,7 @@ window.__ModuleLoader__.load({
             ["License", [b.license[1]]],
             ["Related", [
               "Handwritten strengths are never overwritten.",
-              "When several boards write one key they apply in the order LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur Writing, OpenCompass; the later one wins.",
+              "When several boards write one key they apply in the order Epoch, Terminal-Bench, ARC Prize, lechmazur Writing, OpenCompass; the later one wins.",
               `When the board lists a newer date version than the one an alias binds, that row is not applied and a warning says so; list the profile in ${pinned} to keep the old version.`
             ]],
             ["Advice", b.advice.en]
@@ -900,120 +902,6 @@ window.__ModuleLoader__.load({
             {
               path: [
                 "leaderboards",
-                "livebench",
-                "enabled"
-              ],
-              kind: "boolean",
-              default: false,
-              zh: [
-                "LiveBench 能力分",
-                "不再推荐，改用 Epoch。用 LiveBench 补档案的能力分，必要时补价格和档位。会联网。"
-              ],
-              en: [
-                "LiveBench scores",
-                "Not recommended; use Epoch. Fill strengths (and price, tier when missing) from LiveBench. Uses the network."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
-                "livebench",
-                "refresh"
-              ],
-              kind: "enum",
-              default: "manual",
-              options: [
-                "manual",
-                "startup"
-              ],
-              zh: [
-                "LiveBench 拉取时机",
-                "manual：没有缓存或缓存过期时拉；startup：每次启动都拉。"
-              ],
-              en: [
-                "When to fetch LiveBench",
-                "manual: when missing or stale; startup: on every start."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
-                "livebench",
-                "generation"
-              ],
-              kind: "enum",
-              default: "v2",
-              options: [
-                "v2",
-                "v1"
-              ],
-              zh: [
-                "LiveBench 版本",
-                "v2 是当前的 LiveBench 2.0；v1 是已冻结的 1.0。"
-              ],
-              en: [
-                "LiveBench generation",
-                "v2: LiveBench 2.0 (current); v1: frozen 1.0."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
-                "livebench",
-                "match"
-              ],
-              kind: "enum",
-              default: "segment",
-              options: [
-                "segment",
-                "exact"
-              ],
-              zh: [
-                "LiveBench 名字匹配",
-                "segment 还接受名字片段唯一最贴近的一行；exact 只认同名。"
-              ],
-              en: [
-                "LiveBench name matching",
-                "segment or exact, as for prices."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
-                "livebench",
-                "fillPrice"
-              ],
-              kind: "boolean",
-              default: true,
-              zh: [
-                "用 LiveBench 补价格",
-                "档案没有任何价格时，用 LiveBench 的固定价补上。"
-              ],
-              en: [
-                "Price from LiveBench",
-                "Use LiveBench's fixed price when a profile has none."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
-                "livebench",
-                "aliases"
-              ],
-              kind: "json",
-              default: {},
-              zh: [
-                "LiveBench 别名",
-                "档案 id → LiveBench 里的模型名，JSON 对象。"
-              ],
-              en: [
-                "LiveBench aliases",
-                "Profile id → LiveBench model names, as a JSON object."
-              ]
-            },
-            {
-              path: [
-                "leaderboards",
                 "epoch",
                 "enabled"
               ],
@@ -1067,7 +955,7 @@ window.__ModuleLoader__.load({
               ],
               en: [
                 "Epoch name matching",
-                "segment or exact, as for LiveBench; undated names never match dated rows."
+                "segment or exact, as for prices; undated names never match dated rows."
               ]
             },
             ...BOARD_DOCS.flatMap(boardFields),
@@ -1388,7 +1276,7 @@ window.__ModuleLoader__.load({
             "Fetches the LiteLLM price table."
           ],
           "false": [
-            "不联网取价；档案价格只来自手写配置或 LiveBench。",
+            "不联网取价；档案价格只来自手写配置。",
             "No online prices."
           ]
         },
@@ -1412,60 +1300,10 @@ window.__ModuleLoader__.load({
             "Exact name or alias only."
           ]
         },
-        "leaderboards.livebench.enabled": {
-          "true": [
-            "会联网拉 LiveBench，补能力分，必要时补价格和档位。",
-            "Fetches LiveBench scores."
-          ],
-          "false": [
-            "不联网取分；能力分只来自手写配置。",
-            "No LiveBench."
-          ]
-        },
-        "leaderboards.livebench.refresh": {
-          "manual": [
-            "启动时只在没有缓存或缓存过期时拉；其余用 /swarm-scores refresh。",
-            "Fetch on start only when missing or stale."
-          ],
-          "startup": [
-            "每次启动都重新拉一次 LiveBench。",
-            "Fetch on every start."
-          ]
-        },
-        "leaderboards.livebench.generation": {
-          "v2": [
-            "用 LiveBench 2.0（当前版本）。",
-            "LiveBench 2.0 (current)."
-          ],
-          "v1": [
-            "用已冻结的 LiveBench 1.0。",
-            "Frozen LiveBench 1.0."
-          ]
-        },
-        "leaderboards.livebench.match": {
-          "segment": [
-            "没写别名、又没有完全同名时，接受名字片段唯一命中的那一行。",
-            "Unique segment match allowed."
-          ],
-          "exact": [
-            "只认完全同名或别名。",
-            "Exact name or alias only."
-          ]
-        },
-        "leaderboards.livebench.fillPrice": {
-          "true": [
-            "档案没有任何价格时，用 LiveBench 的固定价补上。",
-            "Fill a missing price from LiveBench."
-          ],
-          "false": [
-            "不用 LiveBench 的价格。",
-            "Do not take prices from LiveBench."
-          ]
-        },
         "leaderboards.epoch.enabled": {
           "true": [
-            "会联网拉 Epoch AI 数据包，补六项能力分；同一能力键压过 LiveBench 的值，手写值不动。",
-            "Fetches Epoch AI scores; they win over LiveBench on shared keys."
+            "会联网拉 Epoch AI 数据包，补六项能力分，手写值不动。",
+            "Fetches Epoch AI scores."
           ],
           "false": [
             "不从 Epoch 取分。",
@@ -2542,204 +2380,6 @@ window.__ModuleLoader__.load({
             ]]
           ]
         },
-        "leaderboards.livebench.enabled": {
-          zh: [
-            ["作用", [
-              "不再推荐：LiveBench 的排名已不可靠，能力分改用 Epoch（leaderboards.epoch）。",
-              "从 LiveBench 榜单拉分数，按类别换算成 0–5 的能力分写进匹配到的档案，选路时用来在同一档里挑更合适的模型。"
-            ]],
-            ["取值", [
-              "开：联网拉取；缓存超过 7 天视为过期。",
-              "关：不联网取分。"
-            ]],
-            ["关联", [
-              "手写的能力分不会被覆盖。",
-              "还可补价格（见 leaderboards.livebench.fillPrice「用 LiveBench 补价格」）。"
-            ]],
-            ["建议", [
-              "默认关闭，建议保持关闭，改开 leaderboards.epoch。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "No longer recommended: LiveBench rankings are no longer reliable; use Epoch (leaderboards.epoch) for strengths.",
-              "Fetches LiveBench scores, converts them to 0–5 strengths per category and writes them into matched profiles; routing uses them to pick the better model within a tier."
-            ]],
-            ["Values", [
-              "On: uses the network; a cache older than 7 days counts as stale.",
-              "Off: no LiveBench data."
-            ]],
-            ["Related", [
-              "Handwritten strengths are never overwritten.",
-              "It can also fill prices (see leaderboards.livebench.fillPrice, “Price from LiveBench”)."
-            ]],
-            ["Advice", [
-              "Off by default; keep it off and enable leaderboards.epoch instead."
-            ]]
-          ]
-        },
-        "leaderboards.livebench.refresh": {
-          zh: [
-            ["作用", [
-              "什么时候联网更新 LiveBench 数据。"
-            ]],
-            ["取值", [
-              "缺失或过期时拉（manual）：启动时只在没有缓存或缓存过期时拉，其余用 /swarm-scores refresh。",
-              "每次启动都拉（startup）：每次启动都拉。"
-            ]],
-            ["关联", [
-              "仅在 LiveBench 启用时有效。"
-            ]],
-            ["建议", [
-              "一般保持 manual。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "When to update LiveBench data over the network."
-            ]],
-            ["Values", [
-              "When missing or stale (manual): on start only if there is no cache or it is stale, otherwise via /swarm-scores refresh.",
-              "Every start (startup): on every start."
-            ]],
-            ["Related", [
-              "Only matters when LiveBench is enabled."
-            ]],
-            ["Advice", [
-              "Keep manual."
-            ]]
-          ]
-        },
-        "leaderboards.livebench.generation": {
-          zh: [
-            ["作用", [
-              "选 LiveBench 的哪一代榜单。"
-            ]],
-            ["取值", [
-              "v2（当前版）：livebench.ai 上当前的 2.0。",
-              "v1（已冻结）：已冻结的 1.0（最后一版在 2026 年 6 月）。"
-            ]],
-            ["关联", [
-              "价格数据来自 v2 的 cost 表，v1 一般没有。"
-            ]],
-            ["建议", [
-              "用默认 v2。",
-              "只有要对照旧结果时才选 v1。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "Which LiveBench generation to use."
-            ]],
-            ["Values", [
-              "v2 (current): the current LiveBench 2.0 on livebench.ai.",
-              "v1 (frozen): the frozen 1.0 (last release June 2026)."
-            ]],
-            ["Related", [
-              "Price data comes from the v2 cost table; v1 generally has none."
-            ]],
-            ["Advice", [
-              "Use the default v2.",
-              "Pick v1 only to compare with older results."
-            ]]
-          ]
-        },
-        "leaderboards.livebench.match": {
-          zh: [
-            ["作用", [
-              "档案没写别名、榜单里又没有同名模型时怎么找。"
-            ]],
-            ["取值", [
-              "允许片段匹配（segment）：接受名字片段唯一命中的一行，例如 opus-5.5 对上 claude-opus-5.5。",
-              "只认同名（exact）：只认同名或别名。"
-            ]],
-            ["建议", [
-              "默认 segment。",
-              "出现匹配错误时写别名或改 exact。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "How to look up a profile that has no alias and no same-name model on the board."
-            ]],
-            ["Values", [
-              "Allow partial match (segment): accept the one row whose name segment matches uniquely, for example opus-5.5 to claude-opus-5.5.",
-              "Exact name only (exact): same name or alias only."
-            ]],
-            ["Advice", [
-              "Default segment.",
-              "On a wrong match, add an alias or switch to exact."
-            ]]
-          ]
-        },
-        "leaderboards.livebench.fillPrice": {
-          zh: [
-            ["作用", [
-              "档案既没有手写价格也没有在线价格时，要不要用 LiveBench 的价格补。"
-            ]],
-            ["取值", [
-              "开：用 LiveBench 的固定价补上；档位和相对成本若还是默认值，也按这个价格推算。",
-              "关：不补。"
-            ]],
-            ["关联", [
-              "在线价格表先应用，这里只补它没覆盖的档案。",
-              "LiveBench 未启用时无效。"
-            ]],
-            ["建议", [
-              "一般保持开启。",
-              "你想让没有价格的档案保持“按档位默认成本”时才关。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "Whether a profile with neither a handwritten nor an online price gets LiveBench's price."
-            ]],
-            ["Values", [
-              "On: fill LiveBench's fixed price; tier and relative cost are re-derived from it if they were still defaults.",
-              "Off: not filled."
-            ]],
-            ["Related", [
-              "Online prices are applied first, so this only fills profiles they did not cover.",
-              "No effect while LiveBench is off."
-            ]],
-            ["Advice", [
-              "Keep it on.",
-              "Turn it off if you want unpriced profiles to keep the default cost of their tier."
-            ]]
-          ]
-        },
-        "leaderboards.livebench.aliases": {
-          zh: [
-            ["作用", [
-              "手工指定档案对应的 LiveBench 模型名。"
-            ]],
-            ["取值", [
-              "JSON 对象：档案 id → 模型名数组。",
-              "{}：不指定。"
-            ]],
-            ["关联", [
-              "写了别名的档案按别名取数据。"
-            ]],
-            ["建议", [
-              "只在自动匹配不到或匹配错时填，否则留空 {}。"
-            ]]
-          ],
-          en: [
-            ["What it does", [
-              "Pins profiles to specific LiveBench model names."
-            ]],
-            ["Values", [
-              "A JSON object: profile id → array of names.",
-              "{}: nothing pinned."
-            ]],
-            ["Related", [
-              "A profile with an alias takes its data from those names."
-            ]],
-            ["Advice", [
-              "Fill it only when automatic matching fails or is wrong; otherwise leave {}."
-            ]]
-          ]
-        },
         "leaderboards.epoch.enabled": {
           zh: [
             ["作用", [
@@ -2765,7 +2405,6 @@ window.__ModuleLoader__.load({
             ]],
             ["关联", [
               "手写的能力分不会被覆盖。",
-              "与 LiveBench 同时启用时先套 LiveBench、后套 Epoch，同一能力键以 Epoch 为准。",
               "别名绑定的日期版本在榜上已有更新版本时，不套用并提醒；确认仍用旧版本就写进 leaderboards.epoch.pinned。"
             ]],
             ["建议", [
@@ -2797,7 +2436,6 @@ window.__ModuleLoader__.load({
             ]],
             ["Related", [
               "Handwritten strengths are never overwritten.",
-              "With LiveBench also on, LiveBench applies first and Epoch last, so Epoch wins shared keys.",
               "When the board lists a newer date version than the one an alias binds, that row is not applied and a warning says so; list the profile in leaderboards.epoch.pinned to keep the old version."
             ]],
             ["Advice", [
@@ -3147,9 +2785,6 @@ window.__ModuleLoader__.load({
         "effort.tieBreak": { down: ["取较低强度", "Pick lower"], up: ["取较高强度", "Pick higher"] },
         "prices.litellm.refresh": { manual: ["缺失或过期时拉", "When missing or stale"], startup: ["每次启动都拉", "Every start"] },
         "prices.litellm.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
-        "leaderboards.livebench.refresh": { manual: ["缺失或过期时拉", "When missing or stale"], startup: ["每次启动都拉", "Every start"] },
-        "leaderboards.livebench.generation": { v2: ["v2（当前版）", "v2 (current)"], v1: ["v1（已冻结）", "v1 (frozen)"] },
-        "leaderboards.livebench.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
         "leaderboards.epoch.refresh": { manual: ["缺失或过期时拉", "When missing or stale"], startup: ["每次启动都拉", "Every start"] },
         "leaderboards.epoch.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
         ...Object.assign({}, ...BOARD_DOCS.map(boardOptionLabels))
@@ -3365,7 +3000,6 @@ window.__ModuleLoader__.load({
         "user": ["手写", "Hand-written"],
         "user-global": ["手写（全局 usage.cacheHitRatio）", "Hand-written (global usage.cacheHitRatio)"],
         "litellm": ["LiteLLM 价格", "LiteLLM prices"],
-        "livebench": ["LiveBench", "LiveBench"],
         "epoch": ["Epoch", "Epoch"],
         "terminalbench": ["Terminal-Bench", "Terminal-Bench"],
         "arcprize": ["ARC Prize", "ARC Prize"],
@@ -4143,7 +3777,7 @@ window.__ModuleLoader__.load({
           failed: "保存被拒绝：",
           files: "文件位置",
           filesIntro: "插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。",
-          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", litellm: "LiteLLM 价格缓存", livebench: "LiveBench 缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
+          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", litellm: "LiteLLM 价格缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
           exists: "存在",
           missing: "不存在",
           notes: { memory: "没有配置文件，只记在内存里。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
@@ -4223,7 +3857,7 @@ window.__ModuleLoader__.load({
           failed: "The save was refused: ",
           files: "File locations",
           filesIntro: "Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.",
-          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", litellm: "LiteLLM price cache", livebench: "LiveBench cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
+          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", litellm: "LiteLLM price cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
           exists: "Exists",
           missing: "Missing",
           notes: { memory: "No file configured; kept in memory only.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
@@ -4595,7 +4229,7 @@ window.__ModuleLoader__.load({
       var SETTINGS_COPY = {
         zh: {
           nav: "委派与模型分档",
-          summary: "委派策略、档位、思考强度、在线价格与 LiveBench 的开关",
+          summary: "委派策略、档位、思考强度、在线价格的开关",
           intro: "开关和数值在这里改，保存后插件重新加载。模型档案（路由、档位、价格、能力分等）在下面的「模型档案」一节逐张卡片改，单独保存；任务类型和按任务类型的路由仍写在配置文件里。",
           jump: "跳到：",
           overridden: "已改",
@@ -4607,7 +4241,7 @@ window.__ModuleLoader__.load({
         },
         en: {
           nav: "Delegation (swarm)",
-          summary: "Switches for delegation, tiers, effort, online prices and LiveBench",
+          summary: "Switches for delegation, tiers, effort, online prices",
           intro: "Switches and numbers are edited here; saving reloads the plugin. Model profiles (route, tier, price, strengths and more) are edited card by card in the Model profiles section below, with a save of their own; task types and task-type routing stay in the config file.",
           jump: "Jump to: ",
           overridden: "Changed",

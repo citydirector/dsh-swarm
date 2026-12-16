@@ -18,7 +18,7 @@ describe('host schema', () => {
     // The plain schema is untouched, and a field outside the page stays ordinary.
     for (const f of SETTING_FIELDS) expect(at(Config as unknown as Node, f.path)?.meta?.volatile).toBeFalsy()
     expect(at(HostConfig as unknown as Node, ['profiles'])?.meta?.volatile).toBeFalsy()
-    expect(at(HostConfig as unknown as Node, ['leaderboards', 'livebench', 'cacheFile'])?.meta?.volatile).toBeFalsy()
+    expect(at(HostConfig as unknown as Node, ['leaderboards', 'epoch', 'cacheFile'])?.meta?.volatile).toBeFalsy()
   })
 
   it('resolves to references that unwrap to the plain schema\'s values', () => {

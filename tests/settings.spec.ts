@@ -41,9 +41,9 @@ function fakeScope(user: Record<string, unknown>, opts: { accept?: boolean } = {
 }
 
 describe('settings field table', () => {
-  it('covers 24 switches and 21 choices, and every default equals Config\'s', () => {
-    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(24)
-    expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(21)
+  it('covers 22 switches and 18 choices, and every default equals Config\'s', () => {
+    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(22)
+    expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(18)
     const cfg = resolved()
     for (const f of SETTING_FIELDS) expect([f.path.join('.'), getPath(cfg, f.path)]).toEqual([f.path.join('.'), f.default])
     for (const f of SETTING_FIELDS.filter(x => x.kind === 'enum')) expect(f.options).toContain(f.default)
@@ -57,12 +57,12 @@ describe('leaf-path form model', () => {
     const { scope, calls } = fakeScope({ prices: { litellm: { enabled: true, aliases: { a: ['x'] } } } })
     const form = new LeafForm(scope, SETTING_FIELDS)
     expect(form.view('prices.litellm.enabled')).toMatchObject({ value: true, overridden: true })
-    expect(form.view('leaderboards.livebench.enabled')).toMatchObject({ value: false, overridden: false })
-    form.edit('leaderboards.livebench.enabled', true)
+    expect(form.view('leaderboards.epoch.enabled')).toMatchObject({ value: false, overridden: false })
+    form.edit('leaderboards.epoch.enabled', true)
     form.reset('prices.litellm.enabled')
     form.edit('panel.enabled', true) // already the effective value, not stored: nothing to write
     expect(form.plan()).toEqual([
-      { op: 'set', path: ['leaderboards', 'livebench', 'enabled'], value: true },
+      { op: 'set', path: ['leaderboards', 'epoch', 'enabled'], value: true },
       { op: 'unset', path: ['prices', 'litellm', 'enabled'] },
     ])
     expect(form.shell()).toMatchObject({ available: true, writable: true, dirty: true, invalid: false })
@@ -81,10 +81,9 @@ describe('leaf-path form model', () => {
     await form.save()
     expect(calls).toHaveLength(0)
     form.edit('tiers.cheap.maxConcurrent', '8')
+    form.edit('prices.litellm.aliases', '{"x": "not-an-array"}')
+    expect(form.view('prices.litellm.aliases').invalid).toBe(true)
     form.edit('prices.litellm.aliases', '{"group-x": ["deepseek/deepseek-flash"]}')
-    form.edit('leaderboards.livebench.aliases', '{"x": "not-an-array"}')
-    expect(form.view('leaderboards.livebench.aliases').invalid).toBe(true)
-    form.reset('leaderboards.livebench.aliases')
     expect(form.plan()).toEqual([
       { op: 'set', path: ['tiers', 'cheap', 'maxConcurrent'], value: 8 },
       { op: 'set', path: ['prices', 'litellm', 'aliases'], value: { 'group-x': ['deepseek/deepseek-flash'] } },
@@ -250,9 +249,9 @@ describe('settings page', () => {
 
 describe('cache location', () => {
   it('defaults under $DSH_HOME/.dsh-swarm and expands it, falling back to ~/.dsh', () => {
-    const cfg = resolved() as { prices: { litellm: { cacheFile: string } }; leaderboards: { livebench: { cacheFile: string } } }
+    const cfg = resolved() as { prices: { litellm: { cacheFile: string } }; leaderboards: { epoch: { cacheFile: string } } }
     expect(cfg.prices.litellm.cacheFile).toBe('$DSH_HOME/.dsh-swarm/cache/litellm-prices.json')
-    expect(cfg.leaderboards.livebench.cacheFile).toBe('$DSH_HOME/.dsh-swarm/cache/livebench.json')
+    expect(cfg.leaderboards.epoch.cacheFile).toBe('$DSH_HOME/.dsh-swarm/cache/epoch.json')
     const saved = process.env.DSH_HOME
     try {
       process.env.DSH_HOME = join('D:', 'dsh', 'data')

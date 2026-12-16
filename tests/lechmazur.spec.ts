@@ -17,7 +17,7 @@ import { Config } from '../src/config.ts'
 import { Swarm } from '../src/swarm.ts'
 
 const policy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade' as const, defaultStrength: 2.5, tierThresholds: { standard: 1, strong: 6 } }
-const opts = { fillPrice: false, thresholds: policy.tierThresholds }
+const opts = {}
 
 const README = readFileSync(join(import.meta.dirname, 'fixtures', 'lechmazur', 'README-excerpt.md'), 'utf8')
 
@@ -205,7 +205,7 @@ describe('calibration from lechmazur', () => {
   })
 
   it('calibrates last, so writing comes from lechmazur and the rest stays with the earlier boards', () => {
-    expect(LEADERBOARD_ORDER).toEqual(['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'])
+    expect(LEADERBOARD_ORDER).toEqual(['epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'])
     const make = () => normalizeProfiles([
       { id: 'm', route: { provider: 'p', model: 'claude-fable-5.2' } },
       { id: 'u', route: { provider: 'p', model: 'claude-fable-5.2' }, strengths: { writing: 1 } },
@@ -331,7 +331,7 @@ describe('config and wiring', () => {
     const off = new Swarm(ctx, make(dir, {}, false), fetch)
     expect(off.boardStartupRefresh('lechmazur')).toBe('if-stale')
     await off.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    await off.loadProfiles({ refreshLeaderboard: off.startupRefresh(), refreshEpoch: off.epochStartupRefresh(), refreshBoards: { lechmazur: true, opencompass: true }, refreshVersions: 'if-stale' })
+    await off.loadProfiles({ refreshLeaderboard: 'if-stale', refreshBoards: { epoch: off.boardStartupRefresh('epoch'), lechmazur: true, opencompass: true }, refreshVersions: 'if-stale' })
     expect(fetch.calls).toEqual([])
     expect(readdirSync(dir)).toEqual(['epoch.json'])
     expect(byId(off, 'fable').strengths.writing).toBeUndefined()
@@ -360,7 +360,7 @@ describe('config and wiring', () => {
     // Next start with a fresh cache: no request, same result.
     const offline = fakeFetch({})
     const cached = new Swarm(ctx, make(dir, { enabled: true }, true), offline)
-    await cached.loadProfiles({ refreshEpoch: false, refreshBoards: { lechmazur: cached.boardStartupRefresh('lechmazur') } })
+    await cached.loadProfiles({ refreshBoards: { epoch: false, lechmazur: cached.boardStartupRefresh('lechmazur') } })
     expect(offline.calls).toEqual([])
     expect(byId(cached, 'fable').strengths.writing).toBe(4.5)
     cached.dispose()

@@ -3,7 +3,7 @@
  * a save sends (changed keys only), adopting an automatic value, the Host-side write, and file paths with
  * $DSH_HOME and ~ expanded. No network: price and board data come from the fixtures other specs use.
  */
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -50,7 +50,6 @@ describe('source of a value', () => {
 
   it('tells every board apart, and does not guess when the board is not recorded or unknown', () => {
     expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'epoch' })).toBe('epoch')
-    expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'livebench' })).toBe('livebench')
     for (const id of ['terminalbench', 'arcprize', 'lechmazur', 'opencompass'] as const) {
       expect([id, fieldSource({ written: false, provenance: 'leaderboard', origin: id })]).toEqual([id, id])
     }
@@ -101,7 +100,7 @@ function sample() {
   Object.assign(b.provenance, { 'price': 'online', 'tier': 'online', 'cost': 'online', 'strengths.coding': 'leaderboard', 'strengths.reasoning': 'leaderboard', 'strengths.vision': 'catalog', 'efforts': 'catalog' })
   Object.assign(b.strengths, { coding: 3.1, reasoning: 2.2, vision: 0 })
   b.efforts = ['low', 'high']
-  const boardOrigins = { b: { 'price': { source: 'litellm', model: 'vendor/m2' }, 'strengths.coding': { source: 'livebench', model: 'm2-live' }, 'strengths.reasoning': { source: 'epoch', model: 'm2-epoch' } } }
+  const boardOrigins = { b: { 'price': { source: 'litellm', model: 'vendor/m2' }, 'strengths.coding': { source: 'terminalbench', model: 'm2-live' }, 'strengths.reasoning': { source: 'epoch', model: 'm2-epoch' } } }
   return { config, profiles, boardOrigins, globalHit }
 }
 
@@ -126,7 +125,7 @@ describe('profile rows', () => {
     expect(b.fields['price.input']).toEqual({ value: 0.3, source: 'litellm', written: false, detail: 'vendor/m2' })
     expect(b.fields['price.cacheRead']).toEqual({ value: 0.03, source: 'litellm', written: false, detail: 'vendor/m2' })
     expect(b.fields['price.cacheWrite']).toEqual({ source: 'default', written: false })
-    expect(b.fields['strengths.coding']).toEqual({ value: 3.1, source: 'livebench', written: false, detail: 'm2-live' })
+    expect(b.fields['strengths.coding']).toEqual({ value: 3.1, source: 'terminalbench', written: false, detail: 'm2-live' })
     expect(b.fields['strengths.reasoning']).toEqual({ value: 2.2, source: 'epoch', written: false, detail: 'm2-epoch' })
     expect(b.fields['strengths.vision']).toEqual({ value: 0, source: 'catalog', written: false })
     expect(b.fields.cacheHitRatio).toEqual({ value: 0.6, source: 'measured-global', written: false, calls: 40 })
@@ -242,13 +241,12 @@ describe('file locations', () => {
   it('shows $DSH_HOME paths expanded, with whether each file exists', () => {
     const patch = join(home, 'profiles', 'p', 'cordis.patch.yml')
     const rows = fileRows(defaults(), { patch, exists: p => p.endsWith('usage.json'), cwds: [join(home, 'ws1'), join(home, 'ws1'), join(home, 'ws2')] })
-    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
+    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
     const by = (id: string) => rows.filter(r => r.id === id)
     expect(by('home')[0]).toMatchObject({ configured: '$DSH_HOME', path: resolve(home) })
     expect(by('patch')[0]).toMatchObject({ path: resolve(patch), exists: false })
     expect(by('usage')[0]).toEqual({ id: 'usage', configured: '$DSH_HOME/.dsh-swarm/usage.json', path: resolve(home, '.dsh-swarm', 'usage.json'), exists: true })
     expect(by('litellm')[0]).toEqual({ id: 'litellm', configured: '$DSH_HOME/.dsh-swarm/cache/litellm-prices.json', path: resolve(home, '.dsh-swarm', 'cache', 'litellm-prices.json'), exists: false })
-    expect(by('livebench')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'livebench.json'))
     expect(by('epoch')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'epoch.json'))
     for (const id of ['terminalbench', 'arcprize', 'lechmazur', 'opencompass']) expect([id, by(id)[0]!.path]).toEqual([id, resolve(home, '.dsh-swarm', 'cache', `${id}.json`)])
     expect(by('versions')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'versions.json'))
@@ -325,8 +323,8 @@ describe('applying path edits', () => {
     const edited = applyProfileOps(added, [set([...watch, 'a', 'family'], 'fam2'), unset([...watch, 'a', 'modelsDev'])])
     expect(edited.leaderboards).toEqual({ versions: { watch: { a: { family: 'fam2' } } } })
     expect('leaderboards' in applyProfileOps(edited, [unset([...watch, 'a'])])).toBe(false)
-    const other = { ...raw(), leaderboards: { livebench: { enabled: true }, versions: { enabled: true, watch: { a: { family: 'f' } } } } }
-    expect(applyProfileOps(other, [unset([...watch, 'a'])]).leaderboards).toEqual({ livebench: { enabled: true }, versions: { enabled: true } })
+    const other = { ...raw(), leaderboards: { epoch: { enabled: true }, versions: { enabled: true, watch: { a: { family: 'f' } } } } }
+    expect(applyProfileOps(other, [unset([...watch, 'a'])]).leaderboards).toEqual({ epoch: { enabled: true }, versions: { enabled: true } })
   })
 
   it('appends the entry of a profile that has none yet', () => {
@@ -864,23 +862,25 @@ describe('swarm: sources recorded when profiles load', () => {
   })
 
   it('records which board wrote a strength, and nothing for a strength the user wrote', async () => {
-    const base = 'https://livebench.ai/data/20261106'
-    const net: Record<string, string> = { [`${base}/table.csv`]: fx('livebench/v2-20261106-table.csv'), [`${base}/categories.json`]: fx('livebench/v2-20261106-categories.json') }
-    const fetch = (async (u: string) => { const body = net[u]; return { ok: body !== undefined, status: body !== undefined ? 200 : 404, text: async () => body ?? '' } }) as FetchLike
+    // The board is read from its cache: no refresh, no network.
+    const cacheFile = join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'epoch.json')
+    const snapshot = { source: 'epoch', release: '2026-06-26', fetchedAt: new Date().toISOString(), urls: [], license: '', rows: [{ model: 'claude-opus-5.5', scores: { MirrorCode: 90 } }, { model: 'other-model', scores: { MirrorCode: 10 } }], mapping: {} }
+    writeFileSync(cacheFile, JSON.stringify({ savedAt: new Date().toISOString(), snapshot }), 'utf8')
+    const fetch = (async () => ({ ok: false, status: 404, text: async () => '' })) as FetchLike
     const ctx = { logger: { info: () => {}, warn: () => {} }, get: () => undefined } as never
     const config = Config({
       catalogAutofill: false, ledger: { file: '' },
       profiles: [{ id: 'opus', route: { provider: 'p', model: 'claude-opus-5.5' }, strengths: { reasoning: 4 } }],
-      leaderboards: { livebench: { enabled: true, release: '20261106', cacheFile: join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'lb.json') } },
+      leaderboards: { epoch: { enabled: true, cacheFile } },
     } as never) as never
     const swarm = new Swarm(ctx, config, fetch)
-    await swarm.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
+    await swarm.loadProfiles({})
     const origin = swarm.boardOrigins.opus?.['strengths.coding']
-    expect(origin?.source).toBe('livebench')
+    expect(origin?.source).toBe('epoch')
     expect(origin?.model).toMatch(/^claude-opus-5\.5/)
     expect(swarm.boardOrigins.opus?.['strengths.reasoning']).toBeUndefined()
     const row = profileRows(swarm).find(r => r.id === 'opus')!
-    expect(row.fields['strengths.coding']).toMatchObject({ source: 'livebench', written: false, detail: origin?.model })
+    expect(row.fields['strengths.coding']).toMatchObject({ source: 'epoch', written: false, detail: origin?.model })
     expect(row.fields['strengths.reasoning']).toEqual({ value: 4, source: 'user', written: true })
     swarm.dispose()
   })

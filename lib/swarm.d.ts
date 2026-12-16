@@ -151,22 +151,17 @@ export declare class Swarm {
     loadProfiles(options?: {
         refreshLeaderboard?: boolean | 'if-stale';
         refreshPrices?: boolean | 'if-stale';
-        refreshEpoch?: boolean | 'if-stale';
         refreshBoards?: Partial<Record<ScoreBoardId, boolean | 'if-stale'>>;
         refreshVersions?: boolean | 'if-stale';
     }): Promise<string[]>;
     /** Replace the panel's version-watch rows. Unchanged texts keep their rows, so a reload publishes nothing new. */
     private setVersionNotices;
     /**
-     * Startup refresh mode: `startup` always fetches; `manual` fetches when there is no cache yet or it is
-     * older than maxAgeDays (> 0). Enabling a source is the consent to fetch, so a first start needs no
-     * manual refresh.
+     * Startup refresh mode of a score board (`leaderboards.<id>`): `startup` always fetches; `manual` fetches
+     * when there is no cache yet or it is older than maxAgeDays (> 0). Enabling a source is the consent to
+     * fetch, so a first start needs no manual refresh.
      */
-    startupRefresh(): boolean | 'if-stale';
-    /** Same rule for a score board configured like Epoch (`leaderboards.<id>`). */
     boardStartupRefresh(id: ScoreBoardId): boolean | 'if-stale';
-    /** Same rule for the Epoch data package. */
-    epochStartupRefresh(): boolean | 'if-stale';
     /** Same rule for the price catalog. */
     priceStartupRefresh(): boolean | 'if-stale';
     start(): void;

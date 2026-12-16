@@ -10,7 +10,7 @@
  *
  * The archive is read with node:zlib only (stored and deflate entries, central directory), so the
  * adapter adds no dependency. Benchmark CSVs carry quoted fields with commas and line breaks, hence
- * a record-level CSV parser instead of the line-based one in livebench.ts.
+ * a record-level CSV parser rather than a line-based splitter.
  */
 import { inflateRawSync } from 'node:zlib'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'

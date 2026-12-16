@@ -2,16 +2,14 @@
  * Shared leaderboard plumbing: name matching through an alias table (exact
  * normalized names only), percentile scaling to 0–5, calibration that never
  * overwrites user values, a timestamped disk cache with offline fallback, and
- * the adapter registry (LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass implemented; others are interface stubs).
+ * the adapter registry (Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass implemented; others are interface stubs).
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Profile } from '../types.ts'
-import { costFromPrice, tierFromPrice } from '../price-tier.ts'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
 import { NotImplementedAdapterError } from './types.ts'
-import { liveBenchAdapter } from './livebench.ts'
 import { epochAdapter } from './epoch.ts'
 import { terminalBenchAdapter } from './terminal-bench.ts'
 import { arcPrizeAdapter } from './arc-prize.ts'
@@ -65,7 +63,7 @@ export interface MatchOptions {
    * date version of the same base (a notice is still given). Others are not calibrated from that row.
    */
   pinned?: readonly string[]
-  /** Config path named in the newer-version warning, e.g. `leaderboards.livebench`. */
+  /** Config path named in the newer-version warning, e.g. `leaderboards.epoch`. */
   configKey?: string
   /**
    * Release dates of date versions. Where both versions have a date they are ordered by it, so an MMDD
@@ -363,8 +361,8 @@ export interface CalibrationReport {
   versionNotices: string[]
 }
 
-/** Write leaderboard-derived strengths (and optionally price) into profiles; user-written fields are untouched. */
-export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { fillPrice: boolean; thresholds: { standard: number; strong: number }; segment?: boolean; pinned?: readonly string[]; configKey?: string; served?: MatchOptions['served']; versionDates?: VersionDates }): CalibrationReport {
+/** Write leaderboard-derived strengths into profiles; user-written fields are untouched. */
+export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { segment?: boolean; pinned?: readonly string[]; configKey?: string; served?: MatchOptions['served']; versionDates?: VersionDates }): CalibrationReport {
   const { matches, how, warnings, notices } = matchProfiles(profiles, snapshot.rows, aliases, `${snapshot.source} ${snapshot.release}`, {
     segment: opts.segment ?? false, pinned: opts.pinned ?? [], configKey: opts.configKey ?? `leaderboards.${snapshot.source}`,
     ...opts.served ? { served: opts.served } : {}, ...opts.versionDates ? { versionDates: opts.versionDates } : {},
@@ -392,13 +390,6 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
       profile.provenance[`strengths.${key}`] = 'leaderboard'
       keys.push(key)
     }
-    if (opts.fillPrice && !profile.price && !profile.schedule && row.price) {
-      profile.price = row.price
-      profile.provenance.price = 'leaderboard'
-      keys.push('price')
-      if (profile.provenance.cost === 'default') { profile.cost = costFromPrice(row.price); profile.provenance.cost = 'leaderboard' }
-      if (profile.provenance.tier === 'default') { profile.tier = tierFromPrice(row.price, opts.thresholds); profile.provenance.tier = 'leaderboard' }
-    }
     applied.push({ profile: profile.id, model: row.model, keys, how: how.get(profile.id) ?? 'exact' })
   }
   return { applied, warnings, versionNotices: notices }
@@ -410,7 +401,7 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
  * and OpenCompass come after Epoch: each is the dedicated board for one key (agentic, reasoning, writing, chinese)
  * that Epoch may also fill.
  */
-export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass']
+export const LEADERBOARD_ORDER: readonly string[] = ['epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass']
 
 export interface CalibrationSource {
   id: string
@@ -514,9 +505,8 @@ function stub(id: string, title: string, homepage: string): LeaderboardAdapter {
   return { id, title, homepage, license: 'unknown — check before use', implemented: false, fetchSnapshot: () => Promise.reject(new NotImplementedAdapterError(id)) }
 }
 
-/** Adapter registry. LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
+/** Adapter registry. Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
 export const ADAPTERS: Record<string, LeaderboardAdapter> = {
-  livebench: liveBenchAdapter,
   epoch: epochAdapter,
   terminalbench: terminalBenchAdapter,
   arcprize: arcPrizeAdapter,

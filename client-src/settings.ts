@@ -46,7 +46,7 @@ export const ROW_KEY = 'dsh-swarm#dsh-swarm'
 export const SETTINGS_COPY = {
   zh: {
     nav: '委派与模型分档',
-    summary: '委派策略、档位、思考强度、在线价格与 LiveBench 的开关',
+    summary: '委派策略、档位、思考强度、在线价格的开关',
     intro: '开关和数值在这里改，保存后插件重新加载。模型档案（路由、档位、价格、能力分等）在下面的「模型档案」一节逐张卡片改，单独保存；任务类型和按任务类型的路由仍写在配置文件里。',
     jump: '跳到：',
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值',
@@ -55,7 +55,7 @@ export const SETTINGS_COPY = {
   },
   en: {
     nav: 'Delegation (swarm)',
-    summary: 'Switches for delegation, tiers, effort, online prices and LiveBench',
+    summary: 'Switches for delegation, tiers, effort, online prices',
     intro: 'Switches and numbers are edited here; saving reloads the plugin. Model profiles (route, tier, price, strengths and more) are edited card by card in the Model profiles section below, with a save of their own; task types and task-type routing stay in the config file.',
     jump: 'Jump to: ',
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values',

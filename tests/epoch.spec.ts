@@ -181,7 +181,7 @@ describe('calibration from Epoch', () => {
       { id: 'a', route: { provider: 'p', model: 'alpha-1' } },
       { id: 'b', route: { provider: 'p', model: 'beta-2' }, strengths: { coding: 1 } },
     ], policy)
-    const report = calibrate(profiles, snap, {}, { fillPrice: false, thresholds: policy.tierThresholds })
+    const report = calibrate(profiles, snap, {}, {})
     const [a, b] = profiles
     // MirrorCode values 10, 20, 45, 60, 80: alpha-1 is top (5), beta-2 is at the 75th percentile (3.8).
     expect([a!.strengths.coding, a!.strengths.agentic, a!.strengths.reasoning]).toEqual([5, 5, 5])
@@ -198,17 +198,17 @@ describe('calibration from Epoch', () => {
       { id: 'm', route: { provider: 'p', model: 'model-x' } },
       { id: 'u', route: { provider: 'p', model: 'model-x' }, strengths: { coding: 4 } },
     ], policy)
-    // model-x is top on LiveBench Coding (5) and bottom on Epoch MirrorCode (0).
-    const live: BoardSnapshot = { source: 'livebench', release: 'v2', fetchedAt: 't', urls: [], license: '', rows: [row('model-x', { Coding: 90 }), row('model-y', { Coding: 10 })], mapping: { Coding: { coding: 1 } } }
-    const epoch: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('model-x', { MirrorCode: 10 }), row('model-y', { MirrorCode: 90 })], mapping: { MirrorCode: { coding: 1 } } }
-    const opts = { fillPrice: false, thresholds: policy.tierThresholds }
-    const out = calibrateInOrder(profiles, [{ id: 'epoch', snapshot: epoch, aliases: {}, opts }, { id: 'livebench', snapshot: live, aliases: {}, opts }])
-    expect(out.map(o => o.source.id)).toEqual(['livebench', 'epoch'])
+    // model-x is top on Epoch MirrorCode (5) and bottom on the Terminal-Bench column (0); Terminal-Bench applies later.
+    const tb: BoardSnapshot = { source: 'terminalbench', release: 't', fetchedAt: 't', urls: [], license: '', rows: [row('model-x', { T: 10 }), row('model-y', { T: 90 })], mapping: { T: { coding: 1 } } }
+    const epoch: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('model-x', { MirrorCode: 90 }), row('model-y', { MirrorCode: 10 })], mapping: { MirrorCode: { coding: 1 } } }
+    const opts = {}
+    const out = calibrateInOrder(profiles, [{ id: 'terminalbench', snapshot: tb, aliases: {}, opts }, { id: 'epoch', snapshot: epoch, aliases: {}, opts }])
+    expect(out.map(o => o.source.id)).toEqual(['epoch', 'terminalbench'])
     expect(profiles[0]!.strengths.coding).toBe(0)
     expect(profiles[1]!.strengths.coding).toBe(4)
-    // Only LiveBench: its value stays.
+    // Only Epoch: its value stays.
     const solo = normalizeProfiles([{ id: 'm', route: { provider: 'p', model: 'model-x' } }], policy).profiles
-    calibrateInOrder(solo, [{ id: 'livebench', snapshot: live, aliases: {}, opts }])
+    calibrateInOrder(solo, [{ id: 'epoch', snapshot: epoch, aliases: {}, opts }])
     expect(solo[0]!.strengths.coding).toBe(5)
   })
 })
@@ -295,11 +295,11 @@ describe('date-version guard in matching', () => {
   it('calibrate passes pinned and names the source in the warning', () => {
     const snap: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('m-1017', { B: 1 }), row('m-1214', { B: 2 })], mapping: { B: { coding: 1 } } }
     const p = [prof('x', 'gw')]
-    const blocked = calibrate(p, snap, { x: ['m-1017'] }, { fillPrice: false, thresholds: policy.tierThresholds })
+    const blocked = calibrate(p, snap, { x: ['m-1017'] }, {})
     expect(blocked.applied).toEqual([])
     expect(blocked.warnings.join('\n')).toContain('leaderboards.epoch.pinned')
     expect(p[0]!.strengths.coding).toBeUndefined()
-    const kept = calibrate(p, snap, { x: ['m-1017'] }, { fillPrice: false, thresholds: policy.tierThresholds, pinned: ['x'] })
+    const kept = calibrate(p, snap, { x: ['m-1017'] }, { pinned: ['x'] })
     expect(kept.applied.map(a => a.model)).toEqual(['m-1017'])
   })
 })
@@ -308,46 +308,34 @@ describe('config and wiring', () => {
   it('defaults: Epoch off, knowledge is a known strength used by web-research only', () => {
     const c = Config({} as never) as unknown as import('../src/config.ts').Config
     expect(c.leaderboards.epoch).toMatchObject({ enabled: false, refresh: 'manual', match: 'segment', maxAgeDays: 7, aliases: {}, pinned: [], cacheFile: '$DSH_HOME/.dsh-swarm/cache/epoch.json' })
-    expect(c.leaderboards.livebench.pinned).toEqual([])
     expect(KNOWN_STRENGTHS).toContain('knowledge')
     expect(DEFAULT_TASK_TYPES.filter(t => t.needs.knowledge).map(t => t.id)).toEqual(['web-research'])
     expect(DEFAULT_TASK_TYPES.find(t => t.id === 'web-research')!.needs.knowledge).toBe(1)
   })
 
-  it('swarm: refresh loads both boards and Epoch wins the shared key', async () => {
-    const lbFx = (n: string) => readFileSync(join(import.meta.dirname, 'fixtures', 'livebench', n), 'utf8')
-    const base = 'https://livebench.ai/data/20261106'
+  it('swarm: refresh loads Epoch, fills strengths and keeps hand-written ones', async () => {
     const zip = makeZip([
       { name: 'benchmark_metadata.csv', text: METADATA },
       { name: 'mirrorcode.csv', text: ['Model version,Best score (across scorers)', 'claude-opus-5.5_max,0.1', 'someone-else_max,0.9'].join('\n') },
     ])
-    const net = { [`${base}/table.csv`]: lbFx('v2-20261106-table.csv'), [`${base}/categories.json`]: lbFx('v2-20261106-categories.json'), [EPOCH_DATA_URL]: zip }
+    const net = { [EPOCH_DATA_URL]: zip }
     const dir = mkdtempSync(join(tmpdir(), 'swarm-epoch-'))
     const ctx = { logger: { info: () => {}, warn: () => {} }, get: () => undefined } as never
-    const make = (epoch: boolean) => Config({
+    const cfg = Config({
       catalogAutofill: false, ledger: { file: '' },
       profiles: [{ id: 'opus', route: { provider: 'p', model: 'claude-opus-5.5' }, strengths: { reasoning: 4 } }],
-      leaderboards: {
-        livebench: { enabled: true, release: '20261106', cacheFile: join(dir, epoch ? 'lb1.json' : 'lb2.json') },
-        epoch: { enabled: epoch, cacheFile: join(dir, 'epoch.json') },
-      },
+      leaderboards: { epoch: { enabled: true, cacheFile: join(dir, 'epoch.json') } },
     } as never) as never
-    const onlyLive = new Swarm(ctx, make(false), fakeFetch(net))
-    await onlyLive.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    const liveCoding = onlyLive.profiles[0]!.strengths.coding
-    expect(liveCoding).toBeGreaterThan(0)
-    onlyLive.dispose()
     const fetch = fakeFetch(net)
-    const both = new Swarm(ctx, make(true), fetch)
-    const warnings = await both.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
+    const swarm = new Swarm(ctx, cfg, fetch)
+    const warnings = await swarm.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
     expect(fetch.calls).toContain(EPOCH_DATA_URL)
-    const p = both.profiles[0]!
+    const p = swarm.profiles[0]!
     expect(p.strengths.coding).toBe(0)
     expect(p.provenance['strengths.coding']).toBe('leaderboard')
     expect(p.strengths.reasoning).toBe(4)
     expect(warnings.some(w => w.startsWith('Epoch 2026-06-26：opus ← claude-opus-5.5'))).toBe(true)
-    expect(warnings.some(w => w.startsWith('LiveBench v2-20261106：opus ← claude-opus-5.5'))).toBe(true)
     expect(warnings.join('\n')).toContain('Epoch 数据包里 4 个基准不可用')
-    both.dispose()
+    swarm.dispose()
   })
 })

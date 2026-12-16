@@ -1,6 +1,5 @@
 /**
- * OpenCompass 司南 board: the official leaderboard JSON, per-model rows (language sub-scores and the overall
- * score), the adapter over a fake fetch (plain and gzip bodies), calibration order against earlier boards, the
+ * OpenCompass 司南 board: the official leaderboard JSON, per-model rows (the overall score), the adapter over a fake fetch (plain and gzip bodies), calibration order against earlier boards, the
  * date-version guard, the cache and the wiring in the swarm.
  * tests/fixtures/opencompass/data-lm-ability_official-excerpt.json holds 14 of the 27 models of
  * https://cdn.opencompass.org.cn/assets/lm/data-lm-ability_official.json (fetched 2026-12-15), with the fields the
@@ -11,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { OC_EXPRESSION, OC_LANGUAGE, OC_LICENSE, OC_MAPPING, OC_MAX_BYTES, OC_OVERALL, OC_URL, decodeBody, openCompassAdapter, parseOcScore, rowsFromOpenCompass } from '../src/leaderboard/opencompass.ts'
+import { OC_LICENSE, OC_MAPPING, OC_MAX_BYTES, OC_OVERALL, OC_URL, decodeBody, openCompassAdapter, parseOcScore, rowsFromOpenCompass } from '../src/leaderboard/opencompass.ts'
 import { ADAPTERS, calibrate, calibrateInOrder, LEADERBOARD_ORDER, loadSnapshot, matchProfiles, versionBase } from '../src/leaderboard/calibrate.ts'
 import { EPOCH_MAPPING } from '../src/leaderboard/epoch.ts'
 import { LM_MAPPING } from '../src/leaderboard/lechmazur.ts'
@@ -21,19 +20,17 @@ import { Config } from '../src/config.ts'
 import { Swarm } from '../src/swarm.ts'
 
 const policy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade' as const, defaultStrength: 2.5, tierThresholds: { standard: 1, strong: 6 } }
-const opts = { fillPrice: false, thresholds: policy.tierThresholds }
+const opts = {}
 
 const FILE = readFileSync(join(import.meta.dirname, 'fixtures', 'opencompass', 'data-lm-ability_official-excerpt.json'), 'utf8')
 
-type ModelSpec = { model: string; lu?: unknown; le?: unknown; avg?: unknown }
-/** A file in the board's structure: modelBase plus the three tables the adapter reads, one table row per model. */
+type ModelSpec = { model: string; avg?: unknown }
+/** A file in the board's structure: modelBase plus the table the adapter reads, one table row per model. */
 function file(models: Record<string, ModelSpec>, extra: Record<string, unknown> = {}): string {
   const entries = Object.entries(models)
   return JSON.stringify({
     modelBase: Object.fromEntries(entries.map(([key, m]) => [key, { model: m.model, model_link: `https://models.example/${key}` }])),
     OverallTable: entries.map(([key, m]) => ({ key, Average: m.avg })),
-    AbstractionTable: entries.map(([key, m]) => ({ key, LanguageUnderstanding: m.lu })),
-    InteractionTable: entries.map(([key, m]) => ({ key, LanguageExpressionAndPragmatics: m.le })),
     globalData: { commonTableMeta: { tableDesc: { 'zh-CN': '2026-12-01 更新 · 司南官方评测榜单V3.0' } } },
     ...extra,
   })
@@ -64,7 +61,7 @@ function binaryFetch(url: string, bytes: Uint8Array): FakeFetch {
 const row = (model: string, scores: Record<string, number> = {}): BoardRow => ({ model, scores })
 const prof = (id: string, model: string) => normalizeProfiles([{ id, route: { provider: 'p', model } }], policy).profiles[0]!
 const snapshotOf = (rows: BoardRow[]): BoardSnapshot => ({ source: 'opencompass', release: '2026-11-20', fetchedAt: 't', urls: [], license: OC_LICENSE, rows, mapping: OC_MAPPING })
-const triple = (rows: BoardRow[]) => Object.fromEntries(rows.map(r => [r.model, [r.scores[OC_LANGUAGE], r.scores[OC_EXPRESSION], r.scores[OC_OVERALL]]]))
+const overall = (rows: BoardRow[]) => Object.fromEntries(rows.map(r => [r.model, r.scores[OC_OVERALL]]))
 
 describe('cell values', () => {
   it('reads a number within 0–100 as a score, 0 and 100 included, and nothing else', () => {
@@ -87,32 +84,32 @@ describe('cell values', () => {
 })
 
 describe('rows from the file', () => {
-  it('one row per model, the reasoning setting dropped, the three scores as published', () => {
+  it('one row per model, the reasoning setting dropped, the overall score as published', () => {
     const { rows, skipped, release } = rowsFromOpenCompass(FILE)
-    expect(triple(rows)).toEqual({
-      'Claude Opus 5.5': [60, 77.78, 78.25],
-      'Claude Sonnet 5.5': [70, 75, 75.56],
-      'GPT-6.2 Astra': [70, 88.89, 76.01],
-      'GPT-6 Astra': [80, 66.67, 74.3],
-      'DeepSeek-V4.1-Flash-1017': [80, 77.78, 70.4],
-      'DeepSeek-V4-Pro-0813': [70, 77.78, 66.38],
-      'Kimi K3.1 Pro': [70, 77.78, 78.47],
-      'Qwen4-Max': [70, 88.89, 71.82],
-      'Hy4': [60, 88.89, 70.65],
-      'Hy4 preview': [60, 77.78, 68.63],
-      'MiniMax-M3': [50, 66.67, 60.4],
-      'Ling-3.1-flash': [60, 66.67, 63.17],
-      'Gemini 4 Argon': [70, 100, 72.52],
-      'Step 5 Preview': [80, 75, 64.72],
+    expect(overall(rows)).toEqual({
+      'Claude Opus 5.5': 78.25,
+      'Claude Sonnet 5.5': 75.56,
+      'GPT-6.2 Astra': 76.01,
+      'GPT-6 Astra': 74.3,
+      'DeepSeek-V4.1-Flash-1017': 70.4,
+      'DeepSeek-V4-Pro-0813': 66.38,
+      'Kimi K3.1 Pro': 78.47,
+      'Qwen4-Max': 71.82,
+      'Hy4': 70.65,
+      'Hy4 preview': 68.63,
+      'MiniMax-M3': 60.4,
+      'Ling-3.1-flash': 63.17,
+      'Gemini 4 Argon': 72.52,
+      'Step 5 Preview': 64.72,
     })
     expect(rows).toHaveLength(14)
     expect(skipped).toEqual([])
     expect(release).toBe('2026-11-20')
     expect(rows.some(r => /[()]/.test(r.model))).toBe(false)
     expect(rows.find(r => r.model === 'Claude Opus 5.5')?.source).toBe('https://www.anthropic.com/claude-opus-5-5')
-    // The categories the rows carry are the ones the mapping and the config name.
-    expect([OC_LANGUAGE, OC_EXPRESSION, OC_OVERALL]).toEqual(['Language Understanding', 'Language Expression and Pragmatics', 'Overall'])
-    expect(Object.keys(rows[0]!.scores).sort()).toEqual([OC_EXPRESSION, OC_LANGUAGE, OC_OVERALL].sort())
+    // The category the rows carry is the one the mapping and the config name.
+    expect(OC_OVERALL).toBe('Overall')
+    expect(rows.every(r => Object.keys(r.scores).join() === OC_OVERALL)).toBe(true)
   })
 
   it('keeps dated releases apart under names the version guard reads', () => {
@@ -122,41 +119,38 @@ describe('rows from the file', () => {
       { base: 'deepseek-v4-pro', version: '0813' },
     ])
     // The setting is dropped but a version token before it stays part of the name.
-    const one = rowsFromOpenCompass(file({ a: { model: 'DeepSeek-V4.1-Flash-1017 (max)', lu: 80 }, b: { model: 'DeepSeek-V4.1-Flash-1214 (high)', lu: 70 } })).rows
+    const one = rowsFromOpenCompass(file({ a: { model: 'DeepSeek-V4.1-Flash-1017 (max)', avg: 80 }, b: { model: 'DeepSeek-V4.1-Flash-1214 (high)', avg: 70 } })).rows
     expect(one.map(r => r.model)).toEqual(['DeepSeek-V4.1-Flash-1017', 'DeepSeek-V4.1-Flash-1214'])
   })
 
   it('a missing score is no score and never 0, while 0 and the bounds are scores', () => {
     const { rows, skipped } = rowsFromOpenCompass(file({
-      a: { model: 'A (max)', lu: 60, le: 80, avg: 70 },
-      b: { model: 'B', lu: null, le: 90, avg: 50 },
-      c: { model: 'C (high)', lu: '—', le: 'n/a' },
-      d: { model: 'D', lu: 101, le: -1, avg: 100 },
-      e: { model: 'E', lu: 0, le: 0 },
-    }, { AbstractionTable: [{ key: 'a', LanguageUnderstanding: 60 }, { key: 'b', LanguageUnderstanding: null }, { key: 'c', LanguageUnderstanding: '—' }, { key: 'd', LanguageUnderstanding: 101 }, { key: 'e', LanguageUnderstanding: 0 }, { key: 'ghost', LanguageUnderstanding: 55 }] }))
-    expect(triple(rows)).toEqual({ A: [60, 80, 70], B: [undefined, 90, 50], D: [undefined, undefined, 100], E: [0, 0, undefined] })
-    // B has no language-understanding score at all: the key is absent, not 0.
-    expect('Language Understanding' in rows.find(r => r.model === 'B')!.scores).toBe(false)
-    expect(rows.some(r => ['C', 'ghost'].includes(r.model))).toBe(false)
-    expect(skipped).toHaveLength(2)
-    expect(skipped.join('\n')).toMatch(/ghost: no modelBase entry[\s\S]*C: no score in any of/)
+      a: { model: 'A (max)', avg: 70 },
+      b: { model: 'B', avg: null },
+      c: { model: 'C (high)', avg: '—' },
+      d: { model: 'D', avg: 101 },
+      e: { model: 'E', avg: 0 },
+      f: { model: 'F', avg: 100 },
+    }, { OverallTable: [{ key: 'a', Average: 70 }, { key: 'b', Average: null }, { key: 'c', Average: '—' }, { key: 'd', Average: 101 }, { key: 'e', Average: 0 }, { key: 'f', Average: 100 }, { key: 'ghost', Average: 55 }] }))
+    expect(overall(rows)).toEqual({ A: 70, E: 0, F: 100 })
+    // B, C and D have no usable score: they are left out, not scored 0.
+    expect(rows.some(r => ['B', 'C', 'D', 'ghost'].includes(r.model))).toBe(false)
+    expect(skipped).toHaveLength(4)
+    expect(skipped.join('\n')).toMatch(/ghost: no modelBase entry[\s\S]*B: no score in OverallTable\.Average/)
   })
 
-  it('two keys with one name keep the higher value of each category, in either order', () => {
-    const hi = { model: 'X (high)', lu: 80, le: 70, avg: 40 }
-    const max = { model: 'X (max)', lu: 60, le: 90, avg: 50 }
+  it('two keys with one name keep the higher score, in either order', () => {
+    const hi = { model: 'X (high)', avg: 40 }
+    const max = { model: 'X (max)', avg: 50 }
     for (const models of [{ a: max, b: hi }, { b: hi, a: max }]) {
-      expect(triple(rowsFromOpenCompass(file(models)).rows)).toEqual({ X: [80, 90, 50] })
+      expect(overall(rowsFromOpenCompass(file(models)).rows)).toEqual({ X: 50 })
     }
     // Different names stay different rows.
-    expect(rowsFromOpenCompass(file({ a: { model: 'Y (max)', lu: 60 }, b: { model: 'Y Pro (max)', lu: 90 } })).rows.map(r => r.model)).toEqual(['Y', 'Y Pro'])
+    expect(rowsFromOpenCompass(file({ a: { model: 'Y (max)', avg: 60 }, b: { model: 'Y Pro (max)', avg: 90 } })).rows.map(r => r.model)).toEqual(['Y', 'Y Pro'])
   })
 
-  it('reads a file without one of the tables, and takes the release from either description', () => {
-    const noInteraction = JSON.parse(file({ a: { model: 'A', lu: 60, le: 80, avg: 70 } })) as Record<string, unknown>
-    delete noInteraction.InteractionTable
-    expect(triple(rowsFromOpenCompass(JSON.stringify(noInteraction)).rows)).toEqual({ A: [60, undefined, 70] })
-    const en = JSON.parse(file({ a: { model: 'A', lu: 60 } })) as { globalData: { commonTableMeta: { tableDesc: Record<string, string> } } }
+  it('takes the release from either description', () => {
+    const en = JSON.parse(file({ a: { model: 'A', avg: 60 } })) as { globalData: { commonTableMeta: { tableDesc: Record<string, string> } } }
     en.globalData.commonTableMeta.tableDesc = { 'en-US': 'Updated 2026-12-10 · Leaderboard' }
     expect(rowsFromOpenCompass(JSON.stringify(en)).release).toBe('2026-12-10')
     expect(rowsFromOpenCompass(JSON.stringify({ ...en, globalData: {} })).release).toBeUndefined()
@@ -165,8 +159,8 @@ describe('rows from the file', () => {
   it('throws when the file no longer matches', () => {
     expect(() => rowsFromOpenCompass('<html>moved</html>')).toThrow(/not JSON/)
     expect(() => rowsFromOpenCompass('[]')).toThrow(/no modelBase object/)
-    expect(() => rowsFromOpenCompass(JSON.stringify({ modelBase: {} }))).toThrow(/none of the expected tables/)
-    expect(() => rowsFromOpenCompass(file({ a: { model: 'A', lu: null, le: '—', avg: 120 } }))).toThrow(/no model with a score among 1/)
+    expect(() => rowsFromOpenCompass(JSON.stringify({ modelBase: {} }))).toThrow(/no OverallTable array/)
+    expect(() => rowsFromOpenCompass(file({ a: { model: 'A', avg: 120 } }))).toThrow(/no model with a score among 1/)
     expect(() => rowsFromOpenCompass(file({}))).toThrow(/no model with a score among 0/)
   })
 })
@@ -182,13 +176,13 @@ describe('openCompassAdapter', () => {
     expect(snap.license).toContain('not stated')
     expect(snap.rows).toHaveLength(14)
     expect(snap.skipped).toBeUndefined()
-    expect(OC_MAPPING).toEqual({ 'Language Understanding': { chinese: 1 }, 'Language Expression and Pragmatics': { chinese: 1 } })
-    const custom = await openCompassAdapter.fetchSnapshot({ fetch, timeoutMs: 1000 }, { mapping: { Overall: { chinese: 1 } } })
-    expect(custom.mapping).toEqual({ Overall: { chinese: 1 } })
+    expect(OC_MAPPING).toEqual({ Overall: { chinese: 1 } })
+    const custom = await openCompassAdapter.fetchSnapshot({ fetch, timeoutMs: 1000 }, { mapping: { Overall: { chinese: 1, writing: 0.5 } } })
+    expect(custom.mapping).toEqual({ Overall: { chinese: 1, writing: 0.5 } })
     // A malformed mapping falls back to the default rather than failing.
     expect((await openCompassAdapter.fetchSnapshot({ fetch, timeoutMs: 1000 }, { mapping: { x: { y: 'a' } } })).mapping).toBe(OC_MAPPING)
     // Models left out are listed in the snapshot.
-    const partial = await openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: file({ a: { model: 'A', lu: 60 }, b: { model: 'B' } }) }), timeoutMs: 1000 }, {})
+    const partial = await openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: file({ a: { model: 'A', avg: 60 }, b: { model: 'B' } }) }), timeoutMs: 1000 }, {})
     expect(partial.rows.map(r => r.model)).toEqual(['A'])
     expect(partial.skipped).toHaveLength(1)
   })
@@ -212,12 +206,10 @@ describe('openCompassAdapter', () => {
   })
 
   it('fails when no row has a category the mapping names, instead of calibrating nothing', async () => {
-    const renamed = FILE.replaceAll('LanguageUnderstanding', 'LangU').replaceAll('LanguageExpressionAndPragmatics', 'LangE')
-    // The language dimensions are gone: the built-in mapping would calibrate nothing, so the refresh fails (cache stays).
-    await expect(openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: renamed }), timeoutMs: 1000 }, {})).rejects.toThrow(/none of the mapped categories \(Language Understanding, Language Expression and Pragmatics\)/)
-    // A mapping on a category that is still there works, and so does the same file with the language dimensions.
-    const overall = await openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: renamed }), timeoutMs: 1000 }, { mapping: { Overall: { chinese: 1 } } })
-    expect(overall.rows).toHaveLength(14)
+    // The overall score is gone (field renamed): no row has a score, so the refresh fails (cache stays).
+    const renamed = FILE.replaceAll('"Average":', '"Avg":')
+    await expect(openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: renamed }), timeoutMs: 1000 }, {})).rejects.toThrow(/no model with a score/)
+    // A configured mapping on a category the rows do not carry would calibrate nothing: also a failure.
     await expect(openCompassAdapter.fetchSnapshot({ fetch: fakeFetch({ [OC_URL]: FILE }), timeoutMs: 1000 }, { mapping: { Nonexistent: { chinese: 1 } } })).rejects.toThrow(/none of the mapped categories \(Nonexistent\)/)
   })
 })
@@ -225,28 +217,16 @@ describe('openCompassAdapter', () => {
 describe('calibration from OpenCompass', () => {
   const models = ['claude-opus-5.5', 'gemini-4-argon', 'minimax-m3', 'kimi-k3.1-pro', 'gpt-6.2-astra']
 
-  it('scales each language sub-score to 0–5 by percentile rank, averages them and writes chinese only', () => {
+  it('scales the overall score to 0–5 by percentile rank and writes chinese only', () => {
     const snap = snapshotOf(rowsFromOpenCompass(FILE).rows)
     const { profiles } = normalizeProfiles(models.map((model, i) => ({ id: `p${i}`, route: { provider: 'p', model } })), policy)
     const report = calibrate(profiles, snap, {}, opts)
-    // 14 rows. Understanding: 60 → 1.0, 70 → 2.9, 50 → 0; expression: 77.78 → 2.7, 100 → 5, 66.67 → 0.4, 88.89 → 4.2. Each is the mean of the two.
-    expect(profiles.map(p => p.strengths.chinese)).toEqual([1.9, 4, 0.2, 2.8, 3.6])
+    // 14 rows, 14 distinct scores: Kimi K3.1 Pro (78.47) is top, MiniMax-M3 (60.4) bottom.
+    expect(profiles.map(p => p.strengths.chinese)).toEqual([4.6, 3.1, 0, 5, 4.2])
     expect(profiles.every(p => p.provenance['strengths.chinese'] === 'leaderboard')).toBe(true)
-    // The overall score is in the rows but not in the mapping: no other key is written.
+    // No other key is written.
     expect(profiles.flatMap(p => Object.keys(p.strengths).filter(k => k !== 'chinese' && p.provenance[`strengths.${k}`] === 'leaderboard'))).toEqual([])
     expect(report.applied.map(a => [a.model, a.keys])).toEqual([['Claude Opus 5.5', ['chinese']], ['Gemini 4 Argon', ['chinese']], ['MiniMax-M3', ['chinese']], ['Kimi K3.1 Pro', ['chinese']], ['GPT-6.2 Astra', ['chinese']]])
-  })
-
-  it('a mapping on the overall score uses it instead, and a model with one sub-score uses that one', () => {
-    const { rows } = rowsFromOpenCompass(FILE)
-    const { profiles } = normalizeProfiles(models.map((model, i) => ({ id: `p${i}`, route: { provider: 'p', model } })), policy)
-    calibrate(profiles, { ...snapshotOf(rows), mapping: { [OC_OVERALL]: { chinese: 1 } } }, {}, opts)
-    expect(profiles.map(p => p.strengths.chinese)).toEqual([4.6, 3.1, 0, 5, 4.2])
-    // Without the understanding score the expression score alone decides (4.2), not half of it.
-    const partial = rows.map(r => r.model === 'GPT-6.2 Astra' ? { ...r, scores: { [OC_EXPRESSION]: r.scores[OC_EXPRESSION]! } } : r)
-    const p2 = normalizeProfiles([{ id: 'g', route: { provider: 'p', model: 'gpt-6.2-astra' } }], policy).profiles
-    calibrate(p2, snapshotOf(partial), {}, opts)
-    expect(p2[0]!.strengths.chinese).toBe(4.2)
   })
 
   it('calibrates last, so chinese comes from OpenCompass and the rest stays with the earlier boards', () => {
@@ -256,14 +236,14 @@ describe('calibration from OpenCompass', () => {
       { id: 'm', route: { provider: 'p', model: 'gemini-4-argon' } },
       { id: 'u', route: { provider: 'p', model: 'gemini-4-argon' }, strengths: { chinese: 1 } },
     ], policy).profiles
-    // gemini-4-argon is bottom on the earlier board's chinese (0) and writing (0), and 4.0 on OpenCompass.
+    // gemini-4-argon is bottom on the earlier board's chinese (0) and writing (0), and 3.1 on OpenCompass.
     const early: BoardSnapshot = { source: 'epoch', release: 'e', fetchedAt: 't', urls: [], license: '', rows: [row('gemini-4-argon', { C: 10, W: 10 }), row('other-model', { C: 90, W: 90 })], mapping: { C: { chinese: 1 }, W: { writing: 1 } } }
     const writing: BoardSnapshot = { source: 'lechmazur', release: 'l', fetchedAt: 't', urls: [], license: '', rows: [row('gemini-4-argon', { 'Creative Writing': 5 }), row('other-model', { 'Creative Writing': 1 })], mapping: LM_MAPPING }
     const oc = snapshotOf(rowsFromOpenCompass(FILE).rows)
     const profiles = make()
     const out = calibrateInOrder(profiles, [{ id: 'opencompass', snapshot: oc, aliases: {}, opts }, { id: 'lechmazur', snapshot: writing, aliases: {}, opts }, { id: 'epoch', snapshot: early, aliases: {}, opts }])
     expect(out.map(o => o.source.id)).toEqual(['epoch', 'lechmazur', 'opencompass'])
-    expect([profiles[0]!.strengths.chinese, profiles[0]!.strengths.writing]).toEqual([4, 5])
+    expect([profiles[0]!.strengths.chinese, profiles[0]!.strengths.writing]).toEqual([3.1, 5])
     // A user-written value is never overwritten, by any board.
     expect([profiles[1]!.strengths.chinese, profiles[1]!.strengths.writing]).toEqual([1, 5])
     expect(profiles[1]!.provenance['strengths.chinese']).toBe('user')
@@ -293,7 +273,7 @@ describe('calibration from OpenCompass', () => {
     expect(matchProfiles([prof('h', 'hy4')], rows, {}, 's', { segment: true }).matches.get('h')?.model).toBe('Hy4')
     expect(matchProfiles([prof('o', 'claude-opus-5-5')], rows, {}, 's', { segment: true }).matches.get('o')?.model).toBe('Claude Opus 5.5')
     expect(matchProfiles([prof('s', 'claude-sonnet-5-5')], rows, {}, 's', { segment: true }).matches.get('s')?.model).toBe('Claude Sonnet 5.5')
-    const later = [...rows, row('DeepSeek-V4.1-Flash-1214', { [OC_LANGUAGE]: 80 })]
+    const later = [...rows, row('DeepSeek-V4.1-Flash-1214', { [OC_OVERALL]: 80 })]
     expect(matchProfiles([prof('flash', 'deepseek-v4.1-flash-1017')], later, {}, 's', {}).matches.size).toBe(0)
     const blocked = calibrate([prof('flash', 'gw-flash')], snapshotOf(later), { flash: ['DeepSeek-V4.1-Flash-1017'] }, opts)
     expect(blocked.applied).toEqual([])
@@ -317,8 +297,8 @@ describe('cache', () => {
     const down = await loadSnapshot(openCompassAdapter, { fetch: fakeFetch({}), timeoutMs: 1000 }, {}, cacheFile, true)
     expect(down.snapshot).toBeUndefined()
     expect(down.warnings.join('\n')).toMatch(/OpenCompass 拉取失败（GET .*official\.json → 404），改用本地缓存。/)
-    // A file that loads but is not the board, has no scores, or lost the language dimensions is a failure too.
-    const bad = ['<html>moved</html>', '{"modelBase":{}}', file({ a: { model: 'A', avg: '—' } }), FILE.replaceAll('LanguageUnderstanding', 'LangU').replaceAll('LanguageExpressionAndPragmatics', 'LangE')]
+    // A file that loads but is not the board, has no scores, or lost the overall score is a failure too.
+    const bad = ['<html>moved</html>', '{"modelBase":{}}', file({ a: { model: 'A', avg: '—' } }), FILE.replaceAll('"Average":', '"Avg":')]
     for (const body of bad) {
       const changed = await loadSnapshot(openCompassAdapter, { fetch: fakeFetch({ [OC_URL]: body }), timeoutMs: 1000 }, {}, cacheFile, true)
       expect(changed.snapshot).toBeUndefined()
@@ -372,7 +352,7 @@ describe('config and wiring', () => {
     const off = new Swarm(ctx, make(dir, {}, false), fetch)
     expect(off.boardStartupRefresh('opencompass')).toBe('if-stale')
     await off.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    await off.loadProfiles({ refreshLeaderboard: off.startupRefresh(), refreshEpoch: off.epochStartupRefresh(), refreshBoards: { lechmazur: true, opencompass: true }, refreshVersions: 'if-stale' })
+    await off.loadProfiles({ refreshLeaderboard: 'if-stale', refreshBoards: { epoch: off.boardStartupRefresh('epoch'), lechmazur: true, opencompass: true }, refreshVersions: 'if-stale' })
     expect(fetch.calls).toEqual([])
     expect(readdirSync(dir)).toEqual(['epoch.json'])
     expect(byId(off, 'opus').strengths.chinese).toBeUndefined()
@@ -392,7 +372,7 @@ describe('config and wiring', () => {
     const on = new Swarm(ctx, make(dir, { enabled: true }, true), fetch)
     const warnings = await on.loadProfiles({ refreshBoards: { opencompass: true } })
     expect(fetch.calls).toEqual([OC_URL])
-    expect([byId(on, 'opus').strengths.chinese, byId(on, 'opus').strengths.coding]).toEqual([1.9, 0])
+    expect([byId(on, 'opus').strengths.chinese, byId(on, 'opus').strengths.coding]).toEqual([4.6, 0])
     expect(byId(on, 'mine').strengths.chinese).toBe(1)
     expect(on.boardOrigins.opus).toMatchObject({ 'strengths.coding': { source: 'epoch', model: 'claude-opus-5.5' }, 'strengths.chinese': { source: 'opencompass', model: 'Claude Opus 5.5' } })
     expect(warnings).toContain('OpenCompass 2026-11-20：opus ← Claude Opus 5.5（chinese）')
@@ -401,23 +381,23 @@ describe('config and wiring', () => {
     // Next start with a fresh cache: no request, same result.
     const offline = fakeFetch({})
     const cached = new Swarm(ctx, make(dir, { enabled: true }, true), offline)
-    await cached.loadProfiles({ refreshEpoch: false, refreshBoards: { opencompass: cached.boardStartupRefresh('opencompass') } })
+    await cached.loadProfiles({ refreshBoards: { epoch: false, opencompass: cached.boardStartupRefresh('opencompass') } })
     expect(offline.calls).toEqual([])
-    expect(byId(cached, 'opus').strengths.chinese).toBe(1.9)
+    expect(byId(cached, 'opus').strengths.chinese).toBe(4.6)
     cached.dispose()
-    // The configured mapping applies to the cached snapshot too: the overall score instead of the language sub-scores.
-    const remapped = new Swarm(ctx, make(dir, { enabled: true, mapping: { Overall: { chinese: 1 } } }, true), offline)
+    // The configured mapping applies to the cached snapshot too: the overall score into writing, chinese left to Epoch.
+    const remapped = new Swarm(ctx, make(dir, { enabled: true, mapping: { Overall: { writing: 1 } } }, true), offline)
     await remapped.loadProfiles({})
-    expect(byId(remapped, 'opus').strengths.chinese).toBe(4.6)
+    expect([byId(remapped, 'opus').strengths.chinese, byId(remapped, 'opus').strengths.writing]).toEqual([0, 4.6])
     remapped.dispose()
   })
 
   it('models without a usable score are reported', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'swarm-oc-skip-'))
-    const fetch = fakeFetch({ [OC_URL]: file({ a: { model: 'Claude Opus 5.5 (max)', lu: 70, le: 80, avg: 70 }, b: { model: 'Other', lu: 50, le: 60, avg: 50 }, c: { model: 'Broken' } }) })
+    const fetch = fakeFetch({ [OC_URL]: file({ a: { model: 'Claude Opus 5.5 (max)', avg: 70 }, b: { model: 'Other', avg: 50 }, c: { model: 'Broken' } }) })
     const swarm = new Swarm(ctx, make(dir, { enabled: true }, false), fetch)
     const warnings = await swarm.loadProfiles({ refreshBoards: { opencompass: true } })
-    expect(warnings.join('\n')).toContain('OpenCompass 榜单有 1 个模型没有采用：Broken: no score in any of')
+    expect(warnings.join('\n')).toContain('OpenCompass 榜单有 1 个模型没有采用：Broken: no score in OverallTable.Average')
     expect(byId(swarm, 'opus').strengths.chinese).toBe(5)
     swarm.dispose()
   })

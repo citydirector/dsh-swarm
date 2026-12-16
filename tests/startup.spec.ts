@@ -31,7 +31,7 @@ describe('startup loading', () => {
     const on = recorder()
     const s = new Swarm(ctx, cfg({ prices: { litellm: { enabled: true, url: PRICES, cacheFile: join(tmp(), 'p.json') } } }), on.fetch)
     expect(s.priceStartupRefresh()).toBe('if-stale')
-    const w = await s.loadProfiles({ refreshLeaderboard: s.startupRefresh(), refreshPrices: s.priceStartupRefresh() })
+    const w = await s.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: s.priceStartupRefresh() })
     expect(on.calls).toEqual([PRICES])
     expect(w.join('\n')).toContain('首次自动拉取')
     expect(s.profiles[0]).toMatchObject({ price: { input: 1, output: 2 }, provenance: { price: 'online' } })
@@ -42,7 +42,7 @@ describe('startup loading', () => {
 
     const off = recorder()
     const d = new Swarm(ctx, cfg({ prices: { litellm: { enabled: false, url: PRICES, cacheFile: join(tmp(), 'p.json') } } }), off.fetch)
-    await d.loadProfiles({ refreshLeaderboard: d.startupRefresh(), refreshPrices: d.priceStartupRefresh() })
+    await d.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: d.priceStartupRefresh() })
     expect(off.calls).toHaveLength(0)
     d.dispose()
 
@@ -51,22 +51,22 @@ describe('startup loading', () => {
     always.dispose()
   })
 
-  it('starts the price table and LiveBench together', async () => {
+  it('starts the price table and a score board together', async () => {
     let open = () => {}
     const gate = new Promise<void>(r => { open = r })
     const rec = recorder(gate)
     const dir = tmp()
     const s = new Swarm(ctx, cfg({
       prices: { litellm: { enabled: true, url: PRICES, cacheFile: join(dir, 'p.json') } },
-      leaderboards: { livebench: { enabled: true, cacheFile: join(dir, 'lb.json') } },
+      leaderboards: { epoch: { enabled: true, cacheFile: join(dir, 'lb.json') } },
     }), rec.fetch)
     const loading = s.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })
-    // The price fetch is held open; LiveBench must already be on its way.
+    // The price fetch is held open; the board must already be on its way.
     for (let i = 0; i < 100 && !rec.calls.some(u => u !== PRICES); i++) await new Promise(r => setTimeout(r, 5))
-    const lbStartedWhilePricesPending = rec.calls.some(u => u !== PRICES)
+    const boardStartedWhilePricesPending = rec.calls.some(u => u !== PRICES)
     open()
     await loading
-    expect(lbStartedWhilePricesPending).toBe(true)
+    expect(boardStartedWhilePricesPending).toBe(true)
     s.dispose()
   })
 

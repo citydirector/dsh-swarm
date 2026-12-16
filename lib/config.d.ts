@@ -16,31 +16,10 @@ export interface IsolationConfig {
     /** Commit leftover changes in a worker worktree before merging (done by the Host, not the worker). */
     commitDirty: boolean;
 }
-export interface LiveBenchConfig {
-    enabled: boolean;
-    /** `manual` refreshes only through /swarm-scores; `startup` also refreshes once when the plugin starts. */
-    refresh: 'manual' | 'startup';
-    /** Cache age limit in days, checked at startup (enabled only): an older cache is re-fetched once; 0 = never expires. */
-    maxAgeDays: number;
-    /** `v2` = LiveBench 2.0 (livebench.ai, current); `v1` = frozen LiveBench 1.0 (last release 2026-06-25). */
-    generation: 'v2' | 'v1';
-    /** Release id; `latest` discovers it from the site and falls back to the newest known release. */
-    release: string;
-    cacheFile: string;
-    /** profile id → LiveBench model names. Matching never guesses beyond exact normalized names. */
-    aliases: Record<string, string[]>;
-    /** `segment` (default): without an alias, also accept a unique contiguous-token match; `exact`: exact names only. */
-    match: 'segment' | 'exact';
-    /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
-    fillPrice: boolean;
-    /** Profile ids kept on their matched dated row even when the board lists a newer date version. */
-    pinned: string[];
-    timeoutMs: number;
-}
 /** Epoch AI Benchmarking Hub data package (CC BY 4.0): several benchmarks → several strength keys. */
 export interface EpochConfig {
     enabled: boolean;
-    /** Same semantics as LiveBenchConfig.refresh. */
+    /** `manual` refreshes only through /swarm-scores; `startup` also refreshes once when the plugin starts. */
     refresh: 'manual' | 'startup';
     maxAgeDays: number;
     cacheFile: string;
@@ -71,9 +50,9 @@ export type ArcPrizeConfig = EpochConfig;
  */
 export type LechmazurConfig = EpochConfig;
 /**
- * OpenCompass 司南 official leaderboard (JSON, data license not stated): the two language sub-scores → chinese. Same
+ * OpenCompass 司南 official leaderboard (JSON, data license not stated): the overall score → chinese. Same
  * fields as EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5, DeepSeek-V4.1-Flash-1017)
- * and `mapping` is keyed by `Language Understanding`, `Language Expression and Pragmatics` or `Overall`.
+ * and `mapping` is keyed by `Overall`.
  */
 export type OpenCompassConfig = EpochConfig;
 /** How one profile's upstream version is watched (see versions.ts). */
@@ -180,7 +159,6 @@ export interface Config {
     };
     catalogAutofill: boolean;
     leaderboards: {
-        livebench: LiveBenchConfig;
         epoch: EpochConfig;
         terminalbench: TerminalBenchConfig;
         arcprize: ArcPrizeConfig;

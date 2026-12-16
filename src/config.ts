@@ -20,32 +20,10 @@ export interface IsolationConfig {
   commitDirty: boolean
 }
 
-export interface LiveBenchConfig {
-  enabled: boolean
-  /** `manual` refreshes only through /swarm-scores; `startup` also refreshes once when the plugin starts. */
-  refresh: 'manual' | 'startup'
-  /** Cache age limit in days, checked at startup (enabled only): an older cache is re-fetched once; 0 = never expires. */
-  maxAgeDays: number
-  /** `v2` = LiveBench 2.0 (livebench.ai, current); `v1` = frozen LiveBench 1.0 (last release 2026-06-25). */
-  generation: 'v2' | 'v1'
-  /** Release id; `latest` discovers it from the site and falls back to the newest known release. */
-  release: string
-  cacheFile: string
-  /** profile id → LiveBench model names. Matching never guesses beyond exact normalized names. */
-  aliases: Record<string, string[]>
-  /** `segment` (default): without an alias, also accept a unique contiguous-token match; `exact`: exact names only. */
-  match: 'segment' | 'exact'
-  /** Fill price from LiveBench cost.csv (v2) when the profile has none. */
-  fillPrice: boolean
-  /** Profile ids kept on their matched dated row even when the board lists a newer date version. */
-  pinned: string[]
-  timeoutMs: number
-}
-
 /** Epoch AI Benchmarking Hub data package (CC BY 4.0): several benchmarks → several strength keys. */
 export interface EpochConfig {
   enabled: boolean
-  /** Same semantics as LiveBenchConfig.refresh. */
+  /** `manual` refreshes only through /swarm-scores; `startup` also refreshes once when the plugin starts. */
   refresh: 'manual' | 'startup'
   maxAgeDays: number
   cacheFile: string
@@ -80,9 +58,9 @@ export type ArcPrizeConfig = EpochConfig
 export type LechmazurConfig = EpochConfig
 
 /**
- * OpenCompass 司南 official leaderboard (JSON, data license not stated): the two language sub-scores → chinese. Same
+ * OpenCompass 司南 official leaderboard (JSON, data license not stated): the overall score → chinese. Same
  * fields as EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5, DeepSeek-V4.1-Flash-1017)
- * and `mapping` is keyed by `Language Understanding`, `Language Expression and Pragmatics` or `Overall`.
+ * and `mapping` is keyed by `Overall`.
  */
 export type OpenCompassConfig = EpochConfig
 
@@ -172,7 +150,7 @@ export interface Config {
   /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
-  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; lechmazur: LechmazurConfig; opencompass: OpenCompassConfig; versions: VersionsConfig }
+  leaderboards: { epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; lechmazur: LechmazurConfig; opencompass: OpenCompassConfig; versions: VersionsConfig }
   prices: PricesConfig
   /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
   usage: UsageConfig
@@ -351,19 +329,6 @@ export const Config: z<Config> = z.object({
   }).default({} as never),
   catalogAutofill: z.boolean().default(true),
   leaderboards: z.object({
-    livebench: z.object({
-      enabled: z.boolean().default(false),
-      refresh: z.union(['manual', 'startup'] as const).default('manual'),
-      maxAgeDays: z.natural().default(7).description('缓存按天过期：启用 LiveBench 时，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
-      generation: z.union(['v2', 'v1'] as const).default('v2'),
-      release: z.string().default('latest'),
-      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/livebench.json').description('缓存文件。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。'),
-      aliases: z.dict(z.array(z.string())).default({}),
-      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行（如 opus-5.5 → claude-opus-5.5）；exact 只认完全同名。'),
-      fillPrice: z.boolean().default(true),
-      pinned: z.array(z.string()).default([]).description('档案 id 列表：别名或匹配命中带日期版本的行、榜上又有更新的日期版本时，列在这里的档案照常套用旧版本分数（仍给提示）；不在列表里的不套用。'),
-      timeoutMs: z.natural().default(15_000),
-    }).default({} as never),
     epoch: z.object({
       enabled: z.boolean().default(false).description('从 Epoch AI 公开数据包（CC BY 4.0）拉多个基准的分数，换算成 0–5 的能力分写进匹配到的档案。会联网。'),
       refresh: z.union(['manual', 'startup'] as const).default('manual'),
@@ -409,14 +374,14 @@ export const Config: z<Config> = z.object({
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     opencompass: z.object({
-      enabled: z.boolean().default(false).description('从司南 OpenCompass 官方榜单的数据文件（cdn.opencompass.org.cn）读语言理解、语言表达与语用两项分数，换算成 0–5 写进匹配档案的 chinese。会联网。榜单没有单列中文维度，这两项是最接近的；数据没有写明许可证。'),
+      enabled: z.boolean().default(false).description('从司南 OpenCompass 官方榜单的数据文件（cdn.opencompass.org.cn）读总分，换算成 0–5 写进匹配档案的 chinese。会联网。榜单没有单列中文维度，评测以中文题为主，用总分代表中文能力；数据没有写明许可证。'),
       refresh: z.union(['manual', 'startup'] as const).default('manual'),
       maxAgeDays: z.natural().default(7).description('缓存按天过期：启用后，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
       cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/opencompass.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
       aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 榜上的模型名，不带括号里的思考强度（如 Claude Opus 5.5、DeepSeek-V4.1-Flash-1017）。名字里的日期版本要写上。'),
       match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
       pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
-      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（Language Understanding、Language Expression and Pragmatics、Overall）→ 能力键与权重，整体替换内置映射。不写就是前两项各占一份写进 chinese；想改用总分写 { "Overall": { "chinese": 1 } }。'),
+      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（Overall）→ 能力键与权重，整体替换内置映射。不写就是总分写进 chinese。'),
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     versions: z.object({

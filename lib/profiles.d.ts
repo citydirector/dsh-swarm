@@ -27,7 +27,7 @@ export declare function coverageWarnings(profiles: readonly Profile[], policy: P
 /**
  * Neutral profiles from the Host whitelist when the user wrote none. The tier
  * is left unset (provenance `default`, standard for now) so that a price
- * source or LiveBench price can set it.
+ * source can set it.
  */
 export declare function profilesFromRoutes(routes: readonly Route[]): ProfileInput[];
 /** The part of the DSH LLM service autofill reads. */

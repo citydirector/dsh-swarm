@@ -10,8 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { applyClock, applyOnlinePrices, priceAt, rowsFromLiteLlm, scheduleFromInput, windowActive } from '../src/pricing.ts'
 import type { PriceSchedule } from '../src/pricing.ts'
-import { calibrate, matchProfiles } from '../src/leaderboard/calibrate.ts'
-import { attachPrices, parseCsv, rowsFromTable, V2_MAPPING } from '../src/leaderboard/livebench.ts'
+import { matchProfiles } from '../src/leaderboard/calibrate.ts'
 import { normalizeProfiles, profilesFromRoutes } from '../src/profiles.ts'
 import { effortSection, profileLine } from '../src/prompt.ts'
 import { scoreLine } from '../src/index.ts'
@@ -117,25 +116,6 @@ describe('matching', () => {
     // An alias disables segment matching for that profile.
     expect(matchProfiles(ps, rows, { x: ['nope'] }, 's', { segment: true }).matches.size).toBe(0)
   })
-
-  it('LiveBench: whitelist profiles get their tier from the board price (was stuck at standard)', () => {
-    const ps = normalizeProfiles(profilesFromRoutes([
-      { provider: 'gw', model: 'group/opus-5.5' }, { provider: 'gw', model: 'group/haiku-5.5' },
-      { provider: 'gw', model: 'group/fable-5.2' }, { provider: 'gw', model: 'group/deepseek-v4.1-flash' },
-    ]), policy).profiles
-    const rows = rowsFromTable(parseCsv(fx('livebench/v2-20261106-table.csv')), JSON.parse(fx('livebench/v2-20261106-categories.json')))
-    attachPrices(rows, parseCsv(fx('livebench/v2-20261106-cost.csv')))
-    const rep = calibrate(ps, { source: 'livebench', release: 'v2', fetchedAt: 't', urls: [], license: '', rows, mapping: V2_MAPPING }, {}, { fillPrice: true, thresholds: policy.tierThresholds, segment: true })
-    const by = Object.fromEntries(ps.map(p => [p.id, p]))
-    expect(rep.applied.find(a => a.profile === 'group-fable-5.2')?.model).toBe('claude-fable-5.2')
-    expect(by['group-opus-5.5']).toMatchObject({ tier: 'strong', provenance: { tier: 'leaderboard' } })
-    expect(by['group-haiku-5.5']!.tier).toBe('cheap')
-    // The board only lists the dated deepseek-v4.1-flash-1017: an undated profile name must not take its row.
-    expect(by['group-deepseek-v4.1-flash']!.provenance.tier).not.toBe('leaderboard')
-    expect(rep.applied.some(a => a.profile === 'group-deepseek-v4.1-flash')).toBe(false)
-    expect(rep.warnings.join('\n')).toContain('只有带日期版本的 deepseek-v4.1-flash-1017')
-    expect(rep.applied.every(a => a.how === 'segment')).toBe(true)
-  })
 })
 
 describe('user price wins as a whole', () => {
@@ -230,7 +210,7 @@ describe('swarm: clock, context notices, refresh warnings', () => {
   it('refresh says so when a source is disabled; no such line without refresh', async () => {
     const s = new Swarm(ctxWith(), Config({ catalogAutofill: false, ledger: { file: '' } } as never) as never, fetch)
     const w = (await s.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })).join('\n')
-    expect(w).toContain('LiveBench 未启用')
+    expect(w).toContain('Epoch 未启用')
     expect(w).toContain('价格源未启用')
     const quiet = (await s.loadProfiles({})).join('\n')
     expect(quiet).not.toContain('未启用')
@@ -290,9 +270,9 @@ describe('review follow-ups', () => {
   })
 
   it('defaults: sources off, segment matching on', () => {
-    const c = Config({} as never) as never as { prices: { litellm: { enabled: boolean; match: string } }; leaderboards: { livebench: { enabled: boolean; match: string } } }
+    const c = Config({} as never) as never as { prices: { litellm: { enabled: boolean; match: string } }; leaderboards: { epoch: { enabled: boolean; match: string } } }
     expect(c.prices.litellm).toMatchObject({ enabled: false, match: 'segment' })
-    expect(c.leaderboards.livebench).toMatchObject({ enabled: false, match: 'segment' })
+    expect(c.leaderboards.epoch).toMatchObject({ enabled: false, match: 'segment' })
   })
 
   it('notice keeps across a reload, survives a late (slept) switch, and prints the zone the window is written in', async () => {
