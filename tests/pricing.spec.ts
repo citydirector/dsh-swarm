@@ -210,7 +210,7 @@ describe('swarm: clock, context notices, refresh warnings', () => {
   it('refresh says so when a source is disabled; no such line without refresh', async () => {
     const s = new Swarm(ctxWith(), Config({ catalogAutofill: false, ledger: { file: '' } } as never) as never, fetch)
     const w = (await s.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })).join('\n')
-    expect(w).toContain('Epoch 未启用')
+    expect(w).toContain('能力分来源都未启用')
     expect(w).toContain('价格源未启用')
     const quiet = (await s.loadProfiles({})).join('\n')
     expect(quiet).not.toContain('未启用')

@@ -167,6 +167,11 @@ export declare class Swarm {
     start(): void;
     whenReady(): Promise<void>;
     /**
+     * `/swarm-scores refresh`: fetch every enabled source now, whatever its cache age or startup setting:
+     * the price table, each enabled score board and the version watch. Disabled sources make no request.
+     */
+    refresh(): Promise<string[]>;
+    /**
      * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;
      * a delegation should not hang on it. Returns false on timeout: selection then uses the synchronous
      * first view (configured or whitelist profiles), and the load replaces it when it lands.

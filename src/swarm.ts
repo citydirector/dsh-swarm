@@ -266,7 +266,7 @@ export class Swarm {
         mapping ? { mapping } : {}, cfg.cacheFile, refresh, { maxAgeDays: cfg.maxAgeDays }) : undefined
       return { board, cfg, mapping, load }
     })
-    const boardOn = (except?: ScoreBoardId): boolean => boards.some(b => b.board.id !== except && Boolean(b.cfg?.enabled))
+    const boardOn = (): boolean => boards.some(b => Boolean(b.cfg?.enabled))
     // Version watch only decides which board row applies, so it is not queried without a board.
     const vc = this.config.leaderboards.versions
     const wantVersions = options.refreshVersions ?? options.refreshLeaderboard
@@ -320,9 +320,10 @@ export class Swarm {
           // The configured mapping applies to a cached snapshot too (its rows hold per-category scores).
           sources.push({ id: board.id, snapshot: { ...res.snapshot, mapping: mapping ?? board.mapping }, aliases: cfg.aliases, opts: { segment: cfg.match !== 'exact', pinned: cfg.pinned ?? [], configKey: `leaderboards.${board.id}`, ...watchOpts } })
         }
-      } else if (board.id === 'epoch' && options.refreshLeaderboard === true && !boardOn('epoch')) {
-        warnings.push('Epoch 未启用（leaderboards.epoch.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { epoch: { enabled: true } }。')
       }
+    }
+    if (options.refreshLeaderboard === true && !boardOn()) {
+      warnings.push(`能力分来源都未启用（leaderboards 下的 ${SCORE_BOARDS.map(b => b.id).join('、')}），refresh 没有拉取能力分。在设置页「能力分来源」里打开需要的来源。`)
     }
     for (const { source, report } of calibrateInOrder(normalized.profiles, sources)) {
       const label = BOARD_LABELS[source.id] ?? source.id
@@ -382,6 +383,14 @@ export class Swarm {
   }
 
   whenReady(): Promise<void> { return this.ready }
+
+  /**
+   * `/swarm-scores refresh`: fetch every enabled source now, whatever its cache age or startup setting:
+   * the price table, each enabled score board and the version watch. Disabled sources make no request.
+   */
+  refresh(): Promise<string[]> {
+    return this.loadProfiles({ refreshLeaderboard: true })
+  }
 
   /**
    * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;

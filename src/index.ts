@@ -309,7 +309,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       input: { hint: '[refresh]' },
       handler: async (invocation: { rawInput?: string }) => {
         const refresh = /refresh/.test(invocation.rawInput ?? '')
-        const warnings = await swarm.loadProfiles({ refreshLeaderboard: refresh, refreshPrices: refresh })
+        const warnings = refresh ? await swarm.refresh() : await swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
         const lines = swarm.profiles.map(p => scoreLine(p))
         return { kind: 'success', text: [...lines, '', ...warnings].join('\n') }
       },
