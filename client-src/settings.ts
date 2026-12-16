@@ -395,6 +395,8 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const ns = React.useId()
     const root = React.useRef<GutterHost | null>(null)
     React.useEffect(() => reserveGutter(root.current), [])
+    // While this page is open its profile data and log are read again on a timer (see ProfileForm.watch).
+    React.useEffect(() => props.view === 'summary' ? undefined : profiles?.watch(), [profiles, props.view])
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving

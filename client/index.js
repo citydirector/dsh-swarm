@@ -3401,6 +3401,7 @@ window.__ModuleLoader__.load({
       var cloneTou = (d) => ({ on: d.on, label: d.label, periods: d.periods.map((p) => ({ ...p, windows: p.windows.map((w) => ({ ...w })) })) });
       var RELOAD_DELAYS = [400, 1e3, 2e3, 4e3];
       var NOTICE_MS = 2e3;
+      var WATCH_MS = 5e3;
       var REQUIRED_PRICE = ["input", "output"];
       var TOU = "price.tou";
       var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -3413,6 +3414,18 @@ window.__ModuleLoader__.load({
         return typeof timer === "function" ? new Promise((resolve) => {
           timer(() => resolve(), ms);
         }) : Promise.resolve();
+      }
+      function defaultEvery(fn, ms) {
+        const g = globalThis;
+        if (typeof g.setInterval !== "function") return () => {
+        };
+        const id = g.setInterval(fn, ms);
+        return () => {
+          g.clearInterval?.(id);
+        };
+      }
+      function defaultVisible() {
+        return globalThis.document?.visibilityState !== "hidden";
       }
       function defaultCopy(text) {
         const clipboard = globalThis.navigator?.clipboard;
@@ -3429,6 +3442,12 @@ window.__ModuleLoader__.load({
           __publicField(this, "notices", /* @__PURE__ */ new Map());
           __publicField(this, "wait");
           __publicField(this, "copyText");
+          __publicField(this, "every");
+          __publicField(this, "visible");
+          /** Open pages showing the data; the timer runs while there is at least one. */
+          __publicField(this, "watchers", 0);
+          __publicField(this, "stopWatch");
+          __publicField(this, "reading", false);
           __publicField(this, "opener");
           __publicField(this, "openable", false);
           __publicField(this, "saving", false);
@@ -3450,6 +3469,8 @@ window.__ModuleLoader__.load({
           __publicField(this, "getVersion", () => this.version);
           this.wait = options.wait ?? defaultWait;
           this.copyText = options.copyText ?? defaultCopy;
+          this.every = options.every ?? defaultEvery;
+          this.visible = options.visible ?? defaultVisible;
         }
         snapshot() {
           return this.data;
@@ -3466,30 +3487,68 @@ window.__ModuleLoader__.load({
           return this.data?.profiles.find((r) => r.id === id);
         }
         // ── reading ───────────────────────────────────────────────────────────────
-        /** Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. */
-        async refresh(retryDelays = []) {
+        /**
+         * Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. Data equal
+         * to what the page shows changes nothing. `quiet`: a failed read keeps data already shown (the plugin may be
+         * reloading for a moment).
+         */
+        async refresh(retryDelays = [], options = {}) {
           const generation = ++this.generation;
           const stale = () => generation !== this.generation || this.disposed;
-          for (let attempt = 0; ; attempt++) {
-            try {
-              const data = await this.transport.load();
-              if (stale()) return;
-              this.data = data;
-              this.status = "ready";
-              this.bump();
-              return;
-            } catch {
-              if (stale()) return;
-              const delay = retryDelays[attempt];
-              if (delay === void 0) {
-                this.status = "unavailable";
+          this.reading = true;
+          try {
+            for (let attempt = 0; ; attempt++) {
+              try {
+                const data = await this.transport.load();
+                if (stale()) return;
+                if (this.status === "ready" && same2(data, this.data)) return;
+                this.data = data;
+                this.status = "ready";
                 this.bump();
                 return;
+              } catch {
+                if (stale()) return;
+                const delay = retryDelays[attempt];
+                if (delay === void 0) {
+                  if (options.quiet && this.status === "ready") return;
+                  this.status = "unavailable";
+                  this.bump();
+                  return;
+                }
+                await this.wait(delay);
+                if (stale()) return;
               }
-              await this.wait(delay);
-              if (stale()) return;
             }
+          } finally {
+            if (generation === this.generation) this.reading = false;
           }
+        }
+        /**
+         * A page showing the data: read now, then every WATCH_MS while any page is open and visible. Returns the
+         * page's release; the timer stops with the last one.
+         */
+        watch() {
+          this.watchers++;
+          if (this.watchers === 1) {
+            void this.poll();
+            this.stopWatch = this.every(() => {
+              void this.poll();
+            }, WATCH_MS);
+          }
+          let released = false;
+          return () => {
+            if (released) return;
+            released = true;
+            if (--this.watchers === 0) {
+              this.stopWatch?.();
+              this.stopWatch = void 0;
+            }
+          };
+        }
+        /** One timed read; skipped while a read or a save is under way, or while the page is hidden. */
+        poll() {
+          if (this.disposed || this.reading || this.saving || !this.visible()) return Promise.resolve();
+          return this.refresh([], { quiet: true });
         }
         /** Read again shortly, once for a burst of calls: the row's config changed, so the plugin is reloading. */
         refreshSoon() {
@@ -3942,6 +4001,8 @@ window.__ModuleLoader__.load({
         }
         dispose() {
           this.disposed = true;
+          this.stopWatch?.();
+          this.stopWatch = void 0;
           this.listeners.clear();
         }
         bump() {
@@ -4001,7 +4062,6 @@ window.__ModuleLoader__.load({
           unavailable: "读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。",
           loading: "正在读取档案…",
           none: "没有档案：配置里没有写，宿主白名单也是空的。",
-          refresh: "刷新",
           adopt: "改为手写",
           reset: "恢复自动",
           cancel: "取消",
@@ -4107,7 +4167,6 @@ window.__ModuleLoader__.load({
           unavailable: "Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.",
           loading: "Loading profiles…",
           none: "No profiles: the config has none and the Host whitelist is empty.",
-          refresh: "Refresh",
           adopt: "Make hand-written",
           reset: "Back to automatic",
           cancel: "Cancel",
@@ -4529,13 +4588,9 @@ window.__ModuleLoader__.load({
           const shell = form.shell();
           const data = form.snapshot();
           const attrs = { "data-anchor": PROFILES_ANCHOR, "data-swarm-section": "profiles" };
-          const refresh = h("div", { key: "refresh", style: S2.actions }, h("button", { type: "button", style: S2.link, disabled: shell.saving, onClick: () => {
-            void form.refresh();
-          } }, t.refresh));
           const note = h("p", { key: "routing", style: S2.intro, "data-profile-routing-note": "" }, t.routing);
           if (shell.status !== "ready" || !data) {
             return kit.fold({ key: "profiles", level: 1, title: t.title, attrs, children: [
-              refresh,
               h("p", { key: "state", style: S2.intro, "data-profile-state": shell.status }, shell.status === "loading" ? t.loading : t.unavailable),
               note
             ] });
@@ -4559,7 +4614,6 @@ window.__ModuleLoader__.load({
             pending: shell.dirty ? t.unsaved : void 0,
             attrs,
             children: [
-              refresh,
               h("p", { key: "intro", style: S2.intro }, t.intro),
               legend(l, t),
               kit.fold({ key: "cards", level: 2, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
@@ -4622,10 +4676,7 @@ window.__ModuleLoader__.load({
                 { key: "bar", style: S2.actions, "data-log-bar": "" },
                 tab("all", lt.all),
                 tab("warn", lt.warnOnly),
-                h("span", { key: "count", style: S2.sub, "data-log-count": "" }, lt.count(log.entries.length, warnings)),
-                h("button", { key: "refresh", type: "button", style: S2.link, disabled: shell.saving, "data-log-refresh": "", onClick: () => {
-                  void form.refresh();
-                } }, t.refresh)
+                h("span", { key: "count", style: S2.sub, "data-log-count": "" }, lt.count(log.entries.length, warnings))
               ),
               shown2.length === 0 ? h("p", { key: "none", style: S2.intro, "data-log-empty": "" }, filter === "warn" && log.entries.length > 0 ? lt.noWarn : lt.none) : h("ol", { key: "list", style: S2.logList, "data-log-list": "" }, ...shown2.map(entry))
             ]
@@ -4996,6 +5047,7 @@ window.__ModuleLoader__.load({
           const ns = React.useId();
           const root = React.useRef(null);
           React.useEffect(() => reserveGutter(root.current), []);
+          React.useEffect(() => props.view === "summary" ? void 0 : profiles?.watch(), [profiles, props.view]);
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
           const disabled = !shell.writable || shell.saving;

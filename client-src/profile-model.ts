@@ -151,6 +151,8 @@ const cloneTou = (d: TouDraft): TouDraft => ({ on: d.on, label: d.label, periods
 /** Waits after a save or a config change before reading again: the plugin reloads and its routes return shortly after. */
 export const RELOAD_DELAYS: readonly number[] = [400, 1000, 2000, 4000]
 const NOTICE_MS = 2000
+/** How often an open, visible page reads the data again: loads, price switches, usage and log entries change it with no config change. */
+export const WATCH_MS = 5000
 const REQUIRED_PRICE: readonly PriceKey[] = ['input', 'output']
 /** Draft key of the time-of-use editor. Under `price.` so it is staged, cancelled and reset together with the prices. */
 const TOU = 'price.tou'
@@ -166,12 +168,27 @@ export function keyPath(key: string): string[] {
 export interface ProfileFormOptions {
   /** Timer for retries and transient notices; resolves at once where the page has no timer. */
   wait?: (ms: number) => Promise<void>
+  /** Repeating timer for the open page's reads; returns its stop. */
+  every?: (fn: () => void, ms: number) => () => void
+  /** Whether the page is on screen; a hidden tab reads nothing. */
+  visible?: () => boolean
   copyText?: (text: string) => Promise<void>
 }
 
 function defaultWait(ms: number): Promise<void> {
   const timer = (globalThis as unknown as { setTimeout?: (fn: () => void, ms: number) => unknown }).setTimeout
   return typeof timer === 'function' ? new Promise(resolve => { timer(() => resolve(), ms) }) : Promise.resolve()
+}
+
+function defaultEvery(fn: () => void, ms: number): () => void {
+  const g = globalThis as unknown as { setInterval?: (fn: () => void, ms: number) => unknown; clearInterval?: (id: unknown) => void }
+  if (typeof g.setInterval !== 'function') return () => {}
+  const id = g.setInterval(fn, ms)
+  return () => { g.clearInterval?.(id) }
+}
+
+function defaultVisible(): boolean {
+  return (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState !== 'hidden'
 }
 
 function defaultCopy(text: string): Promise<void> {
@@ -188,6 +205,12 @@ export class ProfileForm {
   private readonly notices = new Map<string, Notice>()
   private readonly wait: (ms: number) => Promise<void>
   private readonly copyText: (text: string) => Promise<void>
+  private readonly every: (fn: () => void, ms: number) => () => void
+  private readonly visible: () => boolean
+  /** Open pages showing the data; the timer runs while there is at least one. */
+  private watchers = 0
+  private stopWatch: (() => void) | undefined
+  private reading = false
   private opener: PathOpener | undefined
   private openable = false
   private saving = false
@@ -203,6 +226,8 @@ export class ProfileForm {
   constructor(private readonly transport: ProfileTransport, options: ProfileFormOptions = {}) {
     this.wait = options.wait ?? defaultWait
     this.copyText = options.copyText ?? defaultCopy
+    this.every = options.every ?? defaultEvery
+    this.visible = options.visible ?? defaultVisible
   }
 
   /** For React.useSyncExternalStore. */
@@ -220,30 +245,65 @@ export class ProfileForm {
 
   // ── reading ───────────────────────────────────────────────────────────────
 
-  /** Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. */
-  async refresh(retryDelays: readonly number[] = []): Promise<void> {
+  /**
+   * Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. Data equal
+   * to what the page shows changes nothing. `quiet`: a failed read keeps data already shown (the plugin may be
+   * reloading for a moment).
+   */
+  async refresh(retryDelays: readonly number[] = [], options: { quiet?: boolean } = {}): Promise<void> {
     const generation = ++this.generation
     const stale = (): boolean => generation !== this.generation || this.disposed
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const data = await this.transport.load()
-        if (stale()) return
-        this.data = data
-        this.status = 'ready'
-        this.bump()
-        return
-      } catch {
-        if (stale()) return
-        const delay = retryDelays[attempt]
-        if (delay === undefined) {
-          this.status = 'unavailable'
+    this.reading = true
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const data = await this.transport.load()
+          if (stale()) return
+          if (this.status === 'ready' && same(data, this.data)) return
+          this.data = data
+          this.status = 'ready'
           this.bump()
           return
+        } catch {
+          if (stale()) return
+          const delay = retryDelays[attempt]
+          if (delay === undefined) {
+            if (options.quiet && this.status === 'ready') return
+            this.status = 'unavailable'
+            this.bump()
+            return
+          }
+          await this.wait(delay)
+          if (stale()) return
         }
-        await this.wait(delay)
-        if (stale()) return
       }
+    } finally {
+      if (generation === this.generation) this.reading = false
     }
+  }
+
+  /**
+   * A page showing the data: read now, then every WATCH_MS while any page is open and visible. Returns the
+   * page's release; the timer stops with the last one.
+   */
+  watch(): () => void {
+    this.watchers++
+    if (this.watchers === 1) {
+      void this.poll()
+      this.stopWatch = this.every(() => { void this.poll() }, WATCH_MS)
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (--this.watchers === 0) { this.stopWatch?.(); this.stopWatch = undefined }
+    }
+  }
+
+  /** One timed read; skipped while a read or a save is under way, or while the page is hidden. */
+  private poll(): Promise<void> {
+    if (this.disposed || this.reading || this.saving || !this.visible()) return Promise.resolve()
+    return this.refresh([], { quiet: true })
   }
 
   /** Read again shortly, once for a burst of calls: the row's config changed, so the plugin is reloading. */
@@ -699,6 +759,8 @@ export class ProfileForm {
 
   dispose(): void {
     this.disposed = true
+    this.stopWatch?.()
+    this.stopWatch = undefined
     this.listeners.clear()
   }
 

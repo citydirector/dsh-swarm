@@ -20,7 +20,7 @@ import type { FetchLike } from '../src/leaderboard/types.ts'
 import type { ProfileInput } from '../src/types.ts'
 import type { HitChoice, UsageTotals } from '../src/usage.ts'
 import { Swarm } from '../src/swarm.ts'
-import { ProfileForm, fetchTransport, keyPath } from '../client-src/profile-model.ts'
+import { ProfileForm, WATCH_MS, fetchTransport, keyPath } from '../client-src/profile-model.ts'
 import type { ProfileTransport, SaveReply } from '../client-src/profile-model.ts'
 import { LeafForm } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
@@ -661,6 +661,63 @@ describe('profile form: reading, files, transport', () => {
     expect(down.shell()).toMatchObject({ status: 'unavailable', dirty: false })
   })
 
+  it('an open page reads the data on a timer: once per tick for all pages, only when visible, and quietly', async () => {
+    let current = pageData()
+    let fail = false
+    let loads = 0
+    const transport: ProfileTransport = { load: async () => { loads++; if (fail) throw new Error('HTTP 503'); return JSON.parse(JSON.stringify(current)) }, save: async () => ({ ok: true }) }
+    const timers: Array<{ fn: () => void; ms: number; stopped: boolean }> = []
+    let visible = true
+    const form = new ProfileForm(transport, { ...noWait, every: (fn, ms) => { const t = { fn, ms, stopped: false }; timers.push(t); return () => { t.stopped = true } }, visible: () => visible })
+    const tick = async () => { for (const t of timers) if (!t.stopped) t.fn(); await new Promise(r => setTimeout(r, 0)) }
+    // Opening a page reads at once and starts one timer; a second page shares it.
+    const first = form.watch()
+    const second = form.watch()
+    await new Promise(r => setTimeout(r, 0))
+    expect([loads, timers.length, timers[0]!.ms, form.shell().status]).toEqual([1, 1, WATCH_MS, 'ready'])
+    // The same data again changes nothing on the page.
+    const v1 = form.getVersion()
+    await tick()
+    expect([loads, form.getVersion()]).toEqual([2, v1])
+    // New data shows.
+    current = { ...current, files: [] }
+    await tick()
+    expect([loads, form.getVersion() > v1, form.snapshot()!.files]).toEqual([3, true, []])
+    // A failed read keeps what is shown (the plugin may be reloading).
+    fail = true
+    const v2 = form.getVersion()
+    await tick()
+    expect([loads, form.shell().status, form.getVersion()]).toEqual([4, 'ready', v2])
+    fail = false
+    // A hidden page reads nothing.
+    visible = false
+    await tick()
+    expect(loads).toBe(4)
+    visible = true
+    // The timer stops with the last page, and a release twice counts once.
+    first(); first()
+    expect(timers[0]!.stopped).toBe(false)
+    second()
+    expect(timers[0]!.stopped).toBe(true)
+    await tick()
+    expect(loads).toBe(4)
+  })
+
+  it('a timed read recovers a page that showed the data as unavailable', async () => {
+    let up = false
+    const timers: Array<() => void> = []
+    const form = new ProfileForm({ load: async () => { if (!up) throw new Error('HTTP 404'); return pageData() }, save: async () => ({ ok: true }) }, { ...noWait, every: (fn) => { timers.push(fn); return () => {} }, visible: () => true })
+    await form.refresh()
+    expect(form.shell().status).toBe('unavailable')
+    form.watch()
+    await new Promise(r => setTimeout(r, 0))
+    expect(form.shell().status).toBe('unavailable')
+    up = true
+    timers[0]!()
+    await new Promise(r => setTimeout(r, 0))
+    expect(form.shell().status).toBe('ready')
+  })
+
   it('copies a path, and offers to open one only when the Host can', async () => {
     const copied: string[] = []
     const form = new ProfileForm(fakeTransport(pageData()).transport, { wait: () => new Promise<void>(() => {}), copyText: async (text) => { copied.push(text) } })
@@ -1062,9 +1119,10 @@ describe('settings page with profiles', () => {
     expect(html.match(/border-left:3px solid var\(--dsw-alias-border-l1/g)).toHaveLength(2)
     expect(html).toMatch(/color:var\(--dsw-alias-state-warn-label[^"]*"[^>]*data-log-level="warn">警告</)
     expect(html).toMatch(/data-log-level="info">信息</)
-    // Counts, refresh and the filter, with 'all' selected first.
+    // Counts and the filter, with 'all' selected first. No refresh button: an open page reads again on its own.
     expect(html).toMatch(/data-log-count="">共 4 条，警告 2 条</)
-    expect(html).toContain('data-log-refresh=""')
+    expect(html).not.toContain('data-log-refresh')
+    expect(html).not.toContain('>刷新<')
     expect(html).toMatch(/aria-pressed="true" data-log-filter="all">全部</)
     expect(html).toMatch(/aria-pressed="false" data-log-filter="warn">只看警告</)
     // The shared text of the file list covers the log too.

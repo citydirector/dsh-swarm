@@ -68,7 +68,6 @@ export const PROFILE_COPY = {
     unavailable: '读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。',
     loading: '正在读取档案…',
     none: '没有档案：配置里没有写，宿主白名单也是空的。',
-    refresh: '刷新',
     adopt: '改为手写', reset: '恢复自动', cancel: '取消', notSet: '未设置', resetting: '保存后恢复自动值', removing: '保存后删除',
     on: '开', off: '关', disabled: '已停用', auto: '自动生成',
     route: '路由', enabled: '启用', tier: '档位', cost: '相对成本', price: '价格（美元/百万 token）',
@@ -128,7 +127,6 @@ export const PROFILE_COPY = {
     unavailable: 'Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.',
     loading: 'Loading profiles…',
     none: 'No profiles: the config has none and the Host whitelist is empty.',
-    refresh: 'Refresh',
     adopt: 'Make hand-written', reset: 'Back to automatic', cancel: 'Cancel', notSet: 'Not set', resetting: 'Automatic again after saving', removing: 'Removed after saving',
     on: 'On', off: 'Off', disabled: 'Disabled', auto: 'Generated',
     route: 'Route', enabled: 'Enabled', tier: 'Tier', cost: 'Relative cost', price: 'Price (USD per million tokens)',
@@ -484,10 +482,9 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const shell = form.shell()
     const data = form.snapshot()
     const attrs = { 'data-anchor': PROFILES_ANCHOR, 'data-swarm-section': 'profiles' }
-    const refresh = h('div', { key: 'refresh', style: S.actions }, h('button', { type: 'button', style: S.link, disabled: shell.saving, onClick: () => { void form.refresh() } }, t.refresh))
     const note = h('p', { key: 'routing', style: S.intro, 'data-profile-routing-note': '' }, t.routing)
     if (shell.status !== 'ready' || !data) {
-      return kit.fold({ key: 'profiles', level: 1, title: t.title, attrs, children: [refresh,
+      return kit.fold({ key: 'profiles', level: 1, title: t.title, attrs, children: [
         h('p', { key: 'state', style: S.intro, 'data-profile-state': shell.status }, shell.status === 'loading' ? t.loading : t.unavailable), note] })
     }
     const disabled = shell.saving
@@ -499,7 +496,6 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     return kit.fold({
       key: 'profiles', level: 1, title: t.title, count: written > 0 ? t.changed(written) : undefined, pending: shell.dirty ? t.unsaved : undefined, attrs,
       children: [
-        refresh,
         h('p', { key: 'intro', style: S.intro }, t.intro),
         legend(l, t),
         kit.fold({ key: 'cards', level: 2, title: t.cards, attrs: { 'data-profile-cards': '' }, children: [
@@ -519,7 +515,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
   }
 
   /**
-   * The plugin log: filter, counts, refresh and the entries (newest first, as the Host sent them). The filter
+   * The plugin log: filter, counts and the entries (newest first, as the Host sent them). The filter
    * lives in the form and only changes what is listed; the counts always cover every entry read.
    */
   function logSection(form: ProfileForm, l: Lang): unknown {
@@ -548,8 +544,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
         h('div', { key: 'bar', style: S.actions, 'data-log-bar': '' },
           tab('all', lt.all), tab('warn', lt.warnOnly),
-          h('span', { key: 'count', style: S.sub, 'data-log-count': '' }, lt.count(log.entries.length, warnings)),
-          h('button', { key: 'refresh', type: 'button', style: S.link, disabled: shell.saving, 'data-log-refresh': '', onClick: () => { void form.refresh() } }, t.refresh)),
+          h('span', { key: 'count', style: S.sub, 'data-log-count': '' }, lt.count(log.entries.length, warnings))),
         shown.length === 0
           ? h('p', { key: 'none', style: S.intro, 'data-log-empty': '' }, filter === 'warn' && log.entries.length > 0 ? lt.noWarn : lt.none)
           : h('ol', { key: 'list', style: S.logList, 'data-log-list': '' }, ...shown.map(entry)),
