@@ -127,6 +127,9 @@ export const MUTANTS = [
   { id: 'legend-missing-source', file: 'client-src/profiles.ts', find: '...g.ids.flatMap(id => [', replace: '...g.ids.slice(1).flatMap(id => [', spec: 'tests/profile-settings.spec.ts', rule: 'the legend explains every source tag, so none is left out of a cluster' },
   { id: 'source-fact-empty', file: 'src/board-settings.ts', find: "publisher: ['OpenCompass 司南（上海人工智能实验室）官方榜 V3.0，数据是它 CDN 上的 JSON 文件（约 87 KB）。', ", replace: "publisher: ['', ", spec: 'tests/settings.spec.ts', rule: 'every score source states who publishes it' },
   { id: 'groups-all-open', file: 'client-src/settings.ts', find: 'open: OPEN_GROUPS.has(g.id),', replace: 'open: true,', spec: 'tests/settings.spec.ts', rule: 'only the general group starts open; the others start folded' },
+  // Startup: caches first, network after; the policy waits for the first load.
+  { id: 'start-cache-first', file: 'src/swarm.ts', find: 'this.firstLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })', replace: "this.firstLoad = this.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: this.priceStartupRefresh() })", spec: 'tests/startup.spec.ts', rule: 'the first load reads caches only, so nothing waits on the network' },
+  { id: 'policy-hold', file: 'src/swarm.ts', find: 'profiles: this.loaded ? this.profilesFor(this.rootId(agent)) : []', replace: 'profiles: this.profilesFor(this.rootId(agent))', spec: 'tests/startup.spec.ts', rule: 'the policy lists no profile before the first load' },
 ]
 
 function runSpec(spec) {

@@ -152,6 +152,10 @@ export class Swarm {
   private readonly pending: Pending[] = []
   private readonly started = new Map<string, Started>()
   private ready: Promise<void> = Promise.resolve()
+  /** The first load, from local caches only; what delegations wait for. */
+  private firstLoad: Promise<void> = Promise.resolve()
+  /** Set when a load has finished: until then the policy does not list profiles, whose prices and scores are still missing. */
+  private loaded = false
   private seq = 0
   readonly taskTypes: TaskType[]
   readonly effort: EffortPolicy
@@ -338,6 +342,7 @@ export class Swarm {
     warnings.push(...coverageWarnings(normalized.profiles, this.config.selection, { prices: this.config.catalogAutofill }))
     if (this.disposed) return warnings
     this.profiles = normalized.profiles
+    this.loaded = true
     this.boardOrigins = origins
     // A reload rebuilds the profiles; keep a recent switch notice so it is not lost to a refresh.
     const after = (this.config.prices?.notice.afterMinutes ?? 30) * 60_000
@@ -378,8 +383,12 @@ export class Swarm {
   }
 
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: this.priceStartupRefresh(), refreshBoards: Object.fromEntries(SCORE_BOARDS.map(b => [b.id, this.boardStartupRefresh(b.id)])), refreshVersions: 'if-stale' })
-      .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
+    const failed = (error: unknown): void => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) }
+    // Local caches first: the profiles are complete after a local read, so neither the prompt nor a delegation
+    // waits on the network. The network refresh replaces them when it lands; a failed fetch keeps the cached view.
+    this.firstLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false }).then(() => undefined, failed)
+    this.ready = this.firstLoad.then(() => this.disposed ? undefined : this.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: this.priceStartupRefresh(), refreshBoards: Object.fromEntries(SCORE_BOARDS.map(b => [b.id, this.boardStartupRefresh(b.id)])), refreshVersions: 'if-stale' }))
+      .then(() => undefined, failed)
   }
 
   whenReady(): Promise<void> { return this.ready }
@@ -393,14 +402,14 @@ export class Swarm {
   }
 
   /**
-   * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;
-   * a delegation should not hang on it. Returns false on timeout: selection then uses the synchronous
-   * first view (configured or whitelist profiles), and the load replaces it when it lands.
+   * Wait for the first load (local caches) at most `ms`; the network refresh after it is not waited for.
+   * Returns false on timeout: selection then uses the synchronous first view (configured or whitelist
+   * profiles), and the load replaces it when it lands.
    */
   async waitReady(ms = READY_WAIT_MS): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), ms); (timer as { unref?: () => void }).unref?.() })
-    try { return await Promise.race([this.ready.then(() => true as const), timeout]) } finally { clearTimeout(timer) }
+    try { return await Promise.race([this.firstLoad.then(() => true as const), timeout]) } finally { clearTimeout(timer) }
   }
 
   // ── price clock ─────────────────────────────────────────────────────────
@@ -784,7 +793,7 @@ export class Swarm {
     if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover, escalation)
     if (!this.config.rootPolicy) return ''
     return rootPolicy({
-      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.profilesFor(this.rootId(agent)),
+      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.loaded ? this.profilesFor(this.rootId(agent)) : [],
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
       effort: this.effort, nativeTakeover, escalation,
     })

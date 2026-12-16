@@ -72,12 +72,43 @@ describe('startup loading', () => {
 
   it('a delegation waits for the load at most the given time', async () => {
     const s = new Swarm(ctx, cfg({}), recorder().fetch)
-    ;(s as unknown as { ready: Promise<void> }).ready = new Promise<void>(() => {})
+    ;(s as unknown as { firstLoad: Promise<void> }).firstLoad = new Promise<void>(() => {})
     const t0 = Date.now()
     expect(await s.waitReady(30)).toBe(false)
     expect(Date.now() - t0).toBeLessThan(1000)
-    ;(s as unknown as { ready: Promise<void> }).ready = Promise.resolve()
+    ;(s as unknown as { firstLoad: Promise<void> }).firstLoad = Promise.resolve()
     expect(await s.waitReady(30)).toBe(true)
+    s.dispose()
+  })
+
+  it('starts from the caches, then refreshes; a delegation and the prompt do not wait on the network', async () => {
+    const dir = tmp()
+    const config = cfg({ prices: { litellm: { enabled: true, url: PRICES, cacheFile: join(dir, 'p.json') } } })
+    // Fill the price cache once.
+    const seed = new Swarm(ctx, config, recorder().fetch)
+    await seed.loadProfiles({ refreshPrices: true })
+    seed.dispose()
+    // Next start with the network hung: the cached prices are in place before any request returns.
+    let open = () => {}
+    const gate = new Promise<void>(r => { open = r })
+    const rec = recorder(gate)
+    const s = new Swarm(ctx, cfg({ prices: { litellm: { enabled: true, refresh: 'startup', url: PRICES, cacheFile: join(dir, 'p.json') } } }), rec.fetch)
+    const root = { id: 'root', options: {} } as never
+    // Before the first load: the policy lists no profile, rather than ones without prices.
+    expect(s.policyText(root)).not.toContain('- m：')
+    s.start()
+    expect(await s.waitReady(2000)).toBe(true)
+    expect(s.policyText(root)).toContain('- m：')
+    expect(s.profiles[0]).toMatchObject({ price: { input: 1, output: 2 }, provenance: { price: 'online' } })
+    for (let i = 0; i < 100 && rec.calls.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+    expect(rec.calls).toEqual([PRICES])
+    let done = false
+    void s.whenReady().then(() => { done = true })
+    await new Promise(r => setTimeout(r, 20))
+    expect(done).toBe(false)
+    open()
+    await s.whenReady()
+    expect(done).toBe(true)
     s.dispose()
   })
 })

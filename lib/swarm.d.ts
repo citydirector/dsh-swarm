@@ -101,6 +101,10 @@ export declare class Swarm {
     private readonly pending;
     private readonly started;
     private ready;
+    /** The first load, from local caches only; what delegations wait for. */
+    private firstLoad;
+    /** Set when a load has finished: until then the policy does not list profiles, whose prices and scores are still missing. */
+    private loaded;
     private seq;
     readonly taskTypes: TaskType[];
     readonly effort: EffortPolicy;
@@ -172,9 +176,9 @@ export declare class Swarm {
      */
     refresh(): Promise<string[]>;
     /**
-     * Wait for the profile load at most `ms`. A first start with an enabled source fetches over the network;
-     * a delegation should not hang on it. Returns false on timeout: selection then uses the synchronous
-     * first view (configured or whitelist profiles), and the load replaces it when it lands.
+     * Wait for the first load (local caches) at most `ms`; the network refresh after it is not waited for.
+     * Returns false on timeout: selection then uses the synchronous first view (configured or whitelist
+     * profiles), and the load replaces it when it lands.
      */
     waitReady(ms?: number): Promise<boolean>;
     /**
