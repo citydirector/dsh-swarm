@@ -24,12 +24,13 @@ export type Level = 1 | 2 | 3 | 4 | 5
 
 export interface FoldOptions {
   key: string
-  /** Only the first two levels fold. */
+  /** Only the first two levels fold. Every fold starts closed; a jump link opens its target. */
   level: 1 | 2
-  open: boolean
   title: unknown
   /** Text of the badge next to the title, e.g. how many values were changed; absent = no badge. */
   count?: string | undefined
+  /** Second badge, in the warning colour: edits in this block that are not saved yet. */
+  pending?: string | undefined
   attrs?: Record<string, unknown>
   children: unknown[]
 }
@@ -53,6 +54,7 @@ export const PROFILE_COPY = {
   zh: {
     title: '模型档案',
     changed: (n: number) => `已改 ${n} 项`,
+    unsaved: '未保存',
     legend: {
       title: '来源标签说明',
       intro: '卡片里每个值后面的标签说明这个值从哪来。手写的值可以直接改；自动来的值先点「改为手写」，把当前值写进配置后再改。',
@@ -89,8 +91,8 @@ export const PROFILE_COPY = {
     watchFamily: 'family（型号基名）', watchModelsDev: 'modelsDev（提供方 id/模型 id）',
     watchHint: '写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。',
     invalid: { number: '请填不小于 0 的数', ratio: '请填 0 到 1 之间的数', natural: '请填非负整数', score: '请填 0 到 5 之间的数', text: '必填', other: '填写不对' },
-    save: '保存档案改动', saving: '保存中…', discard: '放弃', hasInvalid: '有填写不对的项，改好才能保存。',
-    blocked: '上面的开关有未保存的改动，请先保存或放弃。', failed: '保存被拒绝：',
+    save: '保存模型档案', saving: '保存中…', discard: '放弃', hasInvalid: '有填写不对的项，改好才能保存。',
+    blocked: '「开关与数值」有未保存的改动，请先保存那一块。', failed: '保存被拒绝：',
     log: {
       title: '插件日志',
     on: (path: string, size: string, total: string) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
@@ -112,6 +114,7 @@ export const PROFILE_COPY = {
   en: {
     title: 'Model profiles',
     changed: (n: number) => `${n} changed`,
+    unsaved: 'Unsaved',
     legend: {
       title: 'Source tag legend',
       intro: 'The tag after each value on a card says where the value came from. A hand-written value can be edited in place; for an automatic one, use Make hand-written first, which writes its current value into the config.',
@@ -148,8 +151,8 @@ export const PROFILE_COPY = {
     watchFamily: 'family (model base name)', watchModelsDev: 'modelsDev (provider id/model id)',
     watchHint: 'Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.',
     invalid: { number: 'Enter a number ≥ 0', ratio: 'Enter a number from 0 to 1', natural: 'Enter a whole number ≥ 0', score: 'Enter a number from 0 to 5', text: 'Required', other: 'Not valid' },
-    save: 'Save profile changes', saving: 'Saving…', discard: 'Discard', hasInvalid: 'Some values are not valid; fix them to save.',
-    blocked: 'The switches above have unsaved changes; save or discard them first.', failed: 'The save was refused: ',
+    save: 'Save model profiles', saving: 'Saving…', discard: 'Discard', hasInvalid: 'Some values are not valid; fix them to save.',
+    blocked: 'Switches and numbers has unsaved changes; save that block first.', failed: 'The save was refused: ',
     log: {
       title: 'Plugin log',
     on: (path: string, size: string, total: string) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
@@ -173,6 +176,8 @@ export const PROFILE_COPY = {
 /** Element ids of the two sections, for the page's jump links. */
 export const PROFILES_ANCHOR = 'dsh-swarm-profiles'
 export const FILES_ANCHOR = 'dsh-swarm-files'
+/** Class of the profile save; the page's stylesheet draws it like the Host form's save. */
+export const SAVE_CLASS = 'dsh-swarm-save'
 export const LOG_ANCHOR = 'dsh-swarm-log'
 
 const routeText = (r: RouteValue | undefined): string => r ? `${r.provider}/${r.model}` : ''
@@ -215,8 +220,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     hint: { fontSize: F.small, color: C.tertiary, lineHeight: 1.5, flexBasis: '100%' },
     warn: { fontSize: F.small, color: C.warn },
     path: { fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, wordBreak: 'break-all' },
-    button: { ...field, padding: '2px 12px', cursor: 'pointer' },
-    actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0' },
+    actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '16px 0 8px' },
     tabOn: { fontSize: F.small, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.fieldText, fontWeight: 600, textDecoration: 'underline' },
     logList: { listStyle: 'none', margin: 0, padding: 0, maxHeight: '32em', overflowY: 'auto' },
     logRow: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', padding: '4px 0 4px 8px', borderTop: `1px solid ${C.border1}`, borderLeft: `3px solid ${C.border1}` },
@@ -457,7 +461,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
   function legend(l: Lang, t: Copy): unknown {
     const i = l === 'zh' ? 0 : 1
     return kit.fold({
-      key: 'legend', level: 2, open: false, title: t.legend.title, attrs: { 'data-source-legend-section': '' },
+      key: 'legend', level: 2, title: t.legend.title, attrs: { 'data-source-legend-section': '' },
       children: [
         h('p', { key: 'intro', style: S.intro }, t.legend.intro),
         ...LEGEND_GROUPS.map(g => h('div', { key: g.id, style: kit.styles.block3, 'data-legend-group': g.id },
@@ -485,7 +489,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const refresh = h('div', { key: 'refresh', style: S.actions }, h('button', { type: 'button', style: S.link, disabled: shell.saving, onClick: () => { void form.refresh() } }, t.refresh))
     const note = h('p', { key: 'routing', style: S.intro, 'data-profile-routing-note': '' }, t.routing)
     if (shell.status !== 'ready' || !data) {
-      return kit.fold({ key: 'profiles', level: 1, open: false, title: t.title, attrs, children: [refresh,
+      return kit.fold({ key: 'profiles', level: 1, title: t.title, attrs, children: [refresh,
         h('p', { key: 'state', style: S.intro, 'data-profile-state': shell.status }, shell.status === 'loading' ? t.loading : t.unavailable), note] })
     }
     const disabled = shell.saving
@@ -495,18 +499,18 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const listing = (key: string, title: string, rows: ProfileRow[], extra?: unknown): unknown => h('div', { key, style: kit.styles.block3, 'data-profile-group': key },
       kit.heading(3, title), extra ?? null, ...rows.map(row => card(form, row, data.routes, data.strengthKeys, disabled, l, t)))
     return kit.fold({
-      key: 'profiles', level: 1, open: false, title: t.title, count: written > 0 ? t.changed(written) : undefined, attrs,
+      key: 'profiles', level: 1, title: t.title, count: written > 0 ? t.changed(written) : undefined, pending: shell.dirty ? t.unsaved : undefined, attrs,
       children: [
         refresh,
         h('p', { key: 'intro', style: S.intro }, t.intro),
         legend(l, t),
-        kit.fold({ key: 'cards', level: 2, open: true, title: t.cards, attrs: { 'data-profile-cards': '' }, children: [
+        kit.fold({ key: 'cards', level: 2, title: t.cards, attrs: { 'data-profile-cards': '' }, children: [
           data.profiles.length === 0 ? h('p', { key: 'none', style: S.intro }, t.none) : null,
           configured.length > 0 ? listing('configured', t.configuredGroup, configured) : null,
           generated.length > 0 ? listing('generated', t.generatedGroup, generated, h('p', { key: 'generated', style: S.intro, 'data-profile-generated': '' }, t.generated)) : null,
         ] }),
         h('div', { key: 'actions', style: S.actions, 'data-profile-actions': '' },
-          h('button', { key: 'save', type: 'button', style: S.button, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => { void form.save() } }, shell.saving ? t.saving : t.save),
+          h('button', { key: 'save', type: 'button', className: SAVE_CLASS, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => { void form.save() } }, shell.saving ? t.saving : t.save),
           shell.staged || shell.error !== undefined ? h('button', { key: 'discard', type: 'button', style: S.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
           shell.invalid ? h('span', { key: 'invalid', style: S.warn }, t.hasInvalid) : null,
           blocked && shell.dirty ? h('span', { key: 'blocked', style: S.warn }, t.blocked) : null),
@@ -540,7 +544,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
         h('span', { key: 'text', style: S.logText }, e.text))
     }
     return kit.fold({
-      key: 'log', level: 1, open: false, title: lt.title, count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : undefined,
+      key: 'log', level: 1, title: lt.title, count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : undefined,
       attrs: { id: LOG_ANCHOR, 'data-swarm-section': 'log' },
       children: [
     h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
@@ -578,14 +582,14 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const indexed = data.files.map((row, i) => ({ row, i }))
     const known = new Set<string>(FILE_GROUPS.flatMap(g => g.ids))
     const groups = [
-      ...FILE_GROUPS.map((g, gi) => ({ id: g.id, title: l === 'zh' ? g.zh : g.en, open: gi === 0, items: indexed.filter(x => g.ids.includes(x.row.id)) })),
-      { id: 'other', title: t.otherFiles, open: false, items: indexed.filter(x => !known.has(x.row.id)) },
+      ...FILE_GROUPS.map(g => ({ id: g.id, title: l === 'zh' ? g.zh : g.en, items: indexed.filter(x => g.ids.includes(x.row.id)) })),
+      { id: 'other', title: t.otherFiles, items: indexed.filter(x => !known.has(x.row.id)) },
     ].filter(g => g.items.length > 0)
     return kit.fold({
-      key: 'files', level: 1, open: false, title: t.files, attrs: { id: FILES_ANCHOR, 'data-swarm-section': 'files' },
+      key: 'files', level: 1, title: t.files, attrs: { id: FILES_ANCHOR, 'data-swarm-section': 'files' },
       children: [
         h('p', { key: 'intro', style: S.intro }, t.filesIntro),
-        ...groups.map(g => kit.fold({ key: g.id, level: 2, open: g.open, title: g.title, attrs: { 'data-file-group': g.id }, children: g.items.map(x => fileRow(form, x.row, x.i, l, t)) })),
+        ...groups.map(g => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { 'data-file-group': g.id }, children: g.items.map(x => fileRow(form, x.row, x.i, l, t)) })),
       ],
     })
   }

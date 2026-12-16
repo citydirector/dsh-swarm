@@ -26,7 +26,7 @@ import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 import { ProfileForm, RELOAD_DELAYS, fetchTransport } from './profile-model.ts'
 import type { PathOpener, ProfileTransport } from './profile-model.ts'
-import { FILES_ANCHOR, LOG_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, createProfileSections } from './profiles.ts'
+import { FILES_ANCHOR, LOG_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, SAVE_CLASS, createProfileSections } from './profiles.ts'
 import type { FoldOptions, Kit, Level } from './profiles.ts'
 
 type Child = unknown
@@ -55,9 +55,10 @@ export const SETTINGS_COPY = {
     jump: '跳到：',
     switches: '开关与数值',
     changed: (n: number) => `已改 ${n} 项`,
+    unsaved: '未保存',
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值',
     more: '说明与建议',
-    form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
+    form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存开关与数值' },
   },
   en: {
     nav: 'Delegation (swarm)',
@@ -66,9 +67,10 @@ export const SETTINGS_COPY = {
     jump: 'Jump to: ',
     switches: 'Switches and numbers',
     changed: (n: number) => `${n} changed`,
+    unsaved: 'Unsaved',
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values',
     more: 'Details and advice',
-    form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
+    form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save switches and numbers' },
   },
 } as const
 
@@ -141,6 +143,7 @@ const S = {
   note: { fontSize: F.small, color: C.secondary, margin: '.35em 0 .5em', lineHeight: 1.6 },
   toc: { fontSize: F.small, color: C.secondary, margin: '0 0 .4em', lineHeight: 1.6 },
   count: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: 'nowrap' },
+  pending: { fontSize: F.tiny, color: C.warn, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: 'nowrap' },
   summary: { cursor: 'pointer' },
   block3: { borderTop: RULE.l3, margin: '.8em 0 0', padding: '.55em 0 0' },
   facts: { display: 'grid', gridTemplateColumns: 'minmax(6em, max-content) 1fr', gap: '.2em .9em', margin: '.2em 0 .4em', fontSize: F.small, lineHeight: 1.5 },
@@ -176,6 +179,11 @@ const TREE_CSS = [
   `.${TREE_CLASS} li:last-child::before{bottom:auto;height:.8em}`,
   `.${TREE_CLASS} li::after{content:'';position:absolute;left:.35em;top:.8em;width:.65em;border-top:1px solid ${C.border2}}`,
   `.${TREE_CLASS} [data-branch]{color:${C.fieldText};font-weight:600}`,
+  // The profile save is drawn like the Host form's save (SettingsForm.module.css .save): same colours, radius
+  // and box. Its 1px transparent border becomes 1px more padding, and its 13px the page's secondary size.
+  `.${SAVE_CLASS}{appearance:none;border:0;border-radius:var(--dsw-radius-md);padding:6px 15px;font:inherit;font-size:${F.small};line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`,
+  `.${SAVE_CLASS}:disabled{opacity:.4;cursor:default}`,
+  `.${SAVE_CLASS}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`,
 ].join('')
 
 /** The visible name of a choice: its label with the stored value beside it, so the profile patch stays recognisable. */
@@ -213,9 +221,6 @@ export function valueHint(f: SettingField, value: unknown, cap: number | undefin
 /** Element id of the switches block, for the page's jump links (the other two are in profiles.ts). */
 export const SWITCHES_ANCHOR = 'dsh-swarm-switches'
 
-/** Groups that start open; every other group starts folded. */
-export const OPEN_GROUPS: ReadonlySet<string> = new Set(['general'])
-
 type H = (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
 
 /** Headings and folds shared by the switch groups and the profile and file sections. */
@@ -228,8 +233,10 @@ export function createKit(h: H): Kit {
   }
   const fold1 = { borderTop: RULE.l1, margin: '1.8em 0 0', padding: '.7em 0 .3em' }
   const fold2 = { borderTop: RULE.l2, margin: '.8em 0 0', padding: '.55em 0 .3em' }
-  const fold = (o: FoldOptions): unknown => h('details', { key: o.key, open: o.open ? true : undefined, 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
-    h('summary', { key: 'summary', style: S.summary }, heading(o.level, o.title, {}, true), o.count ? h('span', { key: 'count', style: S.count, 'data-fold-count': '' }, o.count) : null),
+  const fold = (o: FoldOptions): unknown => h('details', { key: o.key, 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
+    h('summary', { key: 'summary', style: S.summary }, heading(o.level, o.title, {}, true),
+      o.count ? h('span', { key: 'count', style: S.count, 'data-fold-count': '' }, o.count) : null,
+      o.pending ? h('span', { key: 'pending', style: S.pending, 'data-fold-pending': '' }, o.pending) : null),
     ...o.children)
   return { heading, fold, styles: { block3: S.block3, block5: { margin: '.6em 0 0', padding: '.2em 0 0' }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } }
 }
@@ -328,7 +335,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const listed = new Set(blocks.flatMap(b => b.keys))
     const changed = g.fields.filter(f => form.view(f.path.join('.')).overridden).length
     const node = kit.fold({
-      key: g.id, level: 2, open: OPEN_GROUPS.has(g.id), title: l === 'zh' ? g.zh : g.en, count: changed > 0 ? t.changed(changed) : undefined,
+      key: g.id, level: 2, title: l === 'zh' ? g.zh : g.en, count: changed > 0 ? t.changed(changed) : undefined,
       attrs: { 'data-settings-group': g.id },
       children: [
         ...(GROUP_NOTES[g.id] ?? []).map((n, i) => h('p', { key: 'note-' + i, style: S.note, 'data-group-note': g.id }, n[l === 'zh' ? 0 : 1])),
@@ -355,17 +362,22 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const disabled = !shell.writable || shell.saving
     const groups = SETTING_GROUPS.map(g => group(form, g, l, disabled, cap))
     const changed = groups.reduce((n, x) => n + x.changed, 0)
-    const body = [
+    const head = [
       h('style', { key: 'tree-css' }, TREE_CSS),
       h('p', { key: 'intro', style: S.intro }, t.intro),
       profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [' · ', jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
-      kit.fold({ key: 'switches', level: 1, open: true, title: t.switches, count: changed > 0 ? t.changed(changed) : undefined, attrs: { id: SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' }, children: groups.map(x => x.node) }),
     ]
-    const switches = h(P.SettingsForm, { key: 'switches', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
-    if (!profiles) return switches
+    // The Host form draws its save after its children and nowhere else, so the form goes inside the fold:
+    // the save then sits at the bottom of the block it saves and folds away with it.
+    const switches = kit.fold({
+      key: 'switches', level: 1, title: t.switches, count: changed > 0 ? t.changed(changed) : undefined, pending: shell.dirty ? t.unsaved : undefined,
+      attrs: { id: SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' },
+      children: [h(P.SettingsForm, { key: 'form', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...groups.map(x => x.node))],
+    })
     // The profile sections sit beside the Host form, not inside it: they have their own save, and a key
     // press in one of their inputs must not submit the switches.
-    return h('div', { 'data-swarm-settings': '' }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l))
+    return h('div', { 'data-swarm-settings': '' }, ...head, switches,
+      ...profiles ? [sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l)] : [])
   }
 
   return { SwarmSettingsPage }

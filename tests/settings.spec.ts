@@ -18,7 +18,7 @@ import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { HEADING_LEVELS, OPEN_GROUPS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
+import { HEADING_LEVELS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -172,7 +172,7 @@ describe('settings page', () => {
     try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
     expect(html.match(/data-setting-help=/g)).toHaveLength(SETTING_FIELDS.length)
     // The open attribute, not the letters: a field key such as leaderboards.opencompass contains "open".
-    // Only the structural folds (see the layout tests) start open; every field's own details start closed.
+    // Every fold and every field's own details start closed.
     const helpTags = html.match(/<details[^>]*data-setting-help=[^>]*>/g) ?? []
     expect(helpTags).toHaveLength(SETTING_FIELDS.length)
     expect(helpTags.filter(tag => /\sopen(?=[\s=>])/.test(tag))).toEqual([])
@@ -414,14 +414,12 @@ describe('settings page layout', () => {
     expect(HEADING_LEVELS[4].color).toContain('label-tertiary')
   })
 
-  it('folds the first two levels: only the switches block and the general group start open', () => {
+  it('folds the first two levels, and every fold starts closed', () => {
     const html = page()
     const folds = html.match(/<details[^>]*data-fold=[^>]*>/g) ?? []
     expect(folds.filter(tag => tag.includes('data-fold="1"'))).toHaveLength(1)
     expect(folds.filter(tag => tag.includes('data-fold="2"'))).toHaveLength(SETTING_GROUPS.length)
-    const open = folds.filter(tag => /\sopen(?=[\s=>])/.test(tag)).map(tag => tag.match(/data-swarm-fold="(\w+)"|data-settings-group="(\w+)"/)!.slice(1).find(Boolean))
-    expect(open).toEqual(['switches', 'general'])
-    expect([...OPEN_GROUPS]).toEqual(['general'])
+    expect(folds.filter(tag => /\sopen(?=[\s=>])/.test(tag))).toEqual([])
     // Every fold has a summary that holds its heading.
     expect(html.match(/<summary[^>]*><h[45] /g)).toHaveLength(1 + SETTING_GROUPS.length)
   })

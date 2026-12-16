@@ -3984,6 +3984,7 @@ window.__ModuleLoader__.load({
         zh: {
           title: "模型档案",
           changed: (n) => `已改 ${n} 项`,
+          unsaved: "未保存",
           legend: {
             title: "来源标签说明",
             intro: "卡片里每个值后面的标签说明这个值从哪来。手写的值可以直接改；自动来的值先点「改为手写」，把当前值写进配置后再改。",
@@ -4055,11 +4056,11 @@ window.__ModuleLoader__.load({
           watchModelsDev: "modelsDev（提供方 id/模型 id）",
           watchHint: "写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。",
           invalid: { number: "请填不小于 0 的数", ratio: "请填 0 到 1 之间的数", natural: "请填非负整数", score: "请填 0 到 5 之间的数", text: "必填", other: "填写不对" },
-          save: "保存档案改动",
+          save: "保存模型档案",
           saving: "保存中…",
           discard: "放弃",
           hasInvalid: "有填写不对的项，改好才能保存。",
-          blocked: "上面的开关有未保存的改动，请先保存或放弃。",
+          blocked: "「开关与数值」有未保存的改动，请先保存那一块。",
           failed: "保存被拒绝：",
           log: {
             title: "插件日志",
@@ -4089,6 +4090,7 @@ window.__ModuleLoader__.load({
         en: {
           title: "Model profiles",
           changed: (n) => `${n} changed`,
+          unsaved: "Unsaved",
           legend: {
             title: "Source tag legend",
             intro: "The tag after each value on a card says where the value came from. A hand-written value can be edited in place; for an automatic one, use Make hand-written first, which writes its current value into the config.",
@@ -4160,11 +4162,11 @@ window.__ModuleLoader__.load({
           watchModelsDev: "modelsDev (provider id/model id)",
           watchHint: "Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.",
           invalid: { number: "Enter a number ≥ 0", ratio: "Enter a number from 0 to 1", natural: "Enter a whole number ≥ 0", score: "Enter a number from 0 to 5", text: "Required", other: "Not valid" },
-          save: "Save profile changes",
+          save: "Save model profiles",
           saving: "Saving…",
           discard: "Discard",
           hasInvalid: "Some values are not valid; fix them to save.",
-          blocked: "The switches above have unsaved changes; save or discard them first.",
+          blocked: "Switches and numbers has unsaved changes; save that block first.",
           failed: "The save was refused: ",
           log: {
             title: "Plugin log",
@@ -4194,6 +4196,7 @@ window.__ModuleLoader__.load({
       };
       var PROFILES_ANCHOR = "dsh-swarm-profiles";
       var FILES_ANCHOR = "dsh-swarm-files";
+      var SAVE_CLASS = "dsh-swarm-save";
       var LOG_ANCHOR = "dsh-swarm-log";
       var routeText = (r) => r ? `${r.provider}/${r.model}` : "";
       function formatLogTime(at) {
@@ -4230,8 +4233,7 @@ window.__ModuleLoader__.load({
           hint: { fontSize: F2.small, color: C2.tertiary, lineHeight: 1.5, flexBasis: "100%" },
           warn: { fontSize: F2.small, color: C2.warn },
           path: { fontFamily: "var(--font-mono, monospace)", fontSize: F2.code, wordBreak: "break-all" },
-          button: { ...field, padding: "2px 12px", cursor: "pointer" },
-          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0" },
+          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "16px 0 8px" },
           tabOn: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.fieldText, fontWeight: 600, textDecoration: "underline" },
           logList: { listStyle: "none", margin: 0, padding: 0, maxHeight: "32em", overflowY: "auto" },
           logRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.border1}` },
@@ -4500,7 +4502,6 @@ window.__ModuleLoader__.load({
           return kit.fold({
             key: "legend",
             level: 2,
-            open: false,
             title: t.legend.title,
             attrs: { "data-source-legend-section": "" },
             children: [
@@ -4536,7 +4537,7 @@ window.__ModuleLoader__.load({
           } }, t.refresh));
           const note = h("p", { key: "routing", style: S2.intro, "data-profile-routing-note": "" }, t.routing);
           if (shell.status !== "ready" || !data) {
-            return kit.fold({ key: "profiles", level: 1, open: false, title: t.title, attrs, children: [
+            return kit.fold({ key: "profiles", level: 1, title: t.title, attrs, children: [
               refresh,
               h("p", { key: "state", style: S2.intro, "data-profile-state": shell.status }, shell.status === "loading" ? t.loading : t.unavailable),
               note
@@ -4556,15 +4557,15 @@ window.__ModuleLoader__.load({
           return kit.fold({
             key: "profiles",
             level: 1,
-            open: false,
             title: t.title,
             count: written > 0 ? t.changed(written) : void 0,
+            pending: shell.dirty ? t.unsaved : void 0,
             attrs,
             children: [
               refresh,
               h("p", { key: "intro", style: S2.intro }, t.intro),
               legend(l, t),
-              kit.fold({ key: "cards", level: 2, open: true, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
+              kit.fold({ key: "cards", level: 2, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
                 data.profiles.length === 0 ? h("p", { key: "none", style: S2.intro }, t.none) : null,
                 configured.length > 0 ? listing("configured", t.configuredGroup, configured) : null,
                 generated.length > 0 ? listing("generated", t.generatedGroup, generated, h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, t.generated)) : null
@@ -4572,7 +4573,7 @@ window.__ModuleLoader__.load({
               h(
                 "div",
                 { key: "actions", style: S2.actions, "data-profile-actions": "" },
-                h("button", { key: "save", type: "button", style: S2.button, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => {
+                h("button", { key: "save", type: "button", className: SAVE_CLASS, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => {
                   void form.save();
                 } }, shell.saving ? t.saving : t.save),
                 shell.staged || shell.error !== void 0 ? h("button", { key: "discard", type: "button", style: S2.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
@@ -4614,7 +4615,6 @@ window.__ModuleLoader__.load({
           return kit.fold({
             key: "log",
             level: 1,
-            open: false,
             title: lt.title,
             count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
             attrs: { id: LOG_ANCHOR, "data-swarm-section": "log" },
@@ -4663,18 +4663,17 @@ window.__ModuleLoader__.load({
           const indexed = data.files.map((row, i) => ({ row, i }));
           const known = new Set(FILE_GROUPS.flatMap((g) => g.ids));
           const groups = [
-            ...FILE_GROUPS.map((g, gi) => ({ id: g.id, title: l === "zh" ? g.zh : g.en, open: gi === 0, items: indexed.filter((x) => g.ids.includes(x.row.id)) })),
-            { id: "other", title: t.otherFiles, open: false, items: indexed.filter((x) => !known.has(x.row.id)) }
+            ...FILE_GROUPS.map((g) => ({ id: g.id, title: l === "zh" ? g.zh : g.en, items: indexed.filter((x) => g.ids.includes(x.row.id)) })),
+            { id: "other", title: t.otherFiles, items: indexed.filter((x) => !known.has(x.row.id)) }
           ].filter((g) => g.items.length > 0);
           return kit.fold({
             key: "files",
             level: 1,
-            open: false,
             title: t.files,
             attrs: { id: FILES_ANCHOR, "data-swarm-section": "files" },
             children: [
               h("p", { key: "intro", style: S2.intro }, t.filesIntro),
-              ...groups.map((g) => kit.fold({ key: g.id, level: 2, open: g.open, title: g.title, attrs: { "data-file-group": g.id }, children: g.items.map((x) => fileRow(form, x.row, x.i, l, t)) }))
+              ...groups.map((g) => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { "data-file-group": g.id }, children: g.items.map((x) => fileRow(form, x.row, x.i, l, t)) }))
             ]
           });
         }
@@ -4693,12 +4692,13 @@ window.__ModuleLoader__.load({
           jump: "跳到：",
           switches: "开关与数值",
           changed: (n) => `已改 ${n} 项`,
+          unsaved: "未保存",
           overridden: "已改",
           reset: "恢复默认",
           invalidNumber: "请填非负整数",
           invalidJson: "JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值",
           more: "说明与建议",
-          form: { unavailable: "配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）", readOnly: "配置只读", saveFailed: "保存没有生效，请检查输入后再试", saving: "保存中…", save: "保存" }
+          form: { unavailable: "配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）", readOnly: "配置只读", saveFailed: "保存没有生效，请检查输入后再试", saving: "保存中…", save: "保存开关与数值" }
         },
         en: {
           nav: "Delegation (swarm)",
@@ -4707,12 +4707,13 @@ window.__ModuleLoader__.load({
           jump: "Jump to: ",
           switches: "Switches and numbers",
           changed: (n) => `${n} changed`,
+          unsaved: "Unsaved",
           overridden: "Changed",
           reset: "Reset",
           invalidNumber: "Enter a whole number ≥ 0",
           invalidJson: "Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values",
           more: "Details and advice",
-          form: { unavailable: "Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)", readOnly: "Read only", saveFailed: "The save did not land; check the values and try again", saving: "Saving…", save: "Save" }
+          form: { unavailable: "Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)", readOnly: "Read only", saveFailed: "The save did not land; check the values and try again", saving: "Saving…", save: "Save switches and numbers" }
         }
       };
       function pageLang() {
@@ -4757,6 +4758,7 @@ window.__ModuleLoader__.load({
         note: { fontSize: F.small, color: C.secondary, margin: ".35em 0 .5em", lineHeight: 1.6 },
         toc: { fontSize: F.small, color: C.secondary, margin: "0 0 .4em", lineHeight: 1.6 },
         count: { fontSize: F.tiny, color: C.secondary, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: "nowrap" },
+        pending: { fontSize: F.tiny, color: C.warn, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: "nowrap" },
         summary: { cursor: "pointer" },
         block3: { borderTop: RULE.l3, margin: ".8em 0 0", padding: ".55em 0 0" },
         facts: { display: "grid", gridTemplateColumns: "minmax(6em, max-content) 1fr", gap: ".2em .9em", margin: ".2em 0 .4em", fontSize: F.small, lineHeight: 1.5 },
@@ -4784,7 +4786,12 @@ window.__ModuleLoader__.load({
         `.${TREE_CLASS} li::before{content:'';position:absolute;left:.35em;top:0;bottom:0;border-left:1px solid ${C.border2}}`,
         `.${TREE_CLASS} li:last-child::before{bottom:auto;height:.8em}`,
         `.${TREE_CLASS} li::after{content:'';position:absolute;left:.35em;top:.8em;width:.65em;border-top:1px solid ${C.border2}}`,
-        `.${TREE_CLASS} [data-branch]{color:${C.fieldText};font-weight:600}`
+        `.${TREE_CLASS} [data-branch]{color:${C.fieldText};font-weight:600}`,
+        // The profile save is drawn like the Host form's save (SettingsForm.module.css .save): same colours, radius
+        // and box. Its 1px transparent border becomes 1px more padding, and its 13px the page's secondary size.
+        `.${SAVE_CLASS}{appearance:none;border:0;border-radius:var(--dsw-radius-md);padding:6px 15px;font:inherit;font-size:${F.small};line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`,
+        `.${SAVE_CLASS}:disabled{opacity:.4;cursor:default}`,
+        `.${SAVE_CLASS}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`
       ].join("");
       function optionLabel(f, option, l) {
         const name = OPTION_LABELS[f.path.join(".")]?.[option]?.[l === "zh" ? 0 : 1];
@@ -4809,7 +4816,6 @@ window.__ModuleLoader__.load({
         return f[l][1];
       }
       var SWITCHES_ANCHOR = "dsh-swarm-switches";
-      var OPEN_GROUPS = /* @__PURE__ */ new Set(["general"]);
       function createKit(h) {
         const heading = (level, children, props = {}, inline = false) => {
           const s = HEADING_LEVELS[level - 1];
@@ -4821,8 +4827,14 @@ window.__ModuleLoader__.load({
         const fold2 = { borderTop: RULE.l2, margin: ".8em 0 0", padding: ".55em 0 .3em" };
         const fold = (o) => h(
           "details",
-          { key: o.key, open: o.open ? true : void 0, "data-fold": o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
-          h("summary", { key: "summary", style: S.summary }, heading(o.level, o.title, {}, true), o.count ? h("span", { key: "count", style: S.count, "data-fold-count": "" }, o.count) : null),
+          { key: o.key, "data-fold": o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
+          h(
+            "summary",
+            { key: "summary", style: S.summary },
+            heading(o.level, o.title, {}, true),
+            o.count ? h("span", { key: "count", style: S.count, "data-fold-count": "" }, o.count) : null,
+            o.pending ? h("span", { key: "pending", style: S.pending, "data-fold-pending": "" }, o.pending) : null
+          ),
           ...o.children
         );
         return { heading, fold, styles: { block3: S.block3, block5: { margin: ".6em 0 0", padding: ".2em 0 0" }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } };
@@ -4947,7 +4959,6 @@ window.__ModuleLoader__.load({
           const node = kit.fold({
             key: g.id,
             level: 2,
-            open: OPEN_GROUPS.has(g.id),
             title: l === "zh" ? g.zh : g.en,
             count: changed > 0 ? t.changed(changed) : void 0,
             attrs: { "data-settings-group": g.id },
@@ -4974,17 +4985,29 @@ window.__ModuleLoader__.load({
           const disabled = !shell.writable || shell.saving;
           const groups = SETTING_GROUPS.map((g) => group(form, g, l, disabled, cap));
           const changed = groups.reduce((n, x) => n + x.changed, 0);
-          const body = [
+          const head = [
             h("style", { key: "tree-css" }, TREE_CSS),
             h("p", { key: "intro", style: S.intro }, t.intro),
-            profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [" · ", jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
-            kit.fold({ key: "switches", level: 1, open: true, title: t.switches, count: changed > 0 ? t.changed(changed) : void 0, attrs: { id: SWITCHES_ANCHOR, "data-swarm-fold": "switches" }, children: groups.map((x) => x.node) })
+            profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [" · ", jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null
           ];
-          const switches = h(P.SettingsForm, { key: "switches", labels: t.form, state: shell, onSave: () => {
-            void form.save();
-          }, onDiscard: () => form.discard() }, ...body);
-          if (!profiles) return switches;
-          return h("div", { "data-swarm-settings": "" }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l));
+          const switches = kit.fold({
+            key: "switches",
+            level: 1,
+            title: t.switches,
+            count: changed > 0 ? t.changed(changed) : void 0,
+            pending: shell.dirty ? t.unsaved : void 0,
+            attrs: { id: SWITCHES_ANCHOR, "data-swarm-fold": "switches" },
+            children: [h(P.SettingsForm, { key: "form", labels: t.form, state: shell, onSave: () => {
+              void form.save();
+            }, onDiscard: () => form.discard() }, ...groups.map((x) => x.node))]
+          });
+          return h(
+            "div",
+            { "data-swarm-settings": "" },
+            ...head,
+            switches,
+            ...profiles ? [sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l)] : []
+          );
         }
         return { SwarmSettingsPage };
       }

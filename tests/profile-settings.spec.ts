@@ -718,7 +718,8 @@ describe('profile form: reading, files, transport', () => {
 describe('settings page with profiles', () => {
   const h = React.createElement
   const P = {
-    SettingsForm: (p: { state: { available: boolean }; children: unknown }) => h('form', { 'data-available': String(p.state.available) }, p.children as never),
+    // Like the Host form: the controls, then its one save.
+    SettingsForm: (p: { state: { available: boolean }; labels: { save: string }; children: unknown }) => h('form', { 'data-available': String(p.state.available) }, p.children as never, h('button', { 'data-host-save': '' }, p.labels.save)),
     Switch: (p: { label: string; checked: boolean }) => h('button', { 'role': 'switch', 'aria-label': p.label, 'aria-checked': String(p.checked) }),
   }
   const { SwarmSettingsPage } = createSettingsPage(React as never, P)
@@ -802,13 +803,13 @@ describe('settings page with profiles', () => {
     profiles.edit('a', 'maxConcurrent', '2')
     const switches = leafForm()
     const idle = render(switches, profiles)
-    expect(idle).not.toMatch(/<button[^>]*disabled=""[^>]*>保存档案改动<\/button>/)
+    expect(idle).not.toMatch(/<button[^>]*disabled=""[^>]*>保存模型档案<\/button>/)
     await profiles.save()
     expect(render(switches, profiles)).toContain('保存被拒绝：profiles is overridden by a higher layer')
     switches.edit('panel.enabled', false)
     const blocked = render(switches, profiles)
-    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>保存档案改动<\/button>/)
-    expect(blocked).toContain('上面的开关有未保存的改动')
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>保存模型档案<\/button>/)
+    expect(blocked).toContain('「开关与数值」有未保存的改动，请先保存那一块。')
   })
 
   it('says so when the profile data cannot be read, and keeps the switches', async () => {
@@ -861,22 +862,43 @@ describe('settings page with profiles', () => {
     expect(html).toContain('data-profile-generated')
   })
 
-  it('starts folded except the switches block, the general group, the profile cards and the first file group', async () => {
+  it('starts with every fold closed', async () => {
     const { form: profiles } = await formOf()
     const html = render(leafForm(), profiles)
-    expect(isOpen(html, 'data-swarm-fold="switches"')).toBe(true)
+    expect(isOpen(html, 'data-swarm-fold="switches"')).toBe(false)
     expect(isOpen(html, 'data-swarm-section="profiles"')).toBe(false)
     expect(isOpen(html, 'data-swarm-section="files"')).toBe(false)
-    expect(isOpen(html, 'data-profile-cards=')).toBe(true)
+    expect(isOpen(html, 'data-profile-cards=')).toBe(false)
     expect(isOpen(html, 'data-source-legend-section=')).toBe(false)
-    expect(isOpen(html, 'data-file-group="state"')).toBe(true)
+    expect(isOpen(html, 'data-file-group="state"')).toBe(false)
     expect(isOpen(html, 'data-file-group="cache"')).toBe(false)
-    for (const g of SETTING_GROUPS) expect([g.id, isOpen(html, `data-settings-group="${g.id}"`)]).toEqual([g.id, g.id === 'general'])
-    expect(folds(html).filter(t => /\sopen(?=[\s=>])/.test(t))).toHaveLength(4)
+    for (const g of SETTING_GROUPS) expect([g.id, isOpen(html, `data-settings-group="${g.id}"`)]).toEqual([g.id, false])
+    expect(folds(html).filter(t => /\sopen(?=[\s=>])/.test(t))).toHaveLength(0)
     // The profile summary counts the hand-written values (the route and the coding score); the files one has no count.
     const summary = (marker: string): string => { const at = html.indexOf(marker); return html.slice(at, html.indexOf('</summary>', at)) }
     expect(summary('data-swarm-section="profiles"')).toContain('已改 2 项')
     expect(summary('data-swarm-section="files"')).not.toContain('已改')
+  })
+
+  it('keeps each save inside the block it saves, names that block, and marks a block with unsaved edits', async () => {
+    const { form: profiles } = await formOf()
+    const switches = leafForm()
+    const html = render(switches, profiles)
+    const at = (marker: string): number => html.indexOf(marker)
+    // The Host form, and so its save, sits inside the switches fold; the page head stays outside it.
+    expect(at('data-toc')).toBeLessThan(at('data-swarm-fold="switches"'))
+    expect(at('data-swarm-fold="switches"')).toBeLessThan(at('<form'))
+    expect(at('data-host-save')).toBeLessThan(at('data-swarm-section="profiles"'))
+    expect(html).toContain('>保存开关与数值</button>')
+    expect(html).toMatch(/<button[^>]*class="dsh-swarm-save"[^>]*>保存模型档案<\/button>/)
+    expect(html).not.toContain('data-fold-pending')
+    const summary = (page: string, marker: string): string => { const i = page.indexOf(marker); return page.slice(i, page.indexOf('</summary>', i)) }
+    switches.edit('panel.enabled', false)
+    const dirty = render(switches, profiles)
+    expect(summary(dirty, 'data-swarm-fold="switches"')).toContain('未保存')
+    expect(summary(dirty, 'data-swarm-section="profiles"')).not.toContain('未保存')
+    profiles.edit('a', 'strengths.coding', '3')
+    expect(summary(render(leafForm(), profiles), 'data-swarm-section="profiles"')).toContain('未保存')
   })
 
   it('the legend explains every source tag a card can show, in both languages, and says whether it can be edited', async () => {
