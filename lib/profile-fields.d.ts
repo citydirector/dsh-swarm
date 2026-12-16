@@ -8,10 +8,13 @@ import type { HitSource } from './usage.ts';
 /** Exact Host routes of the settings page (below the Host's authenticated `/api` channel). */
 export declare const SETTINGS_ROUTE = "/api/dsh-swarm/settings";
 export declare const SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
+/** Score boards a strength can come from; each is its own source on the page. Order as LEADERBOARD_ORDER. */
+export declare const BOARD_SOURCES: readonly ["livebench", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass"];
+export type BoardSourceId = typeof BOARD_SOURCES[number];
 /** Where an effective value came from, as the page names it. */
-export type SourceId = 'user' | 'user-global' | 'litellm' | 'livebench' | 'epoch' | 'leaderboard' | 'catalog' | 'whitelist' | 'measured-session' | 'measured-global' | 'derived' | 'default';
+export type SourceId = 'user' | 'user-global' | 'litellm' | BoardSourceId | 'leaderboard' | 'catalog' | 'whitelist' | 'measured-session' | 'measured-global' | 'derived' | 'default';
 export declare const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]>;
-/** The external row a field was filled from: source id (`litellm`, `livebench`, `epoch`) and the matched model name. */
+/** The external row a field was filled from: source id (`litellm` or a board in BOARD_SOURCES) and the matched model name. */
 export interface FieldOrigin {
     source: string;
     model: string;
@@ -99,7 +102,7 @@ export interface ProfileRow {
         family?: string;
     };
 }
-export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | 'livebench' | 'epoch' | 'versions';
+export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | BoardSourceId | 'versions';
 export interface FileRow {
     id: FileId;
     /** The path as the config has it (`$DSH_HOME/…`, `~/…`, relative); empty when the config names none. */

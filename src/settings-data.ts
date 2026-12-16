@@ -15,7 +15,7 @@ import type { PriceSchedule, PriceWindow } from './pricing.ts'
 import { priceOf } from './pricing.ts'
 import { withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
-import { PRICE_KEYS, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
+import { BOARD_SOURCES, PRICE_KEYS, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
 import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 
 /** How long a read waits for a profile load in progress before answering with the first view. */
@@ -77,8 +77,7 @@ export function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'l
   }
   rows.push(
     at('litellm', config.prices?.litellm?.cacheFile),
-    at('livebench', config.leaderboards?.livebench?.cacheFile),
-    at('epoch', config.leaderboards?.epoch?.cacheFile),
+    ...BOARD_SOURCES.map(id => at(id, (config.leaderboards as Record<string, { cacheFile?: string } | undefined> | undefined)?.[id]?.cacheFile)),
     at('versions', config.leaderboards?.versions?.cacheFile),
   )
   return rows
@@ -154,7 +153,7 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
     if (value === undefined && !written) return state(undefined, 'default', false)
     const origin = origins[originKey]
     const source = fieldSource({ written, provenance: loaded?.provenance[key], origin: origin?.source })
-    const external = source === 'litellm' || source === 'livebench' || source === 'epoch'
+    const external = source === 'litellm' || (BOARD_SOURCES as readonly string[]).includes(source)
     return state(value, source, written, { detail: external ? origin?.model : undefined })
   }
   const plain = (value: unknown, written: boolean): FieldState => state(value, written ? 'user' : 'default', written)

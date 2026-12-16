@@ -9,6 +9,8 @@
  * Kept apart from settings-fields.ts so the one-line hints and the long help can change independently.
  * Keys are `field.path.join('.')` and must cover SETTING_FIELDS exactly (checked in the tests).
  */
+import { BOARD_DOCS, boardHelp, boardOptionLabels } from './board-settings.ts'
+
 /** One line of the details tree: a leaf is a line of text; a branch is [heading, children]. */
 export type HelpNode = string | readonly [heading: string, children: readonly HelpNode[]]
 export interface FieldHelp { zh: readonly HelpNode[]; en: readonly HelpNode[] }
@@ -1345,7 +1347,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
     zh: [
       ['作用', [
         '厂商会在同一个 API 名下换版本而不改名，榜单按版本逐个收录、而且滞后。这一项查出被监测档案的 API 名现在对应哪个发布版本，据此决定榜单分数能不能套用。',
-        '只对配置文件里 leaderboards.versions.watch 列出的档案生效；没有启用 LiveBench 或 Epoch 时不查询。',
+        '只对配置文件里 leaderboards.versions.watch 列出的档案生效；leaderboards 下一个榜单都没启用时不查询。',
       ]],
       ['取值', [
         '开：联网查询；结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查。',
@@ -1377,7 +1379,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
     en: [
       ['What it does', [
         'Providers replace the model behind one API name without renaming it, and boards list releases one by one, later. This finds which dated release a watched profile\'s API name serves now and decides from that whether a board score may be applied.',
-        'Only profiles listed in leaderboards.versions.watch in the config file are covered; nothing is queried unless LiveBench or Epoch is enabled.',
+        'Only profiles listed in leaderboards.versions.watch in the config file are covered; nothing is queried unless at least one board under leaderboards is enabled.',
       ]],
       ['Values', [
         'On: uses the network; answers are cached in versions.json and resolved again after maxAgeDays (default 1).',
@@ -1603,6 +1605,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
     ],
   },
+  ...Object.assign({}, ...BOARD_DOCS.map(boardHelp)),
 }
 
 /** Display names for enum options: [Chinese (short), English]. Covers every option of every `enum` field. */
@@ -1620,4 +1623,5 @@ export const OPTION_LABELS: Record<string, Record<string, [zh: string, en: strin
   'leaderboards.livebench.match': { segment: ['允许片段匹配', 'Allow partial match'], exact: ['只认同名', 'Exact name only'] },
   'leaderboards.epoch.refresh': { manual: ['缺失或过期时拉', 'When missing or stale'], startup: ['每次启动都拉', 'Every start'] },
   'leaderboards.epoch.match': { segment: ['允许片段匹配', 'Allow partial match'], exact: ['只认同名', 'Exact name only'] },
+  ...Object.assign({}, ...BOARD_DOCS.map(boardOptionLabels)),
 }

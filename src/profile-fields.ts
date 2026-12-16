@@ -13,9 +13,14 @@ export const SETTINGS_SAVE_ROUTE = '/api/dsh-swarm/settings/save'
 
 // ── sources ─────────────────────────────────────────────────────────────────
 
+/** Score boards a strength can come from; each is its own source on the page. Order as LEADERBOARD_ORDER. */
+export const BOARD_SOURCES = ['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'] as const
+export type BoardSourceId = typeof BOARD_SOURCES[number]
+const isBoardSource = (s: string | undefined): s is BoardSourceId => (BOARD_SOURCES as readonly string[]).includes(s ?? '')
+
 /** Where an effective value came from, as the page names it. */
 export type SourceId =
-  | 'user' | 'user-global' | 'litellm' | 'livebench' | 'epoch' | 'leaderboard' | 'catalog' | 'whitelist'
+  | 'user' | 'user-global' | 'litellm' | BoardSourceId | 'leaderboard' | 'catalog' | 'whitelist'
   | 'measured-session' | 'measured-global' | 'derived' | 'default'
 
 export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
@@ -24,6 +29,10 @@ export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
   'litellm': ['LiteLLM 价格', 'LiteLLM prices'],
   'livebench': ['LiveBench', 'LiveBench'],
   'epoch': ['Epoch', 'Epoch'],
+  'terminalbench': ['Terminal-Bench', 'Terminal-Bench'],
+  'arcprize': ['ARC Prize', 'ARC Prize'],
+  'lechmazur': ['lechmazur 写作', 'lechmazur Writing'],
+  'opencompass': ['OpenCompass 司南', 'OpenCompass'],
   'leaderboard': ['榜单', 'Leaderboard'],
   'catalog': ['宿主目录', 'Host catalog'],
   'whitelist': ['宿主白名单', 'Host whitelist'],
@@ -33,7 +42,7 @@ export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
   'default': ['默认值', 'Default'],
 }
 
-/** The external row a field was filled from: source id (`litellm`, `livebench`, `epoch`) and the matched model name. */
+/** The external row a field was filled from: source id (`litellm` or a board in BOARD_SOURCES) and the matched model name. */
 export interface FieldOrigin { source: string; model: string }
 
 /**
@@ -48,7 +57,7 @@ export function fieldSource(input: { written: boolean; provenance?: Provenance |
     case 'derived': return 'derived'
     case 'catalog': return 'catalog'
     case 'online': return 'litellm'
-    case 'leaderboard': return input.origin === 'epoch' ? 'epoch' : input.origin === 'livebench' ? 'livebench' : 'leaderboard'
+    case 'leaderboard': return isBoardSource(input.origin) ? input.origin : 'leaderboard'
     default: return 'default'
   }
 }
@@ -127,7 +136,7 @@ export interface ProfileRow {
   watch?: { modelsDev?: string; family?: string }
 }
 
-export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | 'livebench' | 'epoch' | 'versions'
+export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | BoardSourceId | 'versions'
 
 export interface FileRow {
   id: FileId

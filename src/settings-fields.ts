@@ -7,6 +7,8 @@
  * are not edited on the page: they stay in the profile patch, where
  * examples/ shows their shape.
  */
+import { BOARD_DOCS, boardFields, boardValueHints } from './board-settings.ts'
+
 export type SettingKind = 'boolean' | 'enum' | 'number' | 'json'
 
 export interface SettingField {
@@ -705,6 +707,7 @@ export const SETTING_GROUPS: SettingGroup[] = [
           "segment or exact, as for LiveBench; undated names never match dated rows."
         ]
       },
+      ...BOARD_DOCS.flatMap(boardFields),
       {
         path: [
           "leaderboards",
@@ -1182,7 +1185,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "隐藏 swarm 标签页；/swarm-status 不受影响。",
       "Tab hidden; /swarm-status still works."
     ]
-  }
+  },
+  ...Object.assign({}, ...BOARD_DOCS.map(boardValueHints)),
 }
 
 /** Numeric fields bounded by DSH's own subagent capacity (`subagent.maxActiveSubagents`). */

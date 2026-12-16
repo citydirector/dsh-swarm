@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 import { Config, effectivePolicy } from '../src/config.ts'
 import { SETTING_FIELDS } from '../src/settings-fields.ts'
-import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, formatPercent, hitSource, parseField } from '../src/profile-fields.ts'
+import { BOARD_SOURCES, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, formatPercent, hitSource, parseField } from '../src/profile-fields.ts'
 import type { ProfileOp, ProfileRow, ProfileSettingsData } from '../src/profile-fields.ts'
 import { fileRows, priceInputOf, profileRows, realPath, saveProfileOps, settingsData } from '../src/settings-data.ts'
 import { normalizeProfiles, profilesFromRoutes, withCacheHit } from '../src/profiles.ts'
@@ -48,9 +48,15 @@ describe('source of a value', () => {
     expect(fieldSource({ written: false })).toBe('default')
   })
 
-  it('tells the two boards apart, and does not guess when the board is not recorded', () => {
+  it('tells every board apart, and does not guess when the board is not recorded or unknown', () => {
     expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'epoch' })).toBe('epoch')
     expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'livebench' })).toBe('livebench')
+    for (const id of ['terminalbench', 'arcprize', 'lechmazur', 'opencompass'] as const) {
+      expect([id, fieldSource({ written: false, provenance: 'leaderboard', origin: id })]).toEqual([id, id])
+    }
+    // An origin that is not a known board (e.g. a typo or a removed adapter) is not shown as one.
+    expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'litellm' })).toBe('leaderboard')
+    expect(fieldSource({ written: false, provenance: 'leaderboard', origin: 'arc' })).toBe('leaderboard')
     expect(fieldSource({ written: false, provenance: 'leaderboard' })).toBe('leaderboard')
     // The origin only qualifies a leaderboard value: an online price next to a board record stays LiteLLM.
     expect(fieldSource({ written: false, provenance: 'online', origin: 'epoch' })).toBe('litellm')
@@ -67,7 +73,7 @@ describe('source of a value', () => {
     expect(hitSource('session')).toBe('measured-session')
     expect(hitSource('global')).toBe('measured-global')
     expect(hitSource('default')).toBe('default')
-    for (const id of ['user', 'litellm', 'epoch', 'livebench', 'catalog', 'measured-session', 'measured-global', 'default'] as const) {
+    for (const id of ['user', 'litellm', ...BOARD_SOURCES, 'catalog', 'measured-session', 'measured-global', 'default'] as const) {
       expect([id, Boolean(SOURCE_LABELS[id][0]), Boolean(SOURCE_LABELS[id][1])]).toEqual([id, true, true])
     }
     expect(new Set(Object.values(SOURCE_LABELS).map(l => l[0])).size).toBe(Object.keys(SOURCE_LABELS).length)
@@ -236,7 +242,7 @@ describe('file locations', () => {
   it('shows $DSH_HOME paths expanded, with whether each file exists', () => {
     const patch = join(home, 'profiles', 'p', 'cordis.patch.yml')
     const rows = fileRows(defaults(), { patch, exists: p => p.endsWith('usage.json'), cwds: [join(home, 'ws1'), join(home, 'ws1'), join(home, 'ws2')] })
-    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'livebench', 'epoch', 'versions'])
+    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
     const by = (id: string) => rows.filter(r => r.id === id)
     expect(by('home')[0]).toMatchObject({ configured: '$DSH_HOME', path: resolve(home) })
     expect(by('patch')[0]).toMatchObject({ path: resolve(patch), exists: false })
@@ -244,6 +250,7 @@ describe('file locations', () => {
     expect(by('litellm')[0]).toEqual({ id: 'litellm', configured: '$DSH_HOME/.dsh-swarm/cache/litellm-prices.json', path: resolve(home, '.dsh-swarm', 'cache', 'litellm-prices.json'), exists: false })
     expect(by('livebench')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'livebench.json'))
     expect(by('epoch')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'epoch.json'))
+    for (const id of ['terminalbench', 'arcprize', 'lechmazur', 'opencompass']) expect([id, by(id)[0]!.path]).toEqual([id, resolve(home, '.dsh-swarm', 'cache', `${id}.json`)])
     expect(by('versions')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'versions.json'))
     // A relative ledger is one file per session directory; a directory seen twice is listed once.
     expect(by('ledger').map(r => r.path)).toEqual([resolve(home, 'ws1', '.dsh-swarm', 'dispatch.jsonl'), resolve(home, 'ws2', '.dsh-swarm', 'dispatch.jsonl')])

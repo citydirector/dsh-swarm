@@ -41,9 +41,9 @@ function fakeScope(user: Record<string, unknown>, opts: { accept?: boolean } = {
 }
 
 describe('settings field table', () => {
-  it('covers 20 switches and 13 choices, and every default equals Config\'s', () => {
-    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(20)
-    expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(13)
+  it('covers 24 switches and 21 choices, and every default equals Config\'s', () => {
+    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(24)
+    expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(21)
     const cfg = resolved()
     for (const f of SETTING_FIELDS) expect([f.path.join('.'), getPath(cfg, f.path)]).toEqual([f.path.join('.'), f.default])
     for (const f of SETTING_FIELDS.filter(x => x.kind === 'enum')) expect(f.options).toContain(f.default)
@@ -166,7 +166,9 @@ describe('settings page', () => {
     let html = ''
     try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
     expect(html.match(/data-setting-help=/g)).toHaveLength(SETTING_FIELDS.length)
-    expect(html).not.toMatch(/<details[^>]*open/)
+    // The open attribute, not the letters: a field key such as leaderboards.opencompass contains "open".
+    expect(html).not.toMatch(/<details[^>]*\sopen(?=[\s=>])/)
+    expect('<details data-key="x" open>').toMatch(/<details[^>]*\sopen(?=[\s=>])/)
     expect(html).toContain('<summary')
     expect(html).toContain('说明与建议')
     const guard = SETTING_FIELDS.find(f => f.path.join('.') === 'nativeSubagent')!
