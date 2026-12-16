@@ -18,12 +18,14 @@ export interface ScoresInput {
   /** Per profile, the external row each field came from (Swarm.boardOrigins). */
   origins: Readonly<Record<string, Record<string, FieldOrigin>>>
   warnings: readonly string[]
+  /**
+   * The warnings that ask for a look (a failed or skipped source, a missing cache or version, an ignored entry),
+   * as marked where they are produced (Swarm.attention). Absent = none is marked.
+   */
+  attention?: ReadonlySet<string>
   /** Output language (config.language); defaults to zh. */
   language?: Lang
 }
-
-/** A load note that asks for a look: a failed or skipped source, a missing cache or version, an ignored entry. */
-const ATTENTION = /失败|未启用|没有本地缓存|还没有|不套用|无法|过期|不存在|已忽略|未核实|没有采用|不可用/
 
 const num = (n: number): string => String(Math.round(n * 1000) / 1000)
 const pair = (x: { input: number; output: number }, lang: Lang): string => tr(lang)(`输入 ${num(x.input)} / 输出 ${num(x.output)}`, `input ${num(x.input)} / output ${num(x.output)}`)
@@ -80,8 +82,9 @@ export function formatScores(input: ScoresInput): string {
     lines.push(...profileBlock(p, input.folded?.find(f => f.id === p.id), input.origins[p.id] ?? {}, lang), '')
   }
   const notes = [...new Set(input.warnings.map(w => w.trim()).filter(Boolean))]
-  const attention = notes.filter(w => ATTENTION.test(w))
-  const record = notes.filter(w => !ATTENTION.test(w))
+  const marked = new Set([...input.attention ?? []].map(w => w.trim()))
+  const attention = notes.filter(w => marked.has(w))
+  const record = notes.filter(w => !marked.has(w))
   if (attention.length) lines.push(t(`## 需要注意（${attention.length} 条）`, `## Needs attention (${attention.length})`), '', ...attention.map(w => `- ${w}`), '')
   if (record.length) lines.push(t(`## 加载记录（${record.length} 条）`, `## Load record (${record.length})`), '', ...record.map(w => `- ${w}`), '')
   return lines.join('\n').trimEnd()

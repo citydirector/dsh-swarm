@@ -6,6 +6,7 @@
  */
 import type { Candidate, Difficulty, Profile, Route, SelectionPolicy, TaskType, Tier, TierSpec } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
+import type { Lang } from './i18n.ts';
 export interface SelectRequest {
     taskType: string;
     difficulty: Difficulty;
@@ -56,6 +57,8 @@ export interface SelectContext {
     exclude?: ReadonlySet<string>;
     /** Effort rules; absent = effort-unaware selection (no effort passed). */
     effort?: EffortContext;
+    /** Language of the notes and rejection reasons; default zh. */
+    language?: Lang;
 }
 export type Decision = {
     kind: 'start';

@@ -12,6 +12,8 @@
 import type { Difficulty, Profile, Tier } from './types.ts'
 import { TIERS, tierIndex } from './types.ts'
 import { effectiveInput } from './price-tier.ts'
+import type { Lang } from './i18n.ts'
+import { tr } from './i18n.ts'
 
 export const EFFORT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = typeof EFFORT_LEVELS[number]
@@ -133,14 +135,15 @@ export interface MappedEffort {
  * requested. `maxRank` caps the result (ceilings); when nothing fits under the
  * cap, the lowest supported id is used and flagged.
  */
-export function mapEffort(profile: Pick<Profile, 'id' | 'efforts' | 'pinnedEffort'>, requested: string, opts: { tieBreak: 'down' | 'up'; maxRank?: number }): MappedEffort {
+export function mapEffort(profile: Pick<Profile, 'id' | 'efforts' | 'pinnedEffort'>, requested: string, opts: { tieBreak: 'down' | 'up'; maxRank?: number; language?: Lang }): MappedEffort {
+  const L = tr(opts.language ?? 'zh')
   if (profile.pinnedEffort) {
     const exact = profile.pinnedEffort === requested
-    return { id: profile.pinnedEffort, rank: rankOf(profile, profile.pinnedEffort), exact, ...exact ? {} : { note: `${profile.id} 固定思考强度 ${profile.pinnedEffort}（route.reasoningEffort），没有用 ${requested}。` } }
+    return { id: profile.pinnedEffort, rank: rankOf(profile, profile.pinnedEffort), exact, ...exact ? {} : { note: L(`${profile.id} 固定思考强度 ${profile.pinnedEffort}（route.reasoningEffort），没有用 ${requested}。`, `${profile.id} pins reasoning effort ${profile.pinnedEffort} (route.reasoningEffort); ${requested} was not used.`) } }
   }
   const efforts = profile.efforts
-  if (!efforts) return { exact: false, note: `${profile.id} 没有声明支持的思考强度，未传 effort，用模型默认。` }
-  if (efforts.length === 0) return { exact: false, note: `${profile.id} 的模型不支持选择思考强度，未传 effort。` }
+  if (!efforts) return { exact: false, note: L(`${profile.id} 没有声明支持的思考强度，未传 effort，用模型默认。`, `${profile.id} declares no supported reasoning efforts; no effort was passed, so the model default applies.`) }
+  if (efforts.length === 0) return { exact: false, note: L(`${profile.id} 的模型不支持选择思考强度，未传 effort。`, `The model of ${profile.id} does not support choosing a reasoning effort; no effort was passed.`) }
   const ranks = profileEffortRanks(efforts)
   if (efforts.includes(requested) && (opts.maxRank === undefined || ranks[efforts.indexOf(requested)]! <= opts.maxRank)) {
     return { id: requested, rank: ranks[efforts.indexOf(requested)]!, exact: true }
@@ -153,8 +156,8 @@ export function mapEffort(profile: Pick<Profile, 'id' | 'efforts' | 'pinnedEffor
   const usable = capped.length > 0 ? capped : [pool.reduce((a, b) => (b.rank < a.rank ? b : a))]
   usable.sort((a, b) => Math.abs(a.rank - target) - Math.abs(b.rank - target) || (opts.tieBreak === 'down' ? a.rank - b.rank : b.rank - a.rank))
   const pick = usable[0]!
-  const why = capped.length === 0 ? `（低于上限的强度都不支持，只能用最低档）` : ''
-  return { id: pick.id, rank: pick.rank, exact: false, note: `${profile.id} 不支持 ${requested}，就近映射到 ${pick.id}${why}。支持：${efforts.join('/')}。` }
+  const why = capped.length === 0 ? L(`（低于上限的强度都不支持，只能用最低档）`, ` (no effort below the ceiling is supported; using the lowest one)`) : ''
+  return { id: pick.id, rank: pick.rank, exact: false, note: L(`${profile.id} 不支持 ${requested}，就近映射到 ${pick.id}${why}。支持：${efforts.join('/')}。`, `${profile.id} does not support ${requested}; mapped to the nearest, ${pick.id}${why}. Supported: ${efforts.join('/')}.`) }
 }
 
 /** Highest supported id strictly below `belowRank` (never `off` unless it is the only one). */

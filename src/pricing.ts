@@ -15,6 +15,14 @@ import type { Price, Profile, SelectionPolicy, Tier } from './types.ts'
 import { costFromPrice, tierFromPrice } from './price-tier.ts'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './leaderboard/types.ts'
 import { matchProfiles } from './leaderboard/calibrate.ts'
+import type { Lang } from './i18n.ts'
+import { tr } from './i18n.ts'
+
+/** Default names the plugin gives to price periods; a label the user wrote is never replaced. */
+export function defaultPriceLabels(language: Lang = 'zh'): { flat: string; regular: string; peak: string; offPeak: string; period: (n: number) => string } {
+  const L = tr(language)
+  return { flat: L('固定', 'Flat'), regular: L('常规', 'Regular'), peak: L('高峰', 'Peak'), offPeak: L('低谷', 'Off-peak'), period: n => L(`时段${n}`, `Period ${n}`) }
+}
 
 /** One recurring window. Days are ISO weekdays (1 = Monday) in `dayTimezone ?? timezone`; omitted = every day. */
 export interface PriceWindow {
@@ -78,11 +86,12 @@ export function zoned(at: number, tz = 'UTC'): { day: number; minute: number } {
   return { day, minute: hour * 60 + minute }
 }
 
-export function parseClock(s: string): number {
+export function parseClock(s: string, language: Lang = 'zh'): number {
+  const L = tr(language)
   const m = /^(\d{1,2}):(\d{2})$/.exec(s.trim())
-  if (!m) throw new Error(`时间格式应为 HH:MM：${s}`)
+  if (!m) throw new Error(L(`时间格式应为 HH:MM：${s}`, `Time must be HH:MM: ${s}`))
   const v = Number(m[1]) * 60 + Number(m[2])
-  if (v > 24 * 60 || Number(m[2]) > 59) throw new Error(`时间超出范围：${s}`)
+  if (v > 24 * 60 || Number(m[2]) > 59) throw new Error(L(`时间超出范围：${s}`, `Time out of range: ${s}`))
   return v
 }
 
@@ -151,26 +160,27 @@ export function priceOf(p: { input: number; output: number; cacheRead?: number; 
   return { input: p.input, output: p.output, ...typeof p.cacheRead === 'number' ? { cacheRead: p.cacheRead } : {}, ...typeof p.cacheWrite === 'number' ? { cacheWrite: p.cacheWrite } : {} }
 }
 
-export function normalizeDays(days: ReadonlyArray<number | string> | undefined): number[] | undefined {
+export function normalizeDays(days: ReadonlyArray<number | string> | undefined, language: Lang = 'zh'): number[] | undefined {
   if (!days?.length) return undefined
   const out = days.map(d => typeof d === 'number' ? d : WEEKDAYS[String(d).slice(0, 3).toLowerCase()] ?? Number(d))
-  if (out.some(d => !Number.isInteger(d) || d < 1 || d > 7)) throw new Error(`星期应为 1–7 或 mon…sun：${days.join(',')}`)
+  if (out.some(d => !Number.isInteger(d) || d < 1 || d > 7)) throw new Error(tr(language)(`星期应为 1–7 或 mon…sun：${days.join(',')}`, `Weekday must be 1–7 or mon…sun: ${days.join(',')}`))
   return out
 }
 
 /** Schedule from a user `price` (fixed when it has no periods). Throws on malformed windows. */
-export function scheduleFromInput(price: PriceInput): PriceSchedule {
+export function scheduleFromInput(price: PriceInput, language: Lang = 'zh'): PriceSchedule {
+  const names = defaultPriceLabels(language)
   const periods = (price.periods ?? []).map((p, i) => ({
-    label: p.label ?? `时段${i + 1}`,
+    label: p.label ?? names.period(i + 1),
     price: priceOf(p),
     windows: p.windows.map((w) => {
-      parseClock(w.from); parseClock(w.to)
-      if (w.timezone && !validZone(w.timezone)) throw new Error(`不认识的时区：${w.timezone}`)
-      const days = normalizeDays(w.days)
+      parseClock(w.from, language); parseClock(w.to, language)
+      if (w.timezone && !validZone(w.timezone)) throw new Error(tr(language)(`不认识的时区：${w.timezone}`, `Unknown time zone: ${w.timezone}`))
+      const days = normalizeDays(w.days, language)
       return { from: w.from, to: w.to, ...days ? { days } : {}, ...w.timezone ? { timezone: w.timezone } : {} }
     }),
   })).filter(p => p.windows.length > 0)
-  return { base: priceOf(price), baseLabel: price.label ?? (periods.length ? '常规' : '固定'), periods, source: 'user' }
+  return { base: priceOf(price), baseLabel: price.label ?? (periods.length ? names.regular : names.flat), periods, source: 'user' }
 }
 
 // ── applying the clock to profiles ──────────────────────────────────────
@@ -265,7 +275,8 @@ function cachePrices(e: { cache_read_input_token_cost?: number; cache_creation_i
  * A row whose windows cannot be read is dropped (and listed in `skipped`):
  * keeping it would price it at the peak rate all week without saying why.
  */
-export function rowsFromLiteLlm(table: Record<string, unknown>): { rows: BoardRow[]; skipped: string[] } {
+export function rowsFromLiteLlm(table: Record<string, unknown>, language: Lang = 'zh'): { rows: BoardRow[]; skipped: string[] } {
+  const L = tr(language)
   const rows: BoardRow[] = []
   const skipped: string[] = []
   for (const [model, raw] of Object.entries(table)) {
@@ -283,24 +294,24 @@ export function rowsFromLiteLlm(table: Record<string, unknown>): { rows: BoardRo
       ...w.weekday_timezone === undefined && op?.weekday_timezone !== undefined ? { weekday_timezone: op.weekday_timezone } : {},
     })
     const source: LiteLlmWindow[] = op?.windows?.length ? op.windows.map(inherit) : op?.hours_utc !== undefined ? [inherit({ hours_utc: op.hours_utc })] : []
-    if (op && !source.length) { skipped.push(`${model}: off_peak_pricing 没有时间窗`); continue }
+    if (op && !source.length) { skipped.push(`${model}: ${L('off_peak_pricing 没有时间窗', 'off_peak_pricing has no time window')}`); continue }
     if (source.length) {
       try {
         const windows: PriceWindow[] = []
         for (const w of source) {
           const hours = Array.isArray(w.hours_utc) ? w.hours_utc : [w.hours_utc ?? '00:00-00:00']
-          const days = normalizeDays(w.weekdays)
-          if (w.weekday_timezone && !validZone(w.weekday_timezone)) throw new Error(`不认识的时区：${w.weekday_timezone}`)
+          const days = normalizeDays(w.weekdays, language)
+          if (w.weekday_timezone && !validZone(w.weekday_timezone)) throw new Error(L(`不认识的时区：${w.weekday_timezone}`, `Unknown time zone: ${w.weekday_timezone}`))
           for (const h of hours) {
             const [from, to] = h.split('-').map(s => s.trim())
-            if (!from || !to) throw new Error(`hours_utc 格式不对：${h}`)
-            parseClock(from); parseClock(to)
+            if (!from || !to) throw new Error(L(`hours_utc 格式不对：${h}`, `Malformed hours_utc: ${h}`))
+            parseClock(from, language); parseClock(to, language)
             const end = to === '00:00' && from !== '00:00' ? '24:00' : to
             windows.push({ from, to: end, ...days ? { days } : {}, timezone: 'UTC', ...w.weekday_timezone && w.weekday_timezone !== 'UTC' ? { dayTimezone: w.weekday_timezone } : {} })
           }
         }
-        if (!windows.length) throw new Error('没有可用的时间窗')
-        periods = [{ label: '低谷', price: { input: perMillion(op!.input_cost_per_token ?? e.input_cost_per_token), output: perMillion(op!.output_cost_per_token ?? e.output_cost_per_token), ...cachePrices(op) }, windows }]
+        if (!windows.length) throw new Error(L('没有可用的时间窗', 'No usable time window'))
+        periods = [{ label: defaultPriceLabels(language).offPeak, price: { input: perMillion(op!.input_cost_per_token ?? e.input_cost_per_token), output: perMillion(op!.output_cost_per_token ?? e.output_cost_per_token), ...cachePrices(op) }, windows }]
       } catch (error) {
         skipped.push(`${model}: ${(error as Error).message}`)
         continue
@@ -321,12 +332,13 @@ async function getText(ctx: AdapterContext, url: string): Promise<string> {
 export const liteLlmAdapter: LeaderboardAdapter = {
   id: 'litellm-prices',
   title: 'LiteLLM 价格表',
+  titleEn: 'LiteLLM price table',
   homepage: 'https://github.com/BerriAI/litellm',
   license: LITELLM_LICENSE,
   implemented: true,
   async fetchSnapshot(ctx, options) {
     const url = typeof options.url === 'string' && options.url ? options.url : LITELLM_URL
-    const { rows, skipped } = rowsFromLiteLlm(JSON.parse(await getText(ctx, url)) as Record<string, unknown>)
+    const { rows, skipped } = rowsFromLiteLlm(JSON.parse(await getText(ctx, url)) as Record<string, unknown>, ctx.language)
     const fetchedAt = new Date().toISOString()
     return { source: 'litellm', release: fetchedAt.slice(0, 10), fetchedAt, urls: [url], license: LITELLM_LICENSE, rows, mapping: {}, ...skipped.length ? { skipped } : {} } satisfies BoardSnapshot
   },
@@ -343,15 +355,18 @@ export interface OnlinePriceReport { applied: Array<{ profile: string; model: st
  * Sets the base price only: call `applyClock` afterwards to get the price of
  * the moment (and derived cost / tier).
  */
-export function applyOnlinePrices(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { segment: boolean; label?: string }): OnlinePriceReport {
+export function applyOnlinePrices(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: { segment: boolean; label?: string; language?: Lang; attention?: Set<string> }): OnlinePriceReport {
+  const names = defaultPriceLabels(opts.language)
+  // A cached snapshot may carry the default off-peak name of either language; show the current one.
+  const periodLabel = (label: string): string => label === defaultPriceLabels('zh').offPeak || label === defaultPriceLabels('en').offPeak ? names.offPeak : label
   const source = opts.label ?? `${snapshot.source} ${snapshot.release}`
   const targets = profiles.filter(p => p.provenance.price !== 'user')
-  const { matches, how, warnings } = matchProfiles(targets, snapshot.rows.filter(r => r.price), aliases, source, { segment: opts.segment, equivalent: samePrice, versionGuard: false })
+  const { matches, how, warnings } = matchProfiles(targets, snapshot.rows.filter(r => r.price), aliases, source, { segment: opts.segment, equivalent: samePrice, versionGuard: false, ...opts.language ? { language: opts.language } : {}, ...opts.attention ? { attention: opts.attention } : {} })
   const applied: OnlinePriceReport['applied'] = []
   for (const p of targets) {
     const row = matches.get(p.id)
     if (!row?.price) continue
-    p.schedule = { base: { ...row.price }, baseLabel: row.periods?.length ? '高峰' : '固定', periods: (row.periods ?? []).map(x => ({ ...x, windows: x.windows.map(w => ({ ...w })) })), source: 'online', origin: row.source ? `${row.model}（${row.source}）` : row.model }
+    p.schedule = { base: { ...row.price }, baseLabel: row.periods?.length ? names.peak : names.flat, periods: (row.periods ?? []).map(x => ({ ...x, label: periodLabel(x.label), windows: x.windows.map(w => ({ ...w })) })), source: 'online', origin: row.source ? tr(opts.language ?? 'zh')(`${row.model}（${row.source}）`, `${row.model} (${row.source})`) : row.model }
     p.price = { ...row.price }
     p.provenance.price = 'online'
     p.priceDriven = { tier: p.provenance.tier === 'default' || p.priceDriven?.tier === true, cost: p.provenance.cost === 'default' || p.priceDriven?.cost === true }

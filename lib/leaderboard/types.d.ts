@@ -4,6 +4,7 @@
  * overwrite a value the user wrote.
  */
 import type { Price } from '../types.ts';
+import type { Lang } from '../i18n.ts';
 /** One model row as the board publishes it, scores 0–100 by board category. */
 export interface BoardRow {
     model: string;
@@ -42,6 +43,8 @@ export interface AdapterContext {
     fetch: FetchLike;
     timeoutMs: number;
     signal?: AbortSignal;
+    /** Language of text the adapter itself writes (default period names, skipped reasons). */
+    language?: Lang;
 }
 /**
  * Extension point. Implement `fetchSnapshot` for a new board and register it
@@ -50,6 +53,8 @@ export interface AdapterContext {
 export interface LeaderboardAdapter {
     readonly id: string;
     readonly title: string;
+    /** English title for warnings; falls back to `title`. */
+    readonly titleEn?: string;
     readonly homepage: string;
     readonly license: string;
     /** Whether the adapter is implemented; stubs report false and throw. */

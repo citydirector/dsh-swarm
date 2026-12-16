@@ -1,3 +1,4 @@
+import type { Lang } from './i18n.ts';
 export interface GitResult {
     code: number;
     stdout: string;
@@ -16,7 +17,7 @@ export interface WorktreeEntry {
     createdAt: number;
     merged?: boolean;
 }
-export declare function repoRootOf(cwd: string, git?: GitRunner): Promise<string>;
+export declare function repoRootOf(cwd: string, git?: GitRunner, language?: Lang): Promise<string>;
 export declare function createWorktree(opts: {
     cwd: string;
     root: string;
@@ -25,6 +26,7 @@ export declare function createWorktree(opts: {
     run: string;
     name: string;
     git?: GitRunner;
+    language?: Lang;
 }): Promise<WorktreeEntry>;
 export interface ConflictFile {
     path: string;
@@ -58,4 +60,5 @@ export declare function mergeSerial(entries: WorktreeEntry[], opts: {
     commitDirty: boolean;
     cleanup: boolean;
     git?: GitRunner;
+    language?: Lang;
 }): Promise<MergeOutcome>;

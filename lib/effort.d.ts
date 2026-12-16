@@ -10,6 +10,7 @@
  * outside the scale are ranked by their position in the profile's list.
  */
 import type { Difficulty, Profile, Tier } from './types.ts';
+import type { Lang } from './i18n.ts';
 export declare const EFFORT_LEVELS: readonly ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export type EffortLevel = typeof EFFORT_LEVELS[number];
 export declare const isEffortLevel: (id: string) => id is EffortLevel;
@@ -79,6 +80,7 @@ export interface MappedEffort {
 export declare function mapEffort(profile: Pick<Profile, 'id' | 'efforts' | 'pinnedEffort'>, requested: string, opts: {
     tieBreak: 'down' | 'up';
     maxRank?: number;
+    language?: Lang;
 }): MappedEffort;
 /** Highest supported id strictly below `belowRank` (never `off` unless it is the only one). */
 export declare function lowerEffort(profile: Pick<Profile, 'efforts' | 'pinnedEffort'>, belowRank: number): {

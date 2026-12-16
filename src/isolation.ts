@@ -6,6 +6,8 @@
 import { execFile } from 'node:child_process'
 import { readFile, appendFile, mkdir } from 'node:fs/promises'
 import { join, resolve, isAbsolute } from 'node:path'
+import type { Lang } from './i18n.ts'
+import { tr } from './i18n.ts'
 
 export interface GitResult { code: number; stdout: string; stderr: string }
 
@@ -37,9 +39,9 @@ export interface WorktreeEntry {
   merged?: boolean
 }
 
-export async function repoRootOf(cwd: string, git: GitRunner = runGit): Promise<string> {
+export async function repoRootOf(cwd: string, git: GitRunner = runGit, language: Lang = 'zh'): Promise<string> {
   const r = await git(cwd, ['rev-parse', '--show-toplevel'])
-  if (r.code !== 0) throw new Error(`不是 git 仓库：${cwd}（${r.stderr.trim()}）`)
+  if (r.code !== 0) throw new Error(tr(language)(`不是 git 仓库：${cwd}（${r.stderr.trim()}）`, `Not a git repository: ${cwd} (${r.stderr.trim()})`))
   return resolve(r.stdout.trim())
 }
 
@@ -55,16 +57,16 @@ async function ensureExcluded(repo: string, rel: string, git: GitRunner): Promis
 }
 
 export async function createWorktree(opts: {
-  cwd: string; root: string; branchPrefix: string; base: string; run: string; name: string; git?: GitRunner
+  cwd: string; root: string; branchPrefix: string; base: string; run: string; name: string; git?: GitRunner; language?: Lang
 }): Promise<WorktreeEntry> {
   const git = opts.git ?? runGit
-  const repo = await repoRootOf(opts.cwd, git)
+  const repo = await repoRootOf(opts.cwd, git, opts.language)
   return withRepoLock(repo, async () => {
     await ensureExcluded(repo, opts.root, git)
     const branch = `${opts.branchPrefix}${opts.run}/${opts.name}`
     const path = resolve(repo, opts.root, opts.run, opts.name)
     const r = await git(repo, ['worktree', 'add', '-b', branch, path, opts.base])
-    if (r.code !== 0) throw new Error(`git worktree add 失败：${r.stderr.trim()}`)
+    if (r.code !== 0) throw new Error(tr(opts.language ?? 'zh')(`git worktree add 失败：${r.stderr.trim()}`, `git worktree add failed: ${r.stderr.trim()}`))
     return { name: opts.name, branch, path, repo, base: opts.base, createdAt: Date.now() }
   })
 }
@@ -89,7 +91,8 @@ async function countHunks(repo: string, path: string): Promise<number> {
  * A conflicting branch is aborted and reported with its files; later branches
  * still get their turn. The main checkout must be clean.
  */
-export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty: boolean; cleanup: boolean; git?: GitRunner }): Promise<MergeOutcome> {
+export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty: boolean; cleanup: boolean; git?: GitRunner; language?: Lang }): Promise<MergeOutcome> {
+  const L = tr(opts.language ?? 'zh')
   const git = opts.git ?? runGit
   const out: MergeOutcome = { merged: [], conflicts: [], skipped: [] }
   if (entries.length === 0) return out
@@ -97,19 +100,19 @@ export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty:
   return withRepoLock(repo, async () => {
     const status = await git(repo, ['status', '--porcelain', '--untracked-files=no'])
     if (status.code !== 0) return { ...out, error: status.stderr.trim() }
-    if (status.stdout.trim() !== '') return { ...out, error: `主工作区有未提交的改动，先提交或暂存：\n${status.stdout.trim()}` }
+    if (status.stdout.trim() !== '') return { ...out, error: L(`主工作区有未提交的改动，先提交或暂存：\n${status.stdout.trim()}`, `The main checkout has uncommitted changes; commit or stash them first:\n${status.stdout.trim()}`) }
     for (const e of entries) {
-      if (e.merged) { out.skipped.push({ name: e.name, branch: e.branch, why: '已合并' }); continue }
+      if (e.merged) { out.skipped.push({ name: e.name, branch: e.branch, why: L('已合并', 'already merged') }); continue }
       if (opts.commitDirty) {
         const dirty = await git(e.path, ['status', '--porcelain'])
         if (dirty.code === 0 && dirty.stdout.trim() !== '') {
           await git(e.path, ['add', '-A'])
           const c = await git(e.path, ['-c', 'user.name=dsh-swarm', '-c', 'user.email=dsh-swarm@localhost', 'commit', '-m', `swarm: ${e.name} (uncommitted worker changes)`])
-          if (c.code !== 0) { out.skipped.push({ name: e.name, branch: e.branch, why: `代提交失败：${c.stderr.trim()}` }); continue }
+          if (c.code !== 0) { out.skipped.push({ name: e.name, branch: e.branch, why: L(`代提交失败：${c.stderr.trim()}`, `auto-commit failed: ${c.stderr.trim()}`) }); continue }
         }
       }
       const ahead = await git(repo, ['rev-list', '--count', `HEAD..${e.branch}`])
-      if (ahead.code === 0 && ahead.stdout.trim() === '0') { out.skipped.push({ name: e.name, branch: e.branch, why: '分支没有新提交' }); continue }
+      if (ahead.code === 0 && ahead.stdout.trim() === '0') { out.skipped.push({ name: e.name, branch: e.branch, why: L('分支没有新提交', 'branch has no new commits') }); continue }
       const m = await git(repo, ['-c', 'user.name=dsh-swarm', '-c', 'user.email=dsh-swarm@localhost', 'merge', '--no-ff', '--no-edit', e.branch])
       if (m.code === 0) {
         const head = await git(repo, ['rev-parse', 'HEAD'])

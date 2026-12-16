@@ -8,6 +8,11 @@ export interface ScoresInput {
     /** Per profile, the external row each field came from (Swarm.boardOrigins). */
     origins: Readonly<Record<string, Record<string, FieldOrigin>>>;
     warnings: readonly string[];
+    /**
+     * The warnings that ask for a look (a failed or skipped source, a missing cache or version, an ignored entry),
+     * as marked where they are produced (Swarm.attention). Absent = none is marked.
+     */
+    attention?: ReadonlySet<string>;
     /** Output language (config.language); defaults to zh. */
     language?: Lang;
 }

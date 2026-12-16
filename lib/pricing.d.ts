@@ -13,6 +13,15 @@
  */
 import type { Price, Profile, SelectionPolicy, Tier } from './types.ts';
 import type { BoardRow, BoardSnapshot, LeaderboardAdapter } from './leaderboard/types.ts';
+import type { Lang } from './i18n.ts';
+/** Default names the plugin gives to price periods; a label the user wrote is never replaced. */
+export declare function defaultPriceLabels(language?: Lang): {
+    flat: string;
+    regular: string;
+    peak: string;
+    offPeak: string;
+    period: (n: number) => string;
+};
 /** One recurring window. Days are ISO weekdays (1 = Monday) in `dayTimezone ?? timezone`; omitted = every day. */
 export interface PriceWindow {
     /** `HH:MM`, inclusive. */
@@ -53,7 +62,7 @@ export declare function zoned(at: number, tz?: string): {
     day: number;
     minute: number;
 };
-export declare function parseClock(s: string): number;
+export declare function parseClock(s: string, language?: Lang): number;
 /** Whether Intl knows the zone; malformed catalog or user zones must not break profile loading. */
 export declare function validZone(tz: string): boolean;
 export declare function windowActive(w: PriceWindow, at: number): boolean;
@@ -91,9 +100,9 @@ export declare function priceOf(p: {
     cacheRead?: number;
     cacheWrite?: number;
 }): Price;
-export declare function normalizeDays(days: ReadonlyArray<number | string> | undefined): number[] | undefined;
+export declare function normalizeDays(days: ReadonlyArray<number | string> | undefined, language?: Lang): number[] | undefined;
 /** Schedule from a user `price` (fixed when it has no periods). Throws on malformed windows. */
-export declare function scheduleFromInput(price: PriceInput): PriceSchedule;
+export declare function scheduleFromInput(price: PriceInput, language?: Lang): PriceSchedule;
 export interface PriceChange {
     profile: string;
     from: {
@@ -132,7 +141,7 @@ export declare const LITELLM_LICENSE = "MIT \u2014 BerriAI/litellm model_prices_
  * A row whose windows cannot be read is dropped (and listed in `skipped`):
  * keeping it would price it at the peak rate all week without saying why.
  */
-export declare function rowsFromLiteLlm(table: Record<string, unknown>): {
+export declare function rowsFromLiteLlm(table: Record<string, unknown>, language?: Lang): {
     rows: BoardRow[];
     skipped: string[];
 };
@@ -156,4 +165,6 @@ export interface OnlinePriceReport {
 export declare function applyOnlinePrices(profiles: Profile[], snapshot: BoardSnapshot, aliases: Record<string, string[]>, opts: {
     segment: boolean;
     label?: string;
+    language?: Lang;
+    attention?: Set<string>;
 }): OnlinePriceReport;

@@ -1,5 +1,8 @@
 import type { Profile } from '../types.ts';
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts';
+import type { Lang } from '../i18n.ts';
+/** Adapter title for messages in `language` (falls back to the base title). */
+export declare const adapterTitle: (adapter: Pick<LeaderboardAdapter, "title" | "titleEn">, language?: Lang) => string;
 /** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
 export declare function normalizeName(name: string): string;
 export interface MatchResult {
@@ -44,6 +47,10 @@ export interface MatchOptions {
      * is that release or the profile is pinned.
      */
     served?: Readonly<Record<string, ServedVersion>>;
+    /** Language of the warnings; default zh. */
+    language?: Lang;
+    /** Collects the warnings that ask for a look (a failed source, an unapplied binding, a missing row); a subset of `warnings`. */
+    attention?: Set<string>;
 }
 /** Release dates known for date versions: base key → version token (`''` = the unsuffixed release) → `YYYY-MM-DD`. */
 export type VersionDates = Record<string, Record<string, string>>;
@@ -92,14 +99,14 @@ export declare function compareVersions(a: {
 /** Short name of a release in messages: its version token, or a phrase for the unsuffixed first release. */
 export declare function servedName(served: {
     version?: string;
-}): string;
+}, language?: Lang): string;
 /** A release with its date: `1214（2026-12-14 发布）`. */
 export declare function servedLabel(served: {
     version?: string;
     date?: string;
-}): string;
+}, language?: Lang): string;
 /** A served release with its date and where the answer came from: `1214（2026-12-14 发布，来源 models.dev）`. */
-export declare function servedText(served: ServedVersion): string;
+export declare function servedText(served: ServedVersion, language?: Lang): string;
 export declare function matchProfiles(profiles: readonly Profile[], rows: readonly BoardRow[], aliases: Record<string, string[]>, source: string, opts?: MatchOptions): MatchResult;
 /** Percentile rank within the board, scaled to 0–5 (one decimal). */
 export declare function percentileScale(rows: readonly BoardRow[]): Map<string, Record<string, number>>;
@@ -121,6 +128,8 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
     configKey?: string;
     served?: MatchOptions['served'];
     versionDates?: VersionDates;
+    language?: Lang;
+    attention?: Set<string>;
 }): CalibrationReport;
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
@@ -158,6 +167,8 @@ export interface LoadSnapshotResult {
     staleDays?: number;
     /** A fetch was attempted and failed; any snapshot returned is the old cache. */
     refreshFailed?: boolean;
+    /** The warning written for that failure (language of the context), for the Host log. */
+    refreshWarning?: string;
 }
 /** Age of a cache entry in days (savedAt, else snapshot.fetchedAt); undefined when neither parses. */
 export declare function cacheAgeDays(cached: CachedSnapshot, now?: number): number | undefined;
@@ -172,6 +183,7 @@ export declare function cacheAgeDays(cached: CachedSnapshot, now?: number): numb
 export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterContext, options: Record<string, unknown>, cacheFile: string, refresh: boolean | 'if-stale', staleness?: {
     maxAgeDays?: number;
     now?: number;
+    attention?: Set<string>;
 }): Promise<LoadSnapshotResult>;
 /** Adapter registry. Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
 export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

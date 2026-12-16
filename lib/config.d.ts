@@ -197,7 +197,7 @@ export declare const DEFAULT_TASK_TYPES: TaskType[];
 export declare const DEFAULT_TIERS: Record<Tier, TierSpec>;
 export declare const Config: z<Config>;
 /** Task types with `routing` overrides applied. Unknown routing keys add nothing (and are reported). */
-export declare function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'routing'>): {
+export declare function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'routing'> & Partial<Pick<Config, 'language'>>): {
     taskTypes: TaskType[];
     warnings: string[];
 };

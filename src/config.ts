@@ -9,6 +9,7 @@ import type { ProfileInput, SelectionPolicy, TaskType, Tier, TierSpec } from './
 import type { EffortPolicy } from './effort.ts'
 import { DEFAULT_COST_FACTORS, DEFAULT_EFFORT_BY_TASK, DEFAULT_THINKING_RATIO, EFFORT_LEVELS } from './effort.ts'
 import { SETTING_FIELDS } from './settings-fields.ts'
+import { tr } from './i18n.ts'
 
 export interface IsolationConfig {
   enabled: boolean
@@ -452,10 +453,10 @@ export const Config: z<Config> = z.object({
 }) as never
 
 /** Task types with `routing` overrides applied. Unknown routing keys add nothing (and are reported). */
-export function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'routing'>): { taskTypes: TaskType[]; warnings: string[] } {
+export function effectiveTaskTypes(config: Pick<Config, 'taskTypes' | 'routing'> & Partial<Pick<Config, 'language'>>): { taskTypes: TaskType[]; warnings: string[] } {
   const warnings: string[] = []
   const known = new Set(config.taskTypes.map(t => t.id))
-  for (const id of Object.keys(config.routing ?? {})) if (!known.has(id)) warnings.push(`routing 里的任务类型 ${id} 不存在，已忽略。`)
+  for (const id of Object.keys(config.routing ?? {})) if (!known.has(id)) warnings.push(tr(config.language ?? 'zh')(`routing 里的任务类型 ${id} 不存在，已忽略。`, `The task type ${id} in routing does not exist; ignored.`))
   const taskTypes = config.taskTypes.map((t) => {
     const r = config.routing?.[t.id]
     if (!r) return t

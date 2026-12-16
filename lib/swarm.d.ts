@@ -6,6 +6,7 @@ import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
 import { PluginLog } from './plugin-log.ts';
+import type { Lang } from './i18n.ts';
 import type { WorktreeEntry } from './isolation.ts';
 import type { PriceChange } from './pricing.ts';
 import type { SwarmStatus, WarningRow } from './status.ts';
@@ -25,27 +26,27 @@ declare const SCORE_BOARDS: readonly [{
     readonly id: "epoch";
     readonly label: "Epoch";
     readonly mapping: Record<string, Record<string, number>>;
-    readonly skipped: (n: number) => string;
+    readonly skipped: (n: number, lang: Lang) => string;
 }, {
     readonly id: "terminalbench";
     readonly label: "Terminal-Bench";
     readonly mapping: Record<string, Record<string, number>>;
-    readonly skipped: (n: number) => string;
+    readonly skipped: (n: number, lang: Lang) => string;
 }, {
     readonly id: "arcprize";
     readonly label: "ARC Prize";
     readonly mapping: Record<string, Record<string, number>>;
-    readonly skipped: (n: number) => string;
+    readonly skipped: (n: number, lang: Lang) => string;
 }, {
     readonly id: "lechmazur";
     readonly label: "lechmazur Writing";
     readonly mapping: Record<string, Record<string, number>>;
-    readonly skipped: (n: number) => string;
+    readonly skipped: (n: number, lang: Lang) => string;
 }, {
     readonly id: "opencompass";
     readonly label: "OpenCompass";
     readonly mapping: Record<string, Record<string, number>>;
-    readonly skipped: (n: number) => string;
+    readonly skipped: (n: number, lang: Lang) => string;
 }];
 export type ScoreBoardId = typeof SCORE_BOARDS[number]['id'];
 export interface DelegateArgs {
@@ -95,6 +96,8 @@ export declare class Swarm {
     private readonly fetchImpl;
     profiles: Profile[];
     warnings: string[];
+    /** The subset of `warnings` that asks for a look (failed or disabled sources, missing caches, ignored entries); `/swarm-scores` groups by it. */
+    readonly attention: Set<string>;
     readonly tracker: LoadTracker;
     readonly health: HealthBook;
     readonly ledger: Ledger;

@@ -74,7 +74,9 @@ describe('/swarm-scores text', () => {
       'lechmazur Writing r：opus ← Claude Opus 5.5（writing）',
       '价格源未启用（prices.litellm.enabled=false），refresh 没有拉取价格。',
     ]
-    const text = formatScores({ profiles: [], origins: {}, warnings })
+    // The producer marks which notes ask for a look; the text itself is not inspected.
+    const attention = new Set([warnings[1]!, warnings[4]!])
+    const text = formatScores({ profiles: [], origins: {}, warnings, attention })
     const lines = text.split('\n')
     const at = (h: string) => lines.indexOf(h)
     expect(at('## 需要注意（2 条）')).toBeGreaterThan(0)

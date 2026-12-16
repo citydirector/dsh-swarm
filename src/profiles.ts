@@ -8,6 +8,8 @@ import type { EffortPolicy } from './effort.ts'
 import { EFFORT_LEVELS, factorsFromPrice } from './effort.ts'
 import type { PriceSchedule } from './pricing.ts'
 import { priceOf, scheduleFromInput } from './pricing.ts'
+import type { Lang } from './i18n.ts'
+import { tr } from './i18n.ts'
 
 const DEFAULT_COST: Record<Tier, number> = { cheap: 1, standard: 3, strong: 10 }
 
@@ -27,19 +29,20 @@ export interface NormalizeResult {
  * `coverageWarnings`, and the "no tier" warning to `defaultTierWarnings`, for callers
  * that fill strengths and tiers afterwards.
 */
-export function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts: { deferCoverage?: boolean } = {}): NormalizeResult {
+export function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts: { deferCoverage?: boolean; language?: Lang } = {}): NormalizeResult {
+  const L = tr(opts.language ?? 'zh')
   const warnings: string[] = []
   const seen = new Set<string>()
   const profiles: Profile[] = []
   for (const input of inputs) {
     if (input.enabled === false) continue
-    if (seen.has(input.id)) { warnings.push(`档案 id 重复：${input.id}，只保留第一条。`); continue }
+    if (seen.has(input.id)) { warnings.push(L(`档案 id 重复：${input.id}，只保留第一条。`, `Duplicate profile id: ${input.id}; only the first is kept.`)); continue }
     seen.add(input.id)
     const provenance: Record<string, Provenance> = {}
     let schedule: PriceSchedule | undefined
     if (input.price) {
       try { schedule = scheduleFromInput(input.price) } catch (error) {
-        warnings.push(`档案 ${input.id} 的 price.periods 无效（${(error as Error).message}），按固定价 ${input.price.input}/${input.price.output} 处理。`)
+        warnings.push(L(`档案 ${input.id} 的 price.periods 无效（${(error as Error).message}），按固定价 ${input.price.input}/${input.price.output} 处理。`, `Profile ${input.id}: price.periods is invalid (${(error as Error).message}); treated as the flat price ${input.price.input}/${input.price.output}.`))
         schedule = scheduleFromInput(priceOf(input.price))
       }
       provenance.price = 'user'
@@ -52,7 +55,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     else {
       tier = 'standard'; provenance.tier = 'default'
       // Whitelist-generated profiles are reported once by the caller; a price source may still set their tier.
-      if (input.origin !== 'host-whitelist' && !opts.deferCoverage) warnings.push(...defaultTierWarnings([{ id: input.id, provenance }]))
+      if (input.origin !== 'host-whitelist' && !opts.deferCoverage) warnings.push(...defaultTierWarnings([{ id: input.id, provenance }], new Set(), opts.language))
     }
     let cost: number
     if (input.cost !== undefined) { cost = input.cost; provenance.cost = 'user' }
@@ -64,7 +67,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
       provenance[`strengths.${key}`] = 'user'
     }
     if (Object.keys(strengths).length === 0 && !opts.deferCoverage) {
-      warnings.push(`档案 ${input.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`)
+      warnings.push(L(`档案 ${input.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`, `Profile ${input.id} has no strengths filled in; scored with the neutral value ${policy.defaultStrength}.`))
     }
     if (input.contextWindow !== undefined) provenance.contextWindow = 'user'
     if (input.efforts?.length) provenance.efforts = 'user'
@@ -73,7 +76,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     if (typeof input.cacheHitRatio === 'number') provenance.cacheHitRatio = 'user'
     const pinned = input.route.reasoningEffort
     if (pinned && input.efforts?.length && !input.efforts.includes(pinned)) {
-      warnings.push(`档案 ${input.id} 的 route.reasoningEffort=${pinned} 不在 efforts 列表里。`)
+      warnings.push(L(`档案 ${input.id} 的 route.reasoningEffort=${pinned} 不在 efforts 列表里。`, `Profile ${input.id}: route.reasoningEffort=${pinned} is not in the efforts list.`))
     }
     profiles.push({
       id: input.id,
@@ -97,7 +100,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
       provenance,
     })
   }
-  if (!opts.deferCoverage) warnings.push(...coverageWarnings(profiles, policy, { strengths: false }))
+  if (!opts.deferCoverage) warnings.push(...coverageWarnings(profiles, policy, { strengths: false, ...opts.language ? { language: opts.language } : {} }))
   return { profiles, warnings }
 }
 
@@ -106,20 +109,22 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
  * a price found online sets the tier, so checking earlier reports a gap that
  * is filled moments later. `skip` holds ids the caller reported together.
  */
-export function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip: ReadonlySet<string> = new Set()): string[] {
+export function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip: ReadonlySet<string> = new Set(), language: Lang = 'zh'): string[] {
+  const L = tr(language)
   return profiles.filter(p => p.provenance.tier === 'default' && !skip.has(p.id))
-    .map(p => `档案 ${p.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。`)
+    .map(p => L(`档案 ${p.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。`, `Profile ${p.id} has no tier, price or cost; treated as standard for now. Add one of them, or enable a price source to set the tier from the price.`))
 }
 
 /** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
-export function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts: { strengths?: boolean; prices?: boolean } = {}): string[] {
+export function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts: { strengths?: boolean; prices?: boolean; language?: Lang } = {}): string[] {
+  const L = tr(opts.language ?? 'zh')
   const warnings: string[] = []
   if (opts.strengths !== false) {
-    for (const p of profiles) if (Object.keys(p.strengths).length === 0) warnings.push(`档案 ${p.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`)
+    for (const p of profiles) if (Object.keys(p.strengths).length === 0) warnings.push(L(`档案 ${p.id} 没有填擅长度（strengths），按中性值 ${policy.defaultStrength} 计分。`, `Profile ${p.id} has no strengths filled in; scored with the neutral value ${policy.defaultStrength}.`))
   }
-  if (opts.prices) warnings.push(...noPriceWarnings(profiles))
+  if (opts.prices) warnings.push(...noPriceWarnings(profiles, opts.language))
   for (const tier of ['cheap', 'standard', 'strong'] as const) {
-    if (profiles.length > 0 && !profiles.some(p => p.tier === tier || p.priceRange?.tiers.includes(tier))) warnings.push(`没有 ${tier} 档的档案；派到这一档的任务会改派到相邻档。`)
+    if (profiles.length > 0 && !profiles.some(p => p.tier === tier || p.priceRange?.tiers.includes(tier))) warnings.push(L(`没有 ${tier} 档的档案；派到这一档的任务会改派到相邻档。`, `No profile in the ${tier} tier; tasks sent to that tier are rerouted to an adjacent tier.`))
   }
   return warnings
 }
@@ -154,9 +159,10 @@ export interface CatalogReader {
  * user or to a leaderboard adapter. User values are never overwritten.
  */
 /** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
-export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts: { priceWarning?: boolean } = {}): Promise<string[]> {
+export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts: { priceWarning?: boolean; language?: Lang; attention?: Set<string> } = {}): Promise<string[]> {
+  const L = tr(opts.language ?? 'zh')
   const warnings: string[] = []
-  if (!llm) return ['没有 llm 服务，跳过模型目录补全。']
+  if (!llm) return [L('没有 llm 服务，跳过模型目录补全。', 'No llm service; skipping model catalog autofill.')]
   await Promise.all(profiles.map(async (profile) => {
     try {
       const info = await llm.resolveModelInfo(profile.route.provider, profile.route.model, signal)
@@ -183,7 +189,7 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
       if (profile.provenance.efforts === 'user' && profile.efforts) {
         const known = new Set((info.reasoning?.efforts ?? []).map(e => e.id))
         const bad = profile.efforts.filter(id => !known.has(id))
-        if (bad.length) warnings.push(`档案 ${profile.id} 的 efforts 里有模型目录不支持的值：${bad.join('/')}（目录：${[...known].join('/') || '不支持选择强度'}）。派发时传这些值会被 DSH 拒绝（UNSUPPORTED_REASONING_EFFORT）。`)
+        if (bad.length) warnings.push(L(`档案 ${profile.id} 的 efforts 里有模型目录不支持的值：${bad.join('/')}（目录：${[...known].join('/') || '不支持选择强度'}）。派发时传这些值会被 DSH 拒绝（UNSUPPORTED_REASONING_EFFORT）。`, `Profile ${profile.id}: efforts contains values the model catalog does not support: ${bad.join('/')} (catalog: ${[...known].join('/') || 'effort selection not supported'}). Dispatching with these values will be rejected by DSH (UNSUPPORTED_REASONING_EFFORT).`))
       }
       if (profile.provenance.defaultEffort !== 'user' && info.reasoning?.defaultEffort) {
         profile.defaultEffort = info.reasoning.defaultEffort
@@ -191,16 +197,19 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
       }
       if (profile.label === profile.id && info.name) profile.label = `${profile.id} (${info.name})`
     } catch (error) {
-      warnings.push(`档案 ${profile.id}（${routeKey(profile.route)}）在模型目录里解析失败：${(error as Error).message}`)
+      const failed = L(`档案 ${profile.id}（${routeKey(profile.route)}）在模型目录里解析失败：${(error as Error).message}`, `Profile ${profile.id} (${routeKey(profile.route)}) could not be resolved in the model catalog: ${(error as Error).message}`)
+      opts.attention?.add(failed)
+      warnings.push(failed)
     }
   }))
-  if (opts.priceWarning !== false) warnings.push(...noPriceWarnings(profiles))
+  if (opts.priceWarning !== false) warnings.push(...noPriceWarnings(profiles, opts.language))
   return warnings
 }
 
-function noPriceWarnings(profiles: readonly Profile[]): string[] {
+function noPriceWarnings(profiles: readonly Profile[], language: Lang = 'zh'): string[] {
+  const L = tr(language)
   return profiles.filter(p => !p.price && p.provenance.cost === 'default')
-    .map(p => `档案 ${p.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${p.tier} 档默认值 ${p.cost}。可以手写 price，或启用 prices.litellm。`)
+    .map(p => L(`档案 ${p.id} 没有价格；DSH 模型目录不提供价格，相对成本按 ${p.tier} 档默认值 ${p.cost}。可以手写 price，或启用 prices.litellm。`, `Profile ${p.id} has no price; the DSH model catalog provides none, so the relative cost uses the ${p.tier} tier default ${p.cost}. Write a price by hand or enable prices.litellm.`))
 }
 
 /**

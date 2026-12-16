@@ -1,5 +1,6 @@
 import type { ServedVersion, VersionDates } from './leaderboard/calibrate.ts';
 import type { AdapterContext } from './leaderboard/types.ts';
+import type { Lang } from './i18n.ts';
 export type VersionSourceId = 'models.dev' | 'openrouter' | 'huggingface';
 export declare const VERSION_SOURCES: readonly VersionSourceId[];
 export declare const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -33,15 +34,15 @@ export interface ModelsDevCatalog {
     entries: Map<string, CatalogEntry>;
 }
 /** models.dev: { providerId: { models: { modelId: { name, release_date } } } }. */
-export declare function parseModelsDev(json: unknown): ModelsDevCatalog;
+export declare function parseModelsDev(json: unknown, language?: Lang): ModelsDevCatalog;
 /**
  * OpenRouter: { data: [{ id, canonical_slug, created }] }. The date is the 8 digits that end
  * canonical_slug (else the `created` day). Variants (`id:batch`) share the slug of the plain id and
  * count as the same release; ids starting with `~` are floating aliases, not releases.
  */
-export declare function parseOpenRouter(json: unknown): Release[];
+export declare function parseOpenRouter(json: unknown, language?: Lang): Release[];
 /** Hugging Face: [{ id: 'author/Repo-Name-1214', createdAt }]. */
-export declare function parseHuggingFace(json: unknown): Release[];
+export declare function parseHuggingFace(json: unknown, language?: Lang): Release[];
 /** How one profile is watched. */
 export interface WatchSpec {
     /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
@@ -85,7 +86,7 @@ export interface Resolution {
  * family is taken (inferred = true). A source that is unavailable or lacks the profile is recorded in
  * `failures` and the next one is tried; with none left there is no `served`.
  */
-export declare function resolveServed(watch: WatchSpec, sources: readonly SourceData[]): Resolution;
+export declare function resolveServed(watch: WatchSpec, sources: readonly SourceData[], language?: Lang): Resolution;
 /** Release dates of the given bases. Where sources disagree, the first in the list wins. */
 export declare function releaseDates(sources: readonly SourceData[], bases: Iterable<string>): VersionDates;
 /**
@@ -117,6 +118,8 @@ export interface VersionsOptions {
     cacheFile: string;
     /** A cached answer older than this many days is resolved again; 0 = never expires. */
     maxAgeDays: number;
+    /** Collects the notices that ask for a look (unavailable source, unverified profile, ignored entry); a subset of `notices`. */
+    attention?: Set<string>;
 }
 export interface VersionsResult {
     /** Profile id → the release it serves now (fresh, or cached with `cachedAt` when no source answered). */

@@ -5,6 +5,7 @@
  */
 import type { Profile, ProfileInput, Route, SelectionPolicy } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
+import type { Lang } from './i18n.ts';
 export declare const routeKey: (route: Pick<Route, "provider" | "model">) => string;
 export { blendedPrice, clampHit, costFromPrice, effectiveInput, tierFromCost, tierFromPrice } from './price-tier.ts';
 export interface NormalizeResult {
@@ -19,17 +20,19 @@ export interface NormalizeResult {
 */
 export declare function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts?: {
     deferCoverage?: boolean;
+    language?: Lang;
 }): NormalizeResult;
 /**
  * Profiles whose tier is still the standard fallback. Run after price sources:
  * a price found online sets the tier, so checking earlier reports a gap that
  * is filled moments later. `skip` holds ids the caller reported together.
  */
-export declare function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip?: ReadonlySet<string>): string[];
+export declare function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip?: ReadonlySet<string>, language?: Lang): string[];
 /** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
 export declare function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts?: {
     strengths?: boolean;
     prices?: boolean;
+    language?: Lang;
 }): string[];
 /**
  * Neutral profiles from the Host whitelist when the user wrote none. The tier
@@ -63,6 +66,8 @@ export interface CatalogReader {
 /** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
 export declare function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts?: {
     priceWarning?: boolean;
+    language?: Lang;
+    attention?: Set<string>;
 }): Promise<string[]>;
 /**
  * Per-profile effort cost factors. User `effortCost` keys win; with a price and

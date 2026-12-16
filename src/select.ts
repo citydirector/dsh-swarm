@@ -7,6 +7,8 @@
 import type { Candidate, Difficulty, Profile, Route, SelectionPolicy, TaskType, Tier, TierSpec } from './types.ts'
 import { TIERS, tierIndex } from './types.ts'
 import type { EffortPolicy } from './effort.ts'
+import type { Lang } from './i18n.ts'
+import { tr as trLang } from './i18n.ts'
 import { accountingTier, canonicalRank, defaultEffort, factorFor, lowerEffort, mapEffort } from './effort.ts'
 
 export interface SelectRequest {
@@ -59,6 +61,8 @@ export interface SelectContext {
   exclude?: ReadonlySet<string>
   /** Effort rules; absent = effort-unaware selection (no effort passed). */
   effort?: EffortContext
+  /** Language of the notes and rejection reasons; default zh. */
+  language?: Lang
 }
 
 export type Decision =
@@ -114,30 +118,32 @@ export function rankCandidates(task: TaskType, requested: Tier, profiles: readon
 }
 
 export function select(request: SelectRequest, ctx: SelectContext): Decision {
+  const L = trLang(ctx.language ?? 'zh')
+  const dot = L('。', '.')
   const notes: string[] = []
   const task = ctx.taskTypes.find(t => t.id === request.taskType)
-  if (!task) return { kind: 'reject', notes: [`未知任务类型 ${request.taskType}。可选：${ctx.taskTypes.map(t => t.id).join(', ')}`] }
-  if (ctx.profiles.length === 0) return { kind: 'reject', notes: ['没有可用的模型档案。'] }
+  if (!task) return { kind: 'reject', notes: [L(`未知任务类型 ${request.taskType}。可选：${ctx.taskTypes.map(t => t.id).join(', ')}`, `Unknown task type ${request.taskType}. Available: ${ctx.taskTypes.map(t => t.id).join(', ')}`)] }
+  if (ctx.profiles.length === 0) return { kind: 'reject', notes: [L('没有可用的模型档案。', 'No model profiles are available.')] }
   const reason = request.reason.trim()
   let requested = shiftTier(task.defaultTier, request.difficulty)
   let pinned: Profile | undefined
   if (request.profile) {
     pinned = ctx.profiles.find(p => p.id === request.profile)
-    if (!pinned) return { kind: 'reject', notes: [`档案里没有 ${request.profile}。可选：${ctx.profiles.map(p => p.id).join(', ')}`] }
+    if (!pinned) return { kind: 'reject', notes: [L(`档案里没有 ${request.profile}。可选：${ctx.profiles.map(p => p.id).join(', ')}`, `No profile named ${request.profile}. Available: ${ctx.profiles.map(p => p.id).join(', ')}`)] }
     if (reason.length < ctx.policy.minOverrideReasonChars) {
-      notes.push(`指定档案 ${pinned.id} 需要至少 ${ctx.policy.minOverrideReasonChars} 字的理由；已忽略指定，按任务类型选。`)
+      notes.push(L(`指定档案 ${pinned.id} 需要至少 ${ctx.policy.minOverrideReasonChars} 字的理由；已忽略指定，按任务类型选。`, `Pinning profile ${pinned.id} needs a reason of at least ${ctx.policy.minOverrideReasonChars} characters; the pin was ignored and the profile was chosen by task type.`))
       pinned = undefined
     } else {
       requested = pinned.tier
     }
   }
   if (requested === 'strong' && reason.length < ctx.policy.minStrongReasonChars) {
-    notes.push(`strong 档（≈Pro）需要至少 ${ctx.policy.minStrongReasonChars} 字的理由；已降到 standard（≈Flash）。`)
+    notes.push(L(`strong 档（≈Pro）需要至少 ${ctx.policy.minStrongReasonChars} 字的理由；已降到 standard（≈Flash）。`, `The strong tier (≈Pro) needs a reason of at least ${ctx.policy.minStrongReasonChars} characters; downgraded to standard (≈Flash).`))
     requested = 'standard'
     if (pinned?.tier === 'strong') pinned = undefined
   }
   if (ctx.treeFree <= 0) {
-    notes.push('子代理树已满（maxActiveSubagents）。')
+    notes.push(L('子代理树已满（maxActiveSubagents）。', 'The subagent tree is full (maxActiveSubagents).'))
     return { kind: 'queue', requestedTier: requested, notes }
   }
   // ── effort target ──
@@ -151,13 +157,13 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
     target = request.effort || defaultEffort(ep, task.id, request.difficulty)
     const tr = canonicalRank(target)
     if (ceiling && maxRank !== undefined && tr !== undefined && tr > maxRank) {
-      notes.push(`思考强度 ${target} 超过上限 ${ceiling.id}（${ceiling.why}），按 ${ceiling.id} 派。`)
+      notes.push(L(`思考强度 ${target} 超过上限 ${ceiling.id}（${ceiling.why}），按 ${ceiling.id} 派。`, `Reasoning effort ${target} exceeds the ceiling ${ceiling.id} (${ceiling.why}); dispatching at ${ceiling.id}.`))
       target = ceiling.id
     }
   }
   const highRank = canonicalRank(ep?.highThreshold) ?? 4
   const costOf = (p: Profile): number => (ep && target !== undefined
-    ? p.cost * factorFor(p, mapEffort(p, target, { tieBreak: ep.tieBreak, ...maxRank !== undefined ? { maxRank } : {} }).id, ep.costFactors)
+    ? p.cost * factorFor(p, mapEffort(p, target, { tieBreak: ep.tieBreak, ...ctx.language ? { language: ctx.language } : {}, ...maxRank !== undefined ? { maxRank } : {} }).id, ep.costFactors)
     : p.cost)
   const candidates = rankCandidates(task, requested, ctx.profiles, ctx.policy.defaultStrength, pinned, costOf)
   let capacityBlocked = false
@@ -170,29 +176,29 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
     const above = tierIndex(c.tier) > tierIndex(requested)
     if (above && capacityBlocked && !healthBlocked) continue
     if (fullMode === 'hold' && capacityBlocked && c.tier !== requested) continue
-    if (ctx.allowed && !ctx.allowed(c.profile.route)) { notes.push(`${c.profile.id} 不在 Host 子代理模型白名单里，跳过。`); healthBlocked = true; continue }
-    if (!ctx.healthy(c.profile)) { notes.push(`${c.profile.id} 最近不可用（冷却中），跳过。`); healthBlocked = true; continue }
+    if (ctx.allowed && !ctx.allowed(c.profile.route)) { notes.push(L(`${c.profile.id} 不在 Host 子代理模型白名单里，跳过。`, `${c.profile.id} is not in the Host subagent model allowlist; skipped.`)); healthBlocked = true; continue }
+    if (!ctx.healthy(c.profile)) { notes.push(L(`${c.profile.id} 最近不可用（冷却中），跳过。`, `${c.profile.id} was recently unavailable (cooling down); skipped.`)); healthBlocked = true; continue }
     // ── effort for this candidate ──
     const cNotes: string[] = []
     let choice: EffortChoice | undefined
     if (ep && target !== undefined) {
-      const m = mapEffort(c.profile, target, { tieBreak: ep.tieBreak, ...maxRank !== undefined ? { maxRank } : {} })
+      const m = mapEffort(c.profile, target, { tieBreak: ep.tieBreak, ...ctx.language ? { language: ctx.language } : {}, ...maxRank !== undefined ? { maxRank } : {} })
       if (m.note) cNotes.push(m.note)
       let id = m.id
       let rank = m.rank
       if (c.tier === 'strong' && rank !== undefined && rank >= highRank && reason.length < ep.minStrongHighReasonChars) {
         const lower = lowerEffort(c.profile, highRank)
-        if (!lower) { notes.push(`${c.profile.id} 只能用 ${id} 这类高强度，而 strong 档用高强度需要至少 ${ep.minStrongHighReasonChars} 字理由；跳过。`); continue }
-        cNotes.push(`strong 档（≈Pro）用 ${id} 需要在 reason 里写至少 ${ep.minStrongHighReasonChars} 字理由；已降到 ${lower.id}。`)
+        if (!lower) { notes.push(L(`${c.profile.id} 只能用 ${id} 这类高强度，而 strong 档用高强度需要至少 ${ep.minStrongHighReasonChars} 字理由；跳过。`, `${c.profile.id} can only run at high efforts such as ${id}, and the strong tier needs a reason of at least ${ep.minStrongHighReasonChars} characters for high effort; skipped.`)); continue }
+        cNotes.push(L(`strong 档（≈Pro）用 ${id} 需要在 reason 里写至少 ${ep.minStrongHighReasonChars} 字理由；已降到 ${lower.id}。`, `The strong tier (≈Pro) needs a reason of at least ${ep.minStrongHighReasonChars} characters to use ${id}; lowered to ${lower.id}.`))
         id = lower.id; rank = lower.rank
       }
       if (ep.highConcurrency > 0 && rank !== undefined && rank >= highRank && ctx.effort!.highLoad >= ep.highConcurrency) {
-        const what = `高强度子代理（≥${ep.highThreshold}）已满（上限 ${ep.highConcurrency}）`
-        if (ep.onHighFull === 'reject') return { kind: 'reject', notes: [...notes, `${what}。`] }
-        if (ep.onHighFull === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, `${what}，排队。`] }
+        const what = L(`高强度子代理（≥${ep.highThreshold}）已满（上限 ${ep.highConcurrency}）`, `High-effort subagents (≥${ep.highThreshold}) are at capacity (limit ${ep.highConcurrency})`)
+        if (ep.onHighFull === 'reject') return { kind: 'reject', notes: [...notes, `${what}${dot}`] }
+        if (ep.onHighFull === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, L(`${what}，排队。`, `${what}; queued.`)] }
         const lower = lowerEffort(c.profile, highRank)
-        if (!lower) { notes.push(`${what}，${c.profile.id} 不支持更低的强度，换下一个档案。`); capacityBlocked = true; continue }
-        cNotes.push(`${what}，思考强度从 ${id} 降到 ${lower.id}。`)
+        if (!lower) { notes.push(L(`${what}，${c.profile.id} 不支持更低的强度，换下一个档案。`, `${what}; ${c.profile.id} has no lower effort, trying the next profile.`)); capacityBlocked = true; continue }
+        cNotes.push(L(`${what}，思考强度从 ${id} 降到 ${lower.id}。`, `${what}; effort lowered from ${id} to ${lower.id}.`))
         id = lower.id; rank = lower.rank
       }
       let factor = factorFor(c.profile, id, ep.costFactors)
@@ -206,7 +212,7 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
           factor = factorFor(c.profile, id, ep.costFactors)
           acct = accountingTier(c.tier, c.profile.cost, factor, ep.costBands)
         }
-        if (id !== from) cNotes.push(`${c.profile.id}@${from} 的有效成本落在更高档，该档已满；思考强度降到 ${id}（有效成本 ${round(c.profile.cost * factor)}）。`)
+        if (id !== from) cNotes.push(L(`${c.profile.id}@${from} 的有效成本落在更高档，该档已满；思考强度降到 ${id}（有效成本 ${round(c.profile.cost * factor)}）。`, `The effective cost of ${c.profile.id}@${from} falls in a higher tier that is full; effort lowered to ${id} (effective cost ${round(c.profile.cost * factor)}).`))
       }
       choice = { ...id !== undefined ? { id } : {}, requested: target, source, factor, effectiveCost: round(c.profile.cost * factor), accountingTier: acct, high: rank !== undefined && rank >= highRank }
     }
@@ -215,17 +221,19 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
     const profileFull = c.profile.maxConcurrent !== undefined && ctx.profileLoad(c.profile.id) >= c.profile.maxConcurrent
     if (tierFull || profileFull) {
       capacityBlocked = true
-      const what = tierFull ? `${capTier} 档已满（上限 ${ctx.tiers[capTier].maxConcurrent}）` : `${c.profile.id} 已满（上限 ${c.profile.maxConcurrent}）`
-      if (fullMode === 'reject') return { kind: 'reject', notes: [...notes, `${what}。`] }
-      if (fullMode === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, `${what}，排队。`] }
-      if (!notes.includes(`${what}。`)) notes.push(`${what}。`)
+      const what = tierFull
+        ? L(`${capTier} 档已满（上限 ${ctx.tiers[capTier].maxConcurrent}）`, `The ${capTier} tier is full (limit ${ctx.tiers[capTier].maxConcurrent})`)
+        : L(`${c.profile.id} 已满（上限 ${c.profile.maxConcurrent}）`, `${c.profile.id} is full (limit ${c.profile.maxConcurrent})`)
+      if (fullMode === 'reject') return { kind: 'reject', notes: [...notes, `${what}${dot}`] }
+      if (fullMode === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, L(`${what}，排队。`, `${what}; queued.`)] }
+      if (!notes.includes(`${what}${dot}`)) notes.push(`${what}${dot}`)
       continue
     }
-    if (c.tier !== requested) notes.push(`从 ${requested} 改到 ${c.tier}。`)
+    if (c.tier !== requested) notes.push(L(`从 ${requested} 改到 ${c.tier}。`, `Moved from ${requested} to ${c.tier}.`))
     return { kind: 'start', profile: c.profile, tier: c.tier, requestedTier: requested, notes: [...notes, ...cNotes], rest: candidates.slice(i + 1), ...choice ? { effort: choice } : {} }
   }
-  if (capacityBlocked) return { kind: 'queue', requestedTier: requested, notes: [...notes, fullMode === 'hold' ? `${requested} 档满额，先排队。` : '各档都满了，排队。'] }
-  return { kind: 'reject', notes: [...notes, '没有可用的模型档案（全部不在白名单或冷却中）。'] }
+  if (capacityBlocked) return { kind: 'queue', requestedTier: requested, notes: [...notes, fullMode === 'hold' ? L(`${requested} 档满额，先排队。`, `The ${requested} tier is full; queued.`) : L('各档都满了，排队。', 'All tiers are full; queued.')] }
+  return { kind: 'reject', notes: [...notes, L('没有可用的模型档案（全部不在白名单或冷却中）。', 'No usable model profile (all are outside the allowlist or cooling down).')] }
 }
 
 const round = (n: number): number => Math.round(n * 100) / 100
