@@ -461,15 +461,18 @@ export class Swarm {
     // UTC, plus the first non-UTC zone a schedule is written in, so a window written as 22:00 Asia/Shanghai reads back that way.
     const zone = scheduled.flatMap(p => p.schedule!.periods.flatMap(x => x.windows.map(w => w.timezone))).find(z => z && z !== 'UTC')
     const local = zone ? new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : undefined
-    const fmt = (t: number) => `${new Date(t).toISOString().slice(11, 16)} UTC${local ? `（${zone} ${local.format(t)}）` : ''}`
+    const en = this.config.language === 'en'
+    const fmt = (t: number) => `${new Date(t).toISOString().slice(11, 16)} UTC${local ? (en ? ` (${zone} ${local.format(t)})` : `（${zone} ${local.format(t)}）`) : ''}`
     const mins = (ms: number) => Math.max(1, Math.round(ms / 60_000))
     const pr = (p: { input: number; output: number }) => `${p.input}/${p.output}`
     const lines: string[] = []
     const sw = this.lastSwitch
     // Measured from when the switch was applied: after a sleep the notice still shows, with the real switch time.
     if (sw && at - sw.seenAt < notice.afterMinutes * 60_000) {
-      const what = sw.changes.map(c => `${c.profile} ${c.from.label}→${c.to.label}（输入/输出 ${pr(c.from.price)} → ${pr(c.to.price)}${c.from.tier !== c.to.tier ? `，档位 ${c.from.tier}→${c.to.tier}` : ''}${c.from.cost !== c.to.cost ? `，相对成本 ${c.from.cost}→${c.to.cost}` : ''}）`).join('；')
-      lines.push(`价格已在 ${fmt(sw.at)}（${mins(at - sw.at)} 分钟前）切换：${what}。这之前对话和工具结果里的有效成本、档位都已过时，以本条和 /swarm-scores 为准；新派的任务已按新价格选路。`)
+      const what = en ? sw.changes.map(c => `${c.profile} ${c.from.label}→${c.to.label} (input/output ${pr(c.from.price)} → ${pr(c.to.price)}${c.from.tier !== c.to.tier ? `, tier ${c.from.tier}→${c.to.tier}` : ''}${c.from.cost !== c.to.cost ? `, relative cost ${c.from.cost}→${c.to.cost}` : ''})`).join('; ') : sw.changes.map(c => `${c.profile} ${c.from.label}→${c.to.label}（输入/输出 ${pr(c.from.price)} → ${pr(c.to.price)}${c.from.tier !== c.to.tier ? `，档位 ${c.from.tier}→${c.to.tier}` : ''}${c.from.cost !== c.to.cost ? `，相对成本 ${c.from.cost}→${c.to.cost}` : ''}）`).join('；')
+      lines.push(en
+        ? `Prices switched at ${fmt(sw.at)} (${mins(at - sw.at)} min ago): ${what}. Effective costs and tiers shown earlier in the conversation and in tool results are now stale; rely on this note and /swarm-scores. Tasks dispatched from now on are routed by the new prices.`
+        : `价格已在 ${fmt(sw.at)}（${mins(at - sw.at)} 分钟前）切换：${what}。这之前对话和工具结果里的有效成本、档位都已过时，以本条和 /swarm-scores 为准；新派的任务已按新价格选路。`)
     }
     const due = nextChange(this.profiles)
     if (due !== undefined && due - at <= notice.leadMinutes * 60_000) {
@@ -483,7 +486,9 @@ export class Swarm {
         affected.add(p.id)
         if (n.cost < p.cost) cheaper = true
         if (n.cost > p.cost) pricier = true
-        diffs.push(`${p.id} ${p.priceNow?.label ?? ''}→${n.label}（输入/输出 ${p.price ? pr(p.price) : '?'} → ${pr(n.price)}${n.tier !== p.tier ? `，档位 ${p.tier}→${n.tier}` : ''}${n.cost !== p.cost ? `，相对成本 ${p.cost}→${n.cost}` : ''}）`)
+        diffs.push(en
+          ? `${p.id} ${p.priceNow?.label ?? ''}→${n.label} (input/output ${p.price ? pr(p.price) : '?'} → ${pr(n.price)}${n.tier !== p.tier ? `, tier ${p.tier}→${n.tier}` : ''}${n.cost !== p.cost ? `, relative cost ${p.cost}→${n.cost}` : ''})`
+          : `${p.id} ${p.priceNow?.label ?? ''}→${n.label}（输入/输出 ${p.price ? pr(p.price) : '?'} → ${pr(n.price)}${n.tier !== p.tier ? `，档位 ${p.tier}→${n.tier}` : ''}${n.cost !== p.cost ? `，相对成本 ${p.cost}→${n.cost}` : ''}）`)
       }
       if (diffs.length) {
         const tierDiffs: string[] = []
@@ -491,10 +496,19 @@ export class Swarm {
           const nowBest = this.profiles.filter(p => p.tier === tier).sort((a, b) => a.cost - b.cost)[0]
           const nextOf = (p: Profile) => after.get(p.id) ?? { tier: p.tier, cost: p.cost }
           const nextBest = this.profiles.filter(p => nextOf(p).tier === tier).sort((a, b) => nextOf(a).cost - nextOf(b).cost)[0]
-          if (nowBest?.id !== nextBest?.id) tierDiffs.push(`${tier} 档最便宜 ${nowBest ? `${nowBest.id}(${nowBest.cost})` : '无'} → ${nextBest ? `${nextBest.id}(${nextOf(nextBest).cost})` : '无'}`)
+          if (nowBest?.id !== nextBest?.id) tierDiffs.push(en
+            ? `cheapest ${tier} profile ${nowBest ? `${nowBest.id}(${nowBest.cost})` : 'none'} → ${nextBest ? `${nextBest.id}(${nextOf(nextBest).cost})` : 'none'}`
+            : `${tier} 档最便宜 ${nowBest ? `${nowBest.id}(${nowBest.cost})` : '无'} → ${nextBest ? `${nextBest.id}(${nextOf(nextBest).cost})` : '无'}`)
         }
-        const running = [...this.started.values()].filter(s => (root === undefined || s.root === root) && s.profile && affected.has(s.profile.id)).map(s => `${s.name}（${s.profile!.id}）`)
-        lines.push([
+        const running = [...this.started.values()].filter(s => (root === undefined || s.root === root) && s.profile && affected.has(s.profile.id)).map(s => en ? `${s.name} (${s.profile!.id})` : `${s.name}（${s.profile!.id}）`)
+        lines.push(en ? [
+          `Prices will switch at ${fmt(due)} (in about ${mins(due - at)} min): ${diffs.join('; ')}.`,
+          tierDiffs.length ? ` After the switch: ${tierDiffs.join('; ')}.` : '',
+          ' Tasks dispatched after the switch are routed by the new prices automatically. Re-compare: ',
+          cheaper ? 'some profiles get cheaper, so non-urgent tasks can wait until after the switch; ' : '',
+          pricier ? 'some profiles get pricier, and tasks on them dispatched before the switch start at the current price (providers usually bill at request completion, so a long task may run into the new price); ' : '',
+          running.length ? `affected running subagents: ${running.join(', ')}; decide whether to let them continue or re-dispatch after the switch.` : '',
+        ].join('') : [
           `价格将在 ${fmt(due)}（约 ${mins(due - at)} 分钟后）切换：${diffs.join('；')}。`,
           tierDiffs.length ? `切换后：${tierDiffs.join('；')}。` : '',
           '切换后新派的任务自动按新价格选路。请重新比对：',
@@ -505,8 +519,12 @@ export class Swarm {
       }
     }
     if (!lines.length) {
-      const parts = scheduled.map(p => `${p.id} 现为${p.priceNow?.label ?? ''} ${p.price ? pr(p.price) : '?'}（${p.tier}）${p.priceNow?.nextChangeAt ? `，${fmt(p.priceNow.nextChangeAt)}（约 ${mins(p.priceNow.nextChangeAt - at)} 分钟后）变为${p.priceNow.nextLabel} ${p.priceNow.nextPrice ? pr(p.priceNow.nextPrice) : ''}` : ''}`)
-      lines.push(`价格时段（美元/百万 token，输入/输出）：${parts.join('；')}。选路总按派发时刻的价格。`)
+      const parts = scheduled.map(p => en
+        ? `${p.id} is now ${p.priceNow?.label ?? ''} ${p.price ? pr(p.price) : '?'} (${p.tier})${p.priceNow?.nextChangeAt ? `, switching at ${fmt(p.priceNow.nextChangeAt)} (in about ${mins(p.priceNow.nextChangeAt - at)} min) to ${p.priceNow.nextLabel} ${p.priceNow.nextPrice ? pr(p.priceNow.nextPrice) : ''}` : ''}`
+        : `${p.id} 现为${p.priceNow?.label ?? ''} ${p.price ? pr(p.price) : '?'}（${p.tier}）${p.priceNow?.nextChangeAt ? `，${fmt(p.priceNow.nextChangeAt)}（约 ${mins(p.priceNow.nextChangeAt - at)} 分钟后）变为${p.priceNow.nextLabel} ${p.priceNow.nextPrice ? pr(p.priceNow.nextPrice) : ''}` : ''}`)
+      lines.push(en
+        ? `Price periods (USD per million tokens, input/output): ${parts.join('; ')}. Routing always uses the price at dispatch time.`
+        : `价格时段（美元/百万 token，输入/输出）：${parts.join('；')}。选路总按派发时刻的价格。`)
     }
     return lines.join('\n')
   }
@@ -769,11 +787,11 @@ export class Swarm {
     let best: { id: string; why: string; rank: number } | undefined
     const d = depthCeiling(this.effort.ceilingByDepth, childDepth)
     const dr = canonicalRank(d)
-    if (d && dr !== undefined) best = { id: d, why: `深度 ${childDepth} 上限`, rank: dr }
+    if (d && dr !== undefined) best = { id: d, why: this.config.language === 'en' ? `depth ${childDepth} ceiling` : `深度 ${childDepth} 上限`, rank: dr }
     if (this.effort.childNotAboveParent && (parentDepth >= 1 || this.effort.parentCapAppliesToRoot)) {
       const own = this.agentEffort(parent)
       const r = canonicalRank(own.id)
-      if (own.id && r !== undefined && (!best || r < best.rank)) best = { id: own.id, why: '子级不高于父级', rank: r }
+      if (own.id && r !== undefined && (!best || r < best.rank)) best = { id: own.id, why: this.config.language === 'en' ? 'a child is not above its parent' : '子级不高于父级', rank: r }
     }
     return best ? { id: best.id, why: best.why } : undefined
   }
@@ -944,7 +962,9 @@ export class Swarm {
         const name = (args.name ?? `w${this.seq + 1}`).replace(/[^a-z0-9-]/gi, '-').toLowerCase()
         worktree = await createWorktree({ cwd, root: this.config.isolation.root, branchPrefix: this.config.isolation.branchPrefix, base: this.config.isolation.base, run: this.runIdOf(root), name: attempt > 0 ? `${name}-r${attempt}` : name })
         this.worktrees.set(root, [...this.worktrees.get(root) ?? [], worktree])
-        prompt += `\n\n[dsh-swarm] 你在独立的 git worktree 里工作：${worktree.path}（分支 ${worktree.branch}）。只改这个目录。完成后尽量在该分支提交；没提交的改动会在合并前由主代理代为提交。最终回答写明：改了哪些文件、测试结果、未完成项。`
+        prompt += this.config.language === 'en'
+          ? `\n\n[dsh-swarm] You are working in a separate git worktree: ${worktree.path} (branch ${worktree.branch}). Change files only in this directory. Commit on that branch when you finish if you can; uncommitted changes are committed by the lead before merging. State in your final answer: which files changed, test results, unfinished items.`
+          : `\n\n[dsh-swarm] 你在独立的 git worktree 里工作：${worktree.path}（分支 ${worktree.branch}）。只改这个目录。完成后尽量在该分支提交；没提交的改动会在合并前由主代理代为提交。最终回答写明：改了哪些文件、测试结果、未完成项。`
       }
       // Structured reports only where the provider can enforce the schema; otherwise it would refuse the start.
       let outputSchema: typeof RESULT_SCHEMA | undefined

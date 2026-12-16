@@ -72,49 +72,52 @@ export function delegateDefinition(swarm: Swarm): ToolDefinition {
   // configured adapter-specific ids; the per-profile lists live in the description (refreshed on re-register).
   const configured = offeredEfforts(swarm.profiles)
   const effortEnum = [...EFFORT_LEVELS, ...configured.filter(id => !(EFFORT_LEVELS as readonly string[]).includes(id))]
-  const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `固定 ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? '不支持' : '见系统提示'}`).join('；')
+  const en = cfg.language === 'en'
+  const tr = (zh: string, english: string): string => en ? english : zh
+  const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `${tr('固定', 'pinned')} ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? tr('不支持', 'unsupported') : tr('见系统提示', 'see system prompt')}`).join(tr('；', '; '))
   return {
     name: cfg.toolName,
     host: 'independent',
-    description: '派一个子代理（独立上下文）去做一项自包含的任务，立即返回它的名字；完成后运行时自动把结果通知你。'
-      + '不写模型名：填 task_type、difficulty、reason，由 dsh-swarm 按模型档案、档位上限和供应商可用性选具体模型。'
-      + '档位类比 Gemini：strong≈Pro，standard≈Flash，cheap≈Flash-Lite。档位满了会降档或排队，结果里写明实际档位。',
+    description: tr('派一个子代理（独立上下文）去做一项自包含的任务，立即返回它的名字；完成后运行时自动把结果通知你。', 'Delegate a self-contained task to a subagent with its own context. Returns its name at once; the runtime notifies you with the result when it finishes. ')
+      + tr('不写模型名：填 task_type、difficulty、reason，由 dsh-swarm 按模型档案、档位上限和供应商可用性选具体模型。', 'Do not name a model: pass task_type, difficulty and reason, and dsh-swarm picks one from the model profiles, tier limits and provider availability. ')
+      + tr('档位类比 Gemini：strong≈Pro，standard≈Flash，cheap≈Flash-Lite。档位满了会降档或排队，结果里写明实际档位。', 'Tiers map to Gemini: strong≈Pro, standard≈Flash, cheap≈Flash-Lite. When a tier is full the task is downgraded or queued, and the result states the tier actually used.'),
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['description', 'prompt', 'task_type', 'reason'],
       properties: {
-        description: { type: 'string', description: '3–5 个词的任务标题，用于界面显示。' },
-        prompt: { type: 'string', description: '完整、自包含的任务：目标、相关路径、约束、完成标准、回报格式。子代理看不到这个对话。' },
-        task_type: { type: 'string', enum: swarm.taskTypes.map(t => t.id), description: '任务类型，决定首选模型和默认档位。' },
-        difficulty: { type: 'string', enum: ['low', 'medium', 'high'], description: '难度。默认 medium；high 升一档，low 降一档。' },
-        reason: { type: 'string', description: '为什么派出去、为什么是这个难度。用 strong 档或指定 profile 时必须写清为什么便宜档不行；strong 档用 high 及以上强度时还要写清为什么需要深思考。' },
+        description: { type: 'string', description: tr('3–5 个词的任务标题，用于界面显示。', 'Task title of 3–5 words, shown in the UI.') },
+        prompt: { type: 'string', description: tr('完整、自包含的任务：目标、相关路径、约束、完成标准、回报格式。子代理看不到这个对话。', 'The complete, self-contained task: goal, relevant paths, constraints, done criteria, report format. The subagent cannot see this conversation.') },
+        task_type: { type: 'string', enum: swarm.taskTypes.map(t => t.id), description: tr('任务类型，决定首选模型和默认档位。', 'Task type; decides the preferred model and the default tier.') },
+        difficulty: { type: 'string', enum: ['low', 'medium', 'high'], description: tr('难度。默认 medium；high 升一档，low 降一档。', 'Difficulty. Default medium; high moves one tier up, low one tier down.') },
+        reason: { type: 'string', description: tr('为什么派出去、为什么是这个难度。用 strong 档或指定 profile 时必须写清为什么便宜档不行；strong 档用 high 及以上强度时还要写清为什么需要深思考。', 'Why you delegate and why this difficulty. When using the strong tier or pinning a profile, state why a cheaper tier will not do; for strong at high effort or above, also state why deep reasoning is needed.') },
         reasoning_effort: {
           type: 'string',
           enum: effortEnum,
-          description: '可选：子代理的思考强度。不填按任务类型 × 难度给默认值（见系统提示）。选中的档案不支持时就近映射，结果里写明实际强度；超过深度上限会压到上限。'
-            + (perProfile ? `各档案支持：${perProfile}。` : ''),
+          description: tr('可选：子代理的思考强度。不填按任务类型 × 难度给默认值（见系统提示）。选中的档案不支持时就近映射，结果里写明实际强度；超过深度上限会压到上限。', 'Optional: the subagent\'s reasoning effort. If omitted, the default for task type × difficulty applies (see the system prompt). If the chosen profile does not support it, the nearest level is used and the result states the effort actually used; values above the depth ceiling are capped.')
+            + (perProfile ? tr(`各档案支持：${perProfile}。`, ` Supported per profile: ${perProfile}.`) : ''),
         },
-        ...profileIds.length > 0 ? { profile: { type: 'string', enum: profileIds, description: '可选：指定模型档案 id。只在 reason 里说清原因时使用。' } } : {},
-        name: { type: 'string', description: '可选：子代理名字，小写字母、数字、连字符，以字母开头，最多 32 字符。' },
-        ...cfg.isolation.enabled ? { isolation: { type: 'string', enum: ['none', 'worktree'], description: '改代码的任务用 worktree：在独立 git worktree 里工作，之后用 swarm_merge 合并。' } } : {},
+        ...profileIds.length > 0 ? { profile: { type: 'string', enum: profileIds, description: tr('可选：指定模型档案 id。只在 reason 里说清原因时使用。', 'Optional: pin a model profile id. Use only when the reason explains why.') } } : {},
+        name: { type: 'string', description: tr('可选：子代理名字，小写字母、数字、连字符，以字母开头，最多 32 字符。', 'Optional: subagent name; lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.') },
+        ...cfg.isolation.enabled ? { isolation: { type: 'string', enum: ['none', 'worktree'], description: tr('改代码的任务用 worktree：在独立 git worktree 里工作，之后用 swarm_merge 合并。', 'Use worktree for tasks that change code: the subagent works in a separate git worktree, merged later with swarm_merge.') } } : {},
       },
     },
     output: {
       schema: { type: 'object' },
-      render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderDelegate(value) }],
+      render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderDelegate(value, cfg.language) }],
     },
     isConcurrencySafe: () => true,
     async execute(args: unknown, exec: ToolCtx) {
-      if (!exec.agent) throw new Error(`${cfg.toolName} 需要调用方 Agent`)
+      if (!exec.agent) throw new Error(tr(`${cfg.toolName} 需要调用方 Agent`, `${cfg.toolName} requires a calling agent`))
       return swarm.delegate(args as DelegateArgs, exec.agent, exec.signal)
     },
   } as unknown as ToolDefinition
 }
 
-export function renderDelegate(value: unknown): string {
+export function renderDelegate(value: unknown, language: 'zh' | 'en' = 'zh'): string {
   const v = value as { kind: string; name?: string; tier?: string; profile?: string; requested_tier?: string; notes?: string[]; ticket?: string; position?: number; worktree?: string; branch?: string; effort?: string; requested_effort?: string; effort_source?: string; effective_cost?: number; accounting_tier?: string }
   const notes = v.notes?.length ? `\n${v.notes.join('\n')}` : ''
+  if (language === 'en') return renderDelegateEn(v, notes)
   if (v.kind === 'queued') return `已排队 ${v.ticket}（第 ${v.position} 位，目标档 ${v.requested_tier}）。${notes}`
   const eff = v.effort || v.requested_effort
     ? `，思考强度 ${v.effort ?? '模型默认'}（${v.effort_source === 'explicit' ? '指定' : '默认'} ${v.requested_effort ?? '-'}）${v.effective_cost !== undefined ? `，有效成本 ${v.effective_cost}` : ''}${v.accounting_tier && v.accounting_tier !== v.tier ? `，按有效成本占 ${v.accounting_tier} 档名额` : ''}`
@@ -122,17 +125,29 @@ export function renderDelegate(value: unknown): string {
   return `已启动子代理 ${v.name}：档位 ${v.tier}（申请 ${v.requested_tier}），档案 ${v.profile}${eff}${v.worktree ? `，worktree ${v.worktree}（${v.branch}）` : ''}。${notes}`
 }
 
+type DelegateView = { kind: string; name?: string; tier?: string; profile?: string; requested_tier?: string; ticket?: string; position?: number; worktree?: string; branch?: string; effort?: string; requested_effort?: string; effort_source?: string; effective_cost?: number; accounting_tier?: string }
+
+function renderDelegateEn(v: DelegateView, notes: string): string {
+  if (v.kind === 'queued') return `Queued ${v.ticket} (position ${v.position}, requested tier ${v.requested_tier}).${notes}`
+  const eff = v.effort || v.requested_effort
+    ? `, reasoning effort ${v.effort ?? 'model default'} (${v.effort_source === 'explicit' ? 'explicit' : 'default'} ${v.requested_effort ?? '-'})${v.effective_cost !== undefined ? `, effective cost ${v.effective_cost}` : ''}${v.accounting_tier && v.accounting_tier !== v.tier ? `, counted against the ${v.accounting_tier} tier by effective cost` : ''}`
+    : ''
+  return `Started subagent ${v.name}: tier ${v.tier} (requested ${v.requested_tier}), profile ${v.profile}${eff}${v.worktree ? `, worktree ${v.worktree} (${v.branch})` : ''}.${notes}`
+}
+
 export function mergeDefinition(swarm: Swarm): ToolDefinition {
+  const en = swarm.config.language === 'en'
+  const tr = (zh: string, english: string): string => en ? english : zh
   return {
     name: 'swarm_merge',
     host: 'independent',
-    description: '把本会话 isolation=worktree 派出的子代理分支按派发顺序串行合并进主工作区（--no-ff）。冲突的分支会中止合并并返回冲突文件清单，其余分支照常合并。子代理都完成并验收后再调用。',
+    description: tr('把本会话 isolation=worktree 派出的子代理分支按派发顺序串行合并进主工作区（--no-ff）。冲突的分支会中止合并并返回冲突文件清单，其余分支照常合并。子代理都完成并验收后再调用。', 'Merge the branches of subagents dispatched with isolation=worktree into the main workspace (--no-ff), serially in dispatch order. A conflicting branch aborts its merge and returns the conflicting files; the other branches merge as usual. Call it once all subagents have finished and their work is accepted.'),
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        names: { type: 'array', items: { type: 'string' }, description: '可选：只合并这些子代理名或分支名；省略表示全部。' },
-        cleanup: { type: 'boolean', description: '合并成功后删除 worktree 和分支，默认 true。' },
+        names: { type: 'array', items: { type: 'string' }, description: tr('可选：只合并这些子代理名或分支名；省略表示全部。', 'Optional: merge only these subagent or branch names; omit to merge all.') },
+        cleanup: { type: 'boolean', description: tr('合并成功后删除 worktree 和分支，默认 true。', 'Delete the worktree and branch after a successful merge. Default true.') },
       },
     },
     output: {
@@ -140,7 +155,7 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
       render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value, null, 1) }],
     },
     async execute(args: unknown, exec: ToolCtx) {
-      if (!exec.agent) throw new Error('swarm_merge 需要调用方 Agent')
+      if (!exec.agent) throw new Error(tr('swarm_merge 需要调用方 Agent', 'swarm_merge requires a calling agent'))
       const a = (args ?? {}) as { names?: string[]; cleanup?: boolean }
       return swarm.merge(exec.agent, a.names, a.cleanup ?? true)
     },
@@ -148,28 +163,30 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
 }
 
 export function escalateDefinition(swarm: Swarm): ToolDefinition {
+  const en = swarm.config.language === 'en'
+  const tr = (zh: string, english: string): string => en ? english : zh
   const item = {
     type: 'object',
     additionalProperties: false,
     required: ['action', 'why'],
     properties: {
-      action: { type: 'string', description: '确切的命令或路径。' },
-      why: { type: 'string', description: '为什么需要。' },
-      changes: { type: 'string', description: '会改动什么。' },
-      access: { type: 'string', description: '需要的权限，如工作区外写入、danger-full-access、联网。' },
+      action: { type: 'string', description: tr('确切的命令或路径。', 'The exact command or path.') },
+      why: { type: 'string', description: tr('为什么需要。', 'Why it is needed.') },
+      changes: { type: 'string', description: tr('会改动什么。', 'What it will change.') },
+      access: { type: 'string', description: tr('需要的权限，如工作区外写入、danger-full-access、联网。', 'The access needed, e.g. writes outside the workspace, danger-full-access, network.') },
     },
   }
   return {
     name: ESCALATE_TOOL,
     host: 'independent',
-    description: '子代理专用：登记被拒绝、需要上级用更高权限执行的操作。一次调用交齐全部需求，相关的合并成一条。'
-      + 'dsh-swarm 在你结束时把清单交给上级（中间层会逐层并上去），所以报告里不必重抄。主代理不用这个工具。',
+    description: tr('子代理专用：登记被拒绝、需要上级用更高权限执行的操作。一次调用交齐全部需求，相关的合并成一条。', 'Subagents only: register operations that were denied and need a higher permission level from the parent. Submit all needs in one call and merge related ones into one entry. ')
+      + tr('dsh-swarm 在你结束时把清单交给上级（中间层会逐层并上去），所以报告里不必重抄。主代理不用这个工具。', 'dsh-swarm hands the list to your parent when you finish (middle layers pass it up), so do not repeat it in your report. The lead agent does not use this tool.'),
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['requests'],
       properties: {
-        requests: { type: 'array', minItems: 1, maxItems: NOTICE_MAX_ITEMS, items: item, description: '提权申请清单。' },
+        requests: { type: 'array', minItems: 1, maxItems: NOTICE_MAX_ITEMS, items: item, description: tr('提权申请清单。', 'List of escalation requests.') },
       },
     },
     output: {
@@ -178,7 +195,7 @@ export function escalateDefinition(swarm: Swarm): ToolDefinition {
     },
     isConcurrencySafe: () => true,
     async execute(args: unknown, exec: ToolCtx) {
-      if (!exec.agent) throw new Error(`${ESCALATE_TOOL} 需要调用方 Agent`)
+      if (!exec.agent) throw new Error(tr(`${ESCALATE_TOOL} 需要调用方 Agent`, `${ESCALATE_TOOL} requires a calling agent`))
       return swarm.escalate(exec.agent, (args as { requests?: unknown } | undefined)?.requests)
     },
   } as unknown as ToolDefinition

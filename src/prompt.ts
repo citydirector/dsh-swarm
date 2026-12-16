@@ -35,7 +35,8 @@ function strong(profile: Profile): string[] {
   return Object.entries(profile.strengths).filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 4)
 }
 
-export function profileLine(profile: Profile, effort?: EffortPolicy): string {
+export function profileLine(profile: Profile, effort?: EffortPolicy, language: 'zh' | 'en' = 'zh'): string {
+  if (language === 'en') return profileLineEn(profile, effort)
   const good = strong(profile)
   const weak = profile.weaknesses.slice(0, 2)
   // Time-of-use profiles: print ranges, never the current value, so this section stays stable across a switch.
@@ -55,6 +56,25 @@ export function profileLine(profile: Profile, effort?: EffortPolicy): string {
 }
 
 const round = (n: number): number => Math.round(n * 100) / 100
+
+function profileLineEn(profile: Profile, effort?: EffortPolicy): string {
+  const good = strong(profile)
+  const weak = profile.weaknesses.slice(0, 2)
+  // Time-of-use profiles: print ranges, never the current value, so this section stays stable across a switch.
+  const range = profile.priceRange && (profile.priceRange.costs[0] !== profile.priceRange.costs[1] || profile.priceRange.tiers.length > 1) ? profile.priceRange : undefined
+  const costText = (factor = 1) => range ? `${round(range.costs[0] * factor)}–${round(range.costs[1] * factor)}` : `${round(profile.cost * factor)}`
+  let eff = ''
+  if (effort) {
+    if (profile.pinnedEffort) eff = `, effort pinned at ${profile.pinnedEffort}`
+    else if (profile.efforts?.length) {
+      const hi = profile.efforts.find(id => id === 'high') ?? profile.efforts.at(-1)!
+      eff = `, effort ${profile.efforts.join('/')}${profile.defaultEffort ? ` (model default ${profile.defaultEffort})` : ''}, effective cost ${costText(factorFor(profile, hi, effort.costFactors))} at ${hi}`
+    } else if (profile.efforts) eff = ', effort not selectable'
+    else eff = ', effort unknown (omit it; the model default applies)'
+  }
+  const head = range ? `${range.tiers.join('/')} (by price period), relative cost ${costText()} (current value in the runtime context)` : `${profile.tier}, relative cost ${profile.cost}`
+  return `- ${profile.id}: ${head}${eff}${good.length ? `, strong at ${good.join('/')}` : ''}${weak.length ? `, weaknesses: ${weak.join('; ')}` : ''}`
+}
 
 /** Effort guidance for the root policy (zh). */
 export function effortSection(input: PolicyInput): string[] {
@@ -132,7 +152,7 @@ function rootPolicyEn(input: PolicyInput): string {
     `Task types: ${input.taskTypes.map(task => `${task.id} (${task.defaultTier})`).join(', ')}.`,
     ...input.effort ? [`Reasoning effort: pass reasoning_effort (${offeredEfforts(input.profiles).join(' / ') || 'per profile'}) or omit it for the task-type × difficulty default. Effective cost = profile cost × effort factor; a cheap model at high effort can cost like a standard one. Cheap + high suits narrow, checkable, many-step work; expensive + low suits knowledge- and judgment-heavy work without long reasoning. strong at ${input.effort.highThreshold}+ needs a reason of ${input.effort.minStrongHighReasonChars}+ characters; at most ${input.effort.highConcurrency || 'unlimited'} high-effort children run at once (effort is lowered first).`] : [],
     'Pin a profile only with a stated reason:',
-    ...input.profiles.map(p => profileLine(p, input.effort)),
+    ...input.profiles.map(p => profileLine(p, input.effort, 'en')),
     ...input.escalation ? [leadEscalationPolicy('en')] : [],
   ].join('\n')
 }
@@ -175,6 +195,13 @@ export interface DepthInput {
 function effortLine(input: DepthInput, canDelegate: boolean): string {
   const e = input.effort
   if (!e) return ''
+  if (input.language === 'en') {
+    const own = e.own ? `Your own reasoning effort is ${e.own}.` : ''
+    if (!canDelegate) return own
+    const range = e.offered.length ? e.offered.join('/') : 'per profile'
+    const cap = e.ceiling ? `, at most ${e.ceiling.id} (${e.ceiling.why})` : ''
+    return `${own ? `${own} ` : ''}When delegating, reasoning_effort may be ${range}${cap}; high-effort (≥${e.highThreshold}) concurrency ${e.highLoad}/${e.highCap || '∞'}.`
+  }
   const own = e.own ? `你自己的思考强度 ${e.own}。` : ''
   if (!canDelegate) return own
   const range = e.offered.length ? e.offered.join('/') : '以档案为准'
@@ -183,20 +210,28 @@ function effortLine(input: DepthInput, canDelegate: boolean): string {
 }
 
 export function depthContext(input: DepthInput): string {
-  const occ = `子代理树并发 ${input.running}/${input.limit}；档位占用 strong ${input.load.strong}/${input.tiers.strong.maxConcurrent}、standard ${input.load.standard}/${input.tiers.standard.maxConcurrent}、cheap ${input.load.cheap}/${input.tiers.cheap.maxConcurrent}。`
-  if (input.maxDepth === undefined) return `委派深度：你在第 ${input.depth} 层，上限由后端管理。${occ}${effortLine(input, true)}`
+  const en = input.language === 'en'
+  const occ = en
+    ? `Subagent tree concurrency ${input.running}/${input.limit}; tier load strong ${input.load.strong}/${input.tiers.strong.maxConcurrent}, standard ${input.load.standard}/${input.tiers.standard.maxConcurrent}, cheap ${input.load.cheap}/${input.tiers.cheap.maxConcurrent}.`
+    : `子代理树并发 ${input.running}/${input.limit}；档位占用 strong ${input.load.strong}/${input.tiers.strong.maxConcurrent}、standard ${input.load.standard}/${input.tiers.standard.maxConcurrent}、cheap ${input.load.cheap}/${input.tiers.cheap.maxConcurrent}。`
+  if (input.maxDepth === undefined) {
+    return en
+      ? `Delegation depth: you are at level ${input.depth}; the limit is managed by the backend. ${occ} ${effortLine(input, true)}`.trimEnd()
+      : `委派深度：你在第 ${input.depth} 层，上限由后端管理。${occ}${effortLine(input, true)}`
+  }
   const max = input.maxDepth
   const d = input.depth
   const remaining = Math.max(0, max - d)
   // Levels are spelled out: "at most N levels" alone was read as N agents or as N levels below each agent.
   if (input.language === 'en') {
-    if (max === 0) return `Delegation depth: the limit is 0 levels, so you cannot delegate; do the work directly.`
+    const eff = (can: boolean): string => { const line = effortLine(input, can); return line ? ` ${line}` : '' }
+    if (max === 0) return `Delegation depth: the limit is 0 levels, so you cannot delegate; do the work directly.${eff(false)}`
     if (d === 0) {
       const chain = max === 1 ? 'Your subagents cannot delegate further.' : `Your subagents (level 1) can delegate further; agents at level ${max} cannot.`
-      return `Delegation depth: you are the lead (level 0); subagents go at most ${max} level${max === 1 ? '' : 's'} deep. ${chain} You may delegate with \`${input.toolName}\`. Tree slots ${input.running}/${input.limit}.`
+      return `Delegation depth: you are the lead (level 0); subagents go at most ${max} level${max === 1 ? '' : 's'} deep. ${chain} You may delegate with \`${input.toolName}\`. Tree slots ${input.running}/${input.limit}.${eff(true)}`
     }
     return remaining > 0
-      ? `Delegation depth: you are at level ${d} of at most ${max}; you can delegate ${remaining} more level${remaining === 1 ? '' : 's'} (your subagents will be at level ${d + 1}${d + 1 >= max ? ' and cannot delegate further' : ''}). Tree slots ${input.running}/${input.limit}.`
+      ? `Delegation depth: you are at level ${d} of at most ${max}; you can delegate ${remaining} more level${remaining === 1 ? '' : 's'} (your subagents will be at level ${d + 1}${d + 1 >= max ? ' and cannot delegate further' : ''}). Tree slots ${input.running}/${input.limit}.${eff(true)}`
       : `Delegation depth: you are at level ${d}, the limit (${max}). Do not delegate; do the work directly.`
   }
   if (max === 0) return `委派深度：上限是 0 层，不能委派，直接做。${occ}${effortLine(input, false)}`
