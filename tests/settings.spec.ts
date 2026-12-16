@@ -203,8 +203,9 @@ describe('settings page', () => {
     expect(html).toContain(`.${TREE_CLASS} li::before`)
     // A branch heading is followed by its own nested list.
     expect(html).toMatch(new RegExp(`data-setting-help="nativeSubagent"[\\s\\S]*?<ul class="${TREE_CLASS}"><li><span data-branch="">作用</span><ul class="${TREE_CLASS}"><li>`))
-    // No fixed pixel sizes are left in the page's own text; they all derive from the Host variables.
-    expect(html).not.toMatch(/font-size:\d+px/)
+    // No fixed pixel sizes are left in the page's own text; they all derive from the Host variables. The one
+    // exception is the save drawn like the Host's, which keeps the Host's fixed size.
+    expect(html.replace(/\.dsh-swarm-save\{[^}]*\}/g, '')).not.toMatch(/font-size:\d+px/)
     expect(html).toContain('font-size:var(--dsh-content-font-size, 14px)')
     expect(html).toContain('font-size:var(--dsh-content-font-size-secondary, 13px)')
   })
@@ -512,7 +513,8 @@ describe('settings page layout', () => {
   })
 
   it('every size on the page follows the conversation font size', () => {
-    const html = page()
+    // The save drawn like the Host's keeps the Host's fixed size (checked in the profile page tests).
+    const html = page().replace(/\.dsh-swarm-save\{[^}]*\}/g, '')
     const sizes = [...html.matchAll(/font-size:([^;"]*)/g)].map(m => m[1]!)
     expect(sizes.length).toBeGreaterThan(20)
     expect(sizes.filter(s => !/^(var\(--dsh-(content-font-size|code-font-size)|calc\(var\(--dsh-content-font-size)/.test(s))).toEqual([])

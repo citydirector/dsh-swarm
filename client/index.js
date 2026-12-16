@@ -4788,8 +4788,9 @@ window.__ModuleLoader__.load({
         `.${TREE_CLASS} li::after{content:'';position:absolute;left:.35em;top:.8em;width:.65em;border-top:1px solid ${C.border2}}`,
         `.${TREE_CLASS} [data-branch]{color:${C.fieldText};font-weight:600}`,
         // The profile save is drawn like the Host form's save (SettingsForm.module.css .save): same colours, radius
-        // and box. Its 1px transparent border becomes 1px more padding, and its 13px the page's secondary size.
-        `.${SAVE_CLASS}{appearance:none;border:0;border-radius:var(--dsw-radius-md);padding:6px 15px;font:inherit;font-size:${F.small};line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`,
+        // box and its fixed 13px, the one size on the page that does not follow the conversation font size. Its 1px
+        // transparent border becomes 1px more padding.
+        `.${SAVE_CLASS}{appearance:none;border:0;border-radius:var(--dsw-radius-md);padding:6px 15px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}`,
         `.${SAVE_CLASS}:disabled{opacity:.4;cursor:default}`,
         `.${SAVE_CLASS}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`
       ].join("");

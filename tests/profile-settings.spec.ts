@@ -763,7 +763,8 @@ describe('settings page with profiles', () => {
     // The sections add no settings rows, no second stylesheet and no fixed type size.
     expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
     expect(html.match(/<style>/g)).toHaveLength(1)
-    expect(html).not.toMatch(/font-size:\d+px/)
+    // The save drawn like the Host's keeps the Host's fixed size; nothing else is in fixed pixels.
+    expect(html.replace(/\.dsh-swarm-save\{[^}]*\}/g, '')).not.toMatch(/font-size:\d+px/)
     expect(html).not.toContain('background:transparent')
     // English page, same data.
     const en = render(leafForm(), profiles, 'en')
@@ -944,7 +945,9 @@ describe('settings page with profiles', () => {
     const borders = [...html.matchAll(/border[a-z-]*:([^;"]*)/g)].map(m => m[1]!)
     expect(borders.length).toBeGreaterThan(30)
     expect(borders.filter(b => /transparent/.test(b))).toEqual([])
-    const sizes = [...html.matchAll(/font-size:([^;"]*)/g)].map(m => m[1]!)
+    // The one exception: the profile save copies the Host save, fixed 13px included, so the two buttons match.
+    expect(html).toMatch(/\.dsh-swarm-save\{[^}]*font-size:13px;/)
+    const sizes = [...html.replace(/\.dsh-swarm-save\{[^}]*\}/g, '').matchAll(/font-size:([^;"]*)/g)].map(m => m[1]!)
     expect(sizes.filter(s => !/^(var\(--dsh-(content-font-size|code-font-size)|calc\(var\(--dsh-content-font-size)/.test(s))).toEqual([])
   })
 
