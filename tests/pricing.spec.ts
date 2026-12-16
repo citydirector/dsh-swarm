@@ -190,6 +190,19 @@ describe('swarm: clock, context notices, refresh warnings', () => {
     s.dispose()
   })
 
+  it('reports a missing tier only when the price source did not fill it', async () => {
+    const cfg = make({ profiles: [
+      { id: 'group-opus-5.5', route: { provider: 'gw', model: 'group/opus-5.5' }, strengths: { coding: 4 } },
+      { id: 'unpriced', route: { provider: 'gw', model: 'zz-no-such-model' }, strengths: { coding: 3 } },
+    ] })
+    const s = new Swarm(ctxWith(), cfg, fetch)
+    const w = (await s.loadProfiles({ refreshPrices: true })).join('\n')
+    expect(s.profiles.find(p => p.id === 'group-opus-5.5')).toMatchObject({ tier: 'strong', provenance: { tier: 'online' } })
+    expect(w).not.toContain('档案 group-opus-5.5 没有 tier')
+    expect(w).toContain('档案 unpriced 没有 tier、price、cost，暂按 standard 处理')
+    s.dispose()
+  })
+
   it('a tier that changes with the period is announced and applied', async () => {
     const clock = { t: T(14, 23, 50) }
     const cfg = Config({ catalogAutofill: false, ledger: { file: '' }, profiles: [

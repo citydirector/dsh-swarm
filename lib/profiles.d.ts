@@ -13,12 +13,19 @@ export interface NormalizeResult {
 }
 /** Apply defaults and derive tier/cost. Never invents strengths: missing keys stay missing and score as neutral. */
 /**
- * `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
- * `coverageWarnings`, for callers that fill strengths and tiers afterwards.
- */
+* `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
+ * `coverageWarnings`, and the "no tier" warning to `defaultTierWarnings`, for callers
+ * that fill strengths and tiers afterwards.
+*/
 export declare function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts?: {
     deferCoverage?: boolean;
 }): NormalizeResult;
+/**
+ * Profiles whose tier is still the standard fallback. Run after price sources:
+ * a price found online sets the tier, so checking earlier reports a gap that
+ * is filled moments later. `skip` holds ids the caller reported together.
+ */
+export declare function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip?: ReadonlySet<string>): string[];
 /** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
 export declare function coverageWarnings(profiles: readonly Profile[], policy: Pick<SelectionPolicy, 'defaultStrength'>, opts?: {
     strengths?: boolean;

@@ -23,7 +23,7 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
-import { autofillFromCatalog, coverageWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
+import { autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
 import type { CatalogReader } from './profiles.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
@@ -343,6 +343,7 @@ export class Swarm {
     }
     deriveEffortCosts(normalized.profiles, this.effort)
     // After price sources and boards: earlier these would report gaps that were filled since.
+    warnings.push(...defaultTierWarnings(normalized.profiles, new Set(inputs.filter(i => i.origin === 'host-whitelist').map(i => i.id))))
     warnings.push(...coverageWarnings(normalized.profiles, this.config.selection, { prices: this.config.catalogAutofill }))
     if (this.disposed) return warnings
     this.profiles = normalized.profiles

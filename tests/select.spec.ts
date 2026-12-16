@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { select, shiftTier, rankCandidates } from '../src/select.ts'
 import type { SelectContext } from '../src/select.ts'
-import { normalizeProfiles, tierFromPrice, profilesFromRoutes, autofillFromCatalog } from '../src/profiles.ts'
+import { defaultTierWarnings, normalizeProfiles, tierFromPrice, profilesFromRoutes, autofillFromCatalog } from '../src/profiles.ts'
 import { DEFAULT_TASK_TYPES, DEFAULT_TIERS, Config } from '../src/config.ts'
 import type { ProfileInput, SelectionPolicy } from '../src/types.ts'
 
@@ -131,6 +131,17 @@ describe('profiles', () => {
     const { profiles: ps, warnings } = normalizeProfiles([input], policy)
     expect(ps[0]).toMatchObject({ tier: 'standard', provenance: { tier: 'default', cost: 'default' } })
     expect(warnings.join('\n')).not.toContain('没有 tier')
+  })
+
+  it('leaves the missing-tier warning to the caller when coverage is deferred', () => {
+    const input = [{ id: 'bare', route: { provider: 'p', model: 'm' } }]
+    expect(normalizeProfiles(input, policy).warnings.join('\n')).toContain('档案 bare 没有 tier')
+    const deferred = normalizeProfiles(input, policy, { deferCoverage: true })
+    expect(deferred.warnings.join('\n')).not.toContain('没有 tier')
+    expect(defaultTierWarnings(deferred.profiles)).toEqual(['档案 bare 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。'])
+    expect(defaultTierWarnings(deferred.profiles, new Set(['bare']))).toEqual([])
+    deferred.profiles[0]!.provenance.tier = 'online'
+    expect(defaultTierWarnings(deferred.profiles)).toEqual([])
   })
 
   it('autofills context window and vision from the catalog without touching user values', async () => {

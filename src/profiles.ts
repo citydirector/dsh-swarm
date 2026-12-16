@@ -23,9 +23,10 @@ export interface NormalizeResult {
 
 /** Apply defaults and derive tier/cost. Never invents strengths: missing keys stay missing and score as neutral. */
 /**
- * `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
- * `coverageWarnings`, for callers that fill strengths and tiers afterwards.
- */
+* `deferCoverage`: leave the "no strengths" and "no profile in tier X" warnings to
+ * `coverageWarnings`, and the "no tier" warning to `defaultTierWarnings`, for callers
+ * that fill strengths and tiers afterwards.
+*/
 export function normalizeProfiles(inputs: readonly ProfileInput[], policy: SelectionPolicy, opts: { deferCoverage?: boolean } = {}): NormalizeResult {
   const warnings: string[] = []
   const seen = new Set<string>()
@@ -51,7 +52,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     else {
       tier = 'standard'; provenance.tier = 'default'
       // Whitelist-generated profiles are reported once by the caller; a price source may still set their tier.
-      if (input.origin !== 'host-whitelist') warnings.push(`档案 ${input.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。`)
+      if (input.origin !== 'host-whitelist' && !opts.deferCoverage) warnings.push(...defaultTierWarnings([{ id: input.id, provenance }]))
     }
     let cost: number
     if (input.cost !== undefined) { cost = input.cost; provenance.cost = 'user' }
@@ -98,6 +99,16 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
   }
   if (!opts.deferCoverage) warnings.push(...coverageWarnings(profiles, policy, { strengths: false }))
   return { profiles, warnings }
+}
+
+/**
+ * Profiles whose tier is still the standard fallback. Run after price sources:
+ * a price found online sets the tier, so checking earlier reports a gap that
+ * is filled moments later. `skip` holds ids the caller reported together.
+ */
+export function defaultTierWarnings(profiles: readonly Pick<Profile, 'id' | 'provenance'>[], skip: ReadonlySet<string> = new Set()): string[] {
+  return profiles.filter(p => p.provenance.tier === 'default' && !skip.has(p.id))
+    .map(p => `档案 ${p.id} 没有 tier、price、cost，暂按 standard 处理。请补上其中一项，或启用价格源按价格定档。`)
 }
 
 /** Profiles still without any strength, and tiers without a profile (time-of-use tiers count in every period). */
