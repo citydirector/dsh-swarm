@@ -251,6 +251,17 @@ export function parseField(kind: ProfileFieldKind, text: string): { value: unkno
  */
 export type ProfileOp = { op: 'set'; path: readonly string[]; value: unknown } | { op: 'unset'; path: readonly string[] }
 
+/**
+ * A refusal of the settings page's edits. `code` and `params` let the page word the reason in its own
+ * language; `message` stays the Chinese text for hosts and logs that only show a string.
+ */
+export class ProfileOpError extends Error {
+  constructor(readonly code: string, readonly params: Record<string, string | number>, message: string) {
+    super(message)
+    this.name = 'ProfileOpError'
+  }
+}
+
 export const WATCH_PATH = ['leaderboards', 'versions', 'watch'] as const
 /** Profile keys the page may write. Everything else in a profile stays in the config file. */
 export const PROFILE_KEYS: readonly string[] = ['route', 'tier', 'cost', 'price', 'strengths', 'cacheHitRatio', 'efforts', 'maxConcurrent', 'enabled']
@@ -260,13 +271,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typ
 
 /** Ops arrive as JSON from the browser: check the shape before trusting the type. */
 function checkOp(item: unknown): ProfileOp {
-  if (!isObject(item) || (item.op !== 'set' && item.op !== 'unset') || !Array.isArray(item.path) || item.path.some(k => typeof k !== 'string')) throw new Error('无效的修改项。')
+  if (!isObject(item) || (item.op !== 'set' && item.op !== 'unset') || !Array.isArray(item.path) || item.path.some(k => typeof k !== 'string')) throw new ProfileOpError('bad-op', {}, '无效的修改项。')
   return item as unknown as ProfileOp
 }
 
 /** A path segment must be an own-property name: the prototype chain is never written through. */
 function segment(key: string): string {
-  if (key === '' || key === '__proto__' || key === 'constructor' || key === 'prototype') throw new Error(`无效的配置键：${JSON.stringify(key)}。`)
+  if (key === '' || key === '__proto__' || key === 'constructor' || key === 'prototype') throw new ProfileOpError('bad-key', { key: JSON.stringify(key) }, `无效的配置键：${JSON.stringify(key)}。`)
   return key
 }
 
@@ -294,29 +305,29 @@ function unsetIn(node: unknown, path: readonly string[]): unknown {
 
 function editProfile(config: Record<string, unknown>, rest: readonly string[], op: ProfileOp): Record<string, unknown> {
   const id = rest[0]
-  if (id === undefined) throw new Error('不能整体替换 profiles。')
+  if (id === undefined) throw new ProfileOpError('replace-profiles', {}, '不能整体替换 profiles。')
   const raw = config.profiles
   let list: unknown[] = []
   if (Array.isArray(raw)) list = raw
-  else if (raw !== undefined) throw new Error('配置里的 profiles 不是列表（可能是表达式），请直接在配置文件里改。')
+  else if (raw !== undefined) throw new ProfileOpError('profiles-not-list', {}, '配置里的 profiles 不是列表（可能是表达式），请直接在配置文件里改。')
   const index = list.findIndex(p => isObject(p) && p.id === id)
   const leaf = rest.slice(1)
   if (leaf.length === 0) {
-    if (op.op === 'unset') throw new Error('设置页不删除档案；要停用请关掉它的「启用」。')
-    if (index >= 0) throw new Error(`档案 ${id} 已在配置里，不能整体覆盖。`)
+    if (op.op === 'unset') throw new ProfileOpError('no-delete-profile', {}, '设置页不删除档案；要停用请关掉它的「启用」。')
+    if (index >= 0) throw new ProfileOpError('profile-exists', { id }, `档案 ${id} 已在配置里，不能整体覆盖。`)
     const value = op.value
     const route = isObject(value) ? value.route : undefined
     if (!isObject(value) || value.id !== id || !isObject(route) || typeof route.provider !== 'string' || route.provider === '' || typeof route.model !== 'string' || route.model === '') {
-      throw new Error(`新档案 ${id} 需要 id 和 route（provider、model）。`)
+      throw new ProfileOpError('new-profile-needs-route', { id }, `新档案 ${id} 需要 id 和 route（provider、model）。`)
     }
     const extra = Object.keys(value).find(k => k !== 'id' && !PROFILE_KEYS.includes(k))
-    if (extra !== undefined) throw new Error(`设置页不写档案的 ${extra}。`)
+    if (extra !== undefined) throw new ProfileOpError('profile-extra-key', { key: extra }, `设置页不写档案的 ${extra}。`)
     return { ...config, profiles: [...list, value] }
   }
-  if (index < 0) throw new Error(`档案 ${id} 不在配置里。`)
+  if (index < 0) throw new ProfileOpError('profile-missing', { id }, `档案 ${id} 不在配置里。`)
   const key = leaf[0]!
-  if (!PROFILE_KEYS.includes(key)) throw new Error(key === 'id' ? '档案 id 不能在设置页改。' : `设置页不改档案的 ${key}。`)
-  if (op.op === 'unset' && key === 'route') throw new Error('route 是必填项，不能清除。')
+  if (!PROFILE_KEYS.includes(key)) throw key === 'id' ? new ProfileOpError('profile-id-locked', {}, '档案 id 不能在设置页改。') : new ProfileOpError('profile-key-forbidden', { key }, `设置页不改档案的 ${key}。`)
+  if (op.op === 'unset' && key === 'route') throw new ProfileOpError('route-required', {}, 'route 是必填项，不能清除。')
   const profiles = [...list]
   profiles[index] = op.op === 'set' ? setIn(list[index], leaf, op.value) : unsetIn(list[index], leaf)
   return { ...config, profiles }
@@ -324,20 +335,20 @@ function editProfile(config: Record<string, unknown>, rest: readonly string[], o
 
 function editWatch(config: Record<string, unknown>, path: readonly string[], op: ProfileOp): Record<string, unknown> {
   const leaf = path.slice(WATCH_PATH.length + 1)
-  if (leaf.length > 1 || (leaf[0] !== undefined && !WATCH_KEYS.includes(leaf[0]))) throw new Error(`版本监测在设置页只改 ${WATCH_KEYS.join('、')}。`)
+  if (leaf.length > 1 || (leaf[0] !== undefined && !WATCH_KEYS.includes(leaf[0]))) throw new ProfileOpError('watch-keys', { keys: WATCH_KEYS.join(',') }, `版本监测在设置页只改 ${WATCH_KEYS.join('、')}。`)
   if (op.op === 'unset') {
     const out = unsetIn(config, path)
     return isObject(out) ? out : {}
   }
   if (leaf.length === 0) {
     const value = op.value
-    if (!isObject(value) || typeof value.family !== 'string' || value.family.trim() === '') throw new Error('版本监测需要 family（型号基名）。')
-    if (Object.keys(value).some(k => !WATCH_KEYS.includes(k)) || (value.modelsDev !== undefined && typeof value.modelsDev !== 'string')) throw new Error(`版本监测在设置页只写 ${WATCH_KEYS.join('、')}。`)
+    if (!isObject(value) || typeof value.family !== 'string' || value.family.trim() === '') throw new ProfileOpError('watch-needs-family', {}, '版本监测需要 family（型号基名）。')
+    if (Object.keys(value).some(k => !WATCH_KEYS.includes(k)) || (value.modelsDev !== undefined && typeof value.modelsDev !== 'string')) throw new ProfileOpError('watch-keys-write', { keys: WATCH_KEYS.join(',') }, `版本监测在设置页只写 ${WATCH_KEYS.join('、')}。`)
     let node: unknown = config
     for (const k of path) node = isObject(node) && Object.hasOwn(node, k) ? node[k] : undefined
-    if (node !== undefined) throw new Error(`档案 ${path[WATCH_PATH.length]!} 已有版本监测设置，不能整体覆盖。`)
+    if (node !== undefined) throw new ProfileOpError('watch-exists', { id: path[WATCH_PATH.length]! }, `档案 ${path[WATCH_PATH.length]!} 已有版本监测设置，不能整体覆盖。`)
   } else if (typeof op.value !== 'string' || op.value.trim() === '') {
-    throw new Error(`版本监测的 ${leaf[0]!} 要填非空文字。`)
+    throw new ProfileOpError('watch-value-text', { key: leaf[0]! }, `版本监测的 ${leaf[0]!} 要填非空文字。`)
   }
   return setIn(config, path, op.value) as Record<string, unknown>
 }
@@ -345,7 +356,7 @@ function editWatch(config: Record<string, unknown>, path: readonly string[], op:
 /**
  * Apply the page's edits to the row's raw config and return the next raw config. Only the addressed keys
  * change: nothing is resolved against the schema, so defaults and values filled by price sources or boards
- * are never copied in. Throws (in the plugin's prompt language, Chinese) on any path outside the profile
+ * are never copied in. Throws a ProfileOpError (message in Chinese, plus a code and params for the page) on any path outside the profile
  * keys and the version watch; value ranges are left to the Host, which validates the result against Config.
  */
 export function applyProfileOps(config: Record<string, unknown>, ops: readonly ProfileOp[]): Record<string, unknown> {
@@ -355,7 +366,7 @@ export function applyProfileOps(config: Record<string, unknown>, ops: readonly P
     const path = op.path
     if (path[0] === 'profiles') next = editProfile(next, path.slice(1), op)
     else if (path.length > WATCH_PATH.length && WATCH_PATH.every((k, i) => path[i] === k)) next = editWatch(next, path, op)
-    else throw new Error(`档案设置只改 profiles 和 ${WATCH_PATH.join('.')}，不改 ${path.join('.') || '（空路径）'}。`)
+    else throw new ProfileOpError('bad-path', { allowed: WATCH_PATH.join('.'), path: path.join('.') }, `档案设置只改 profiles 和 ${WATCH_PATH.join('.')}，不改 ${path.join('.') || '（空路径）'}。`)
   }
   return next
 }

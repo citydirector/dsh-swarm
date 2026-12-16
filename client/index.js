@@ -56,140 +56,73 @@ window.__ModuleLoader__.load({
         return language === "zh" ? `${base}·降档` : `${base} (downgraded)`;
       }
     
-      // client-src/model.ts
-      var COPY = {
-        zh: {
-          tab: "swarm",
-          empty: "本会话还没有子代理分派。子代理会话的状态显示在主会话的 swarm 标签页里；任何界面都可以用 /swarm-status 查看。",
-          tiers: "档位占用",
-          tree: "子代理树",
-          high: "高强度",
-          depth: "最大深度",
-          queuedN: (n) => `排队 ${n}`,
-          runs: "子代理",
-          none: "无",
-          cols: ["名称", "profile", "模型", "强度", "档位", "状态", "耗时"],
-          native: "原生",
-          warnings: "原生守卫提醒",
-          versions: "上游版本提醒",
-          ledger: (n) => `最近分派（${n} 条）`,
-          updated: (s) => `更新于 ${s} 前`,
-          usage: "子代理用量",
-          usageCols: ["名称", "profile", "调用", "输入", "缓存读/写", "输出", "命中率", "花费"],
-          usageTotal: "合计",
-          unknown: "用量未知",
-          unpriced: (r) => `未计价：${r}`
-        },
-        en: {
-          tab: "swarm",
-          empty: "No delegations in this conversation yet. A subagent session shows its tree in the main conversation's swarm tab; /swarm-status works in any client.",
-          tiers: "Tiers",
-          tree: "Tree",
-          high: "High effort",
-          depth: "max depth",
-          queuedN: (n) => `${n} queued`,
-          runs: "Subagents",
-          none: "none",
-          cols: ["Name", "Profile", "Model", "Effort", "Tier", "State", "Time"],
-          native: "native",
-          warnings: "Native guard",
-          versions: "Upstream versions",
-          ledger: (n) => `Recent dispatches (${n})`,
-          updated: (s) => `updated ${s} ago`,
-          usage: "Subagent usage",
-          usageCols: ["Name", "Profile", "Calls", "Input", "Cache r/w", "Output", "Hit", "Cost"],
-          usageTotal: "Total",
-          unknown: "usage unknown",
-          unpriced: (r) => `unpriced: ${r}`
-        }
+      // src/types.ts
+      var TIERS = ["cheap", "standard", "strong"];
+    
+      // src/profile-fields.ts
+      var SETTINGS_ROUTE = "/api/dsh-swarm/settings";
+      var SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
+      var SOURCE_LABELS = {
+        "user": ["手写", "Hand-written"],
+        "user-global": ["手写（全局 usage.cacheHitRatio）", "Hand-written (global usage.cacheHitRatio)"],
+        "litellm": ["LiteLLM 价格", "LiteLLM prices"],
+        "epoch": ["Epoch", "Epoch"],
+        "terminalbench": ["Terminal-Bench", "Terminal-Bench"],
+        "arcprize": ["ARC Prize", "ARC Prize"],
+        "lechmazur": ["lechmazur 写作", "lechmazur Writing"],
+        "opencompass": ["OpenCompass 司南", "OpenCompass"],
+        "leaderboard": ["榜单", "Leaderboard"],
+        "catalog": ["宿主目录", "Host catalog"],
+        "whitelist": ["宿主白名单", "Host whitelist"],
+        "measured-session": ["实测（本会话用量）", "Measured (this session)"],
+        "measured-global": ["实测（全局用量）", "Measured (global usage)"],
+        "derived": ["推导", "Derived"],
+        "default": ["默认值", "Default"]
       };
-      function runView(r, now, lang2) {
-        const tone2 = r.state === "running" ? r.downgraded ? "warn" : "active" : r.state === "queued" ? "queued" : r.state === "dropped" ? "warn" : "done";
-        const tier = r.downgraded && r.requestedTier && r.tier ? `${r.requestedTier}→${r.tier}` : r.tier ?? r.requestedTier ?? "-";
-        const stop = r.stopReason && r.state !== "running" && r.stopReason !== "completed" ? ` · ${r.stopReason}` : "";
-        return {
-          key: r.id,
-          name: r.name ?? r.id,
-          title: [r.description, r.taskType && `${r.taskType}/${r.difficulty ?? "-"}`, r.depth !== void 0 && `depth ${r.depth}`].filter(Boolean).join(" · "),
-          profile: r.profile ?? "-",
-          model: r.model ?? "-",
-          effort: r.effort ?? "-",
-          tier,
-          state: stateLabel(r, lang2) + stop,
-          tone: tone2,
-          time: duration(elapsed(r, now)),
-          native: r.source === "native"
-        };
+      function formatPercent(ratio) {
+        return `${(ratio * 100).toFixed(1)}%`;
       }
-      var num = (n) => n.toLocaleString("en-US");
-      var pct = (h) => h === void 0 ? "-" : `${Math.round(h * 1e3) / 10}%`;
-      var usd = (c) => c === void 0 ? "-" : `$${c < 0.01 && c > 0 ? c.toFixed(4) : c.toFixed(2)}`;
-      function usageRowView(r, lang2) {
-        const t = COPY[lang2];
-        return {
-          key: r.id,
-          name: r.name,
-          profile: r.profile ?? "-",
-          calls: r.unknown ? t.unknown : num(r.calls),
-          input: r.unknown ? "-" : num(r.input),
-          cache: r.unknown ? "-" : `${num(r.cacheRead)} / ${num(r.cacheWrite)}`,
-          output: r.unknown ? "-" : num(r.output),
-          hit: pct(r.hit),
-          cost: usd(r.cost),
-          unknown: r.unknown === true
-        };
+      var PRICE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
+      var LOG_LIMIT = 200;
+      var LOG_RECENT_MS = 24 * 60 * 60 * 1e3;
+      function fieldKind(key) {
+        if (key === "tier") return "tier";
+        if (key === "cost" || key.startsWith("price.")) return "number";
+        if (key === "cacheHitRatio") return "ratio";
+        if (key === "maxConcurrent") return "natural";
+        if (key.startsWith("strengths.")) return "score";
+        if (key === "efforts") return "list";
+        if (key === "enabled") return "boolean";
+        if (key === "route") return "route";
+        if (key === "watch.family" || key === "watch.modelsDev") return "text";
+        return void 0;
       }
-      function usageView(u, lang2) {
-        if (!u?.rows.length) return void 0;
-        const t = COPY[lang2];
-        const total = {
-          key: "total",
-          name: t.usageTotal,
-          profile: "",
-          calls: num(u.total.calls),
-          input: num(u.total.input),
-          cache: `${num(u.total.cacheRead)} / ${num(u.total.cacheWrite)}`,
-          output: num(u.total.output),
-          hit: pct(u.total.hit),
-          cost: usd(u.total.cost),
-          unknown: false
-        };
-        return { rows: u.rows.map((r) => usageRowView(r, lang2)), total, ...u.total.unpriced.length ? { note: t.unpriced(u.total.unpriced.join(", ")) } : {} };
+      function formatField(kind, value) {
+        if (value === void 0 || value === null) return "";
+        if (kind === "list") return Array.isArray(value) ? value.join(", ") : "";
+        if (kind === "boolean") return value === true ? "true" : "false";
+        if (kind === "route") return "";
+        return typeof value === "number" || typeof value === "string" ? String(value) : "";
       }
-      function panelView(status, now, lang2) {
-        const t = COPY[lang2];
-        if (!status || status.runs.length === 0 && status.ledger.length === 0 && status.warnings.length === 0) {
-          return { empty: true, summary: [], tiers: [], runs: [], warnings: [], versions: [], ledger: [], ledgerTitle: "", updated: "", live: false };
+      function parseField(kind, text) {
+        const t = text.trim();
+        if (kind === "boolean") return t === "true" ? { value: true } : t === "false" ? { value: false } : void 0;
+        if (kind === "route") return void 0;
+        if (t === "") return "clear";
+        if (kind === "tier") return TIERS.includes(t) ? { value: t } : void 0;
+        if (kind === "text") return { value: t };
+        if (kind === "list") {
+          const items = [...new Set(t.split(/[\s,，、\/]+/).filter((s) => s.length > 0))];
+          return items.length > 0 ? { value: items } : "clear";
         }
-        const tiers = status.tiers.map((x) => ({
-          tier: x.tier,
-          text: `${x.running}/${x.max}${x.queued ? ` · ${t.queuedN(x.queued)}` : ""}`,
-          full: x.max > 0 && x.running >= x.max
-        }));
-        const summary = [
-          `${t.tree} ${status.tree.running}/${status.tree.limit}${status.tree.maxDepth !== void 0 ? ` · ${t.depth} ${status.tree.maxDepth}` : ""}`,
-          `${t.high} ${status.high.running}/${status.high.max} (≥${status.high.threshold})`
-        ];
-        const ledger = status.ledger.slice().reverse().map((l) => {
-          const time = l.at.length >= 19 ? l.at.slice(11, 19) : l.at;
-          const tier = l.tier && l.tier !== l.requestedTier ? `${l.requestedTier}→${l.tier}` : l.tier ?? l.requestedTier;
-          return `${time} ${l.outcome} · ${l.taskType}/${l.difficulty} · ${tier}${l.profile ? ` · ${l.profile}` : ""}${l.effort ? ` · ${l.effort}` : ""}${l.child ? ` → ${l.child}` : ""}`;
-        });
-        const usage = usageView(status.usage, lang2);
-        return {
-          empty: false,
-          ...usage ? { usage } : {},
-          summary,
-          tiers,
-          runs: status.runs.map((r) => runView(r, now, lang2)),
-          warnings: status.warnings.filter((w) => w.outcome !== "version").reverse().map((w) => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
-          versions: status.warnings.filter((w) => w.outcome === "version").map((w) => w.text),
-          ledger,
-          ledgerTitle: t.ledger(ledger.length),
-          updated: t.updated(duration(now - status.at)),
-          live: status.runs.some((r) => r.state === "running" || r.state === "queued")
-        };
+        const n = Number(t);
+        if (!Number.isFinite(n) || n < 0) return void 0;
+        if (kind === "ratio" && n > 1) return void 0;
+        if (kind === "score" && n > 5) return void 0;
+        if (kind === "natural" && !Number.isInteger(n)) return void 0;
+        return { value: n };
       }
+      var WATCH_PATH = ["leaderboards", "versions", "watch"];
     
       // src/board-settings.ts
       var CACHE_CADENCE = [
@@ -423,6 +356,1941 @@ window.__ModuleLoader__.load({
           ]
         };
         return { [`leaderboards.${b.id}.enabled`]: enabled, [`leaderboards.${b.id}.refresh`]: refresh, [`leaderboards.${b.id}.match`]: match };
+      }
+    
+      // src/settings-layout.ts
+      var GROUP_NOTES = {
+        general: [
+          ["插件的总开关和提示注入：插件是否运行、主代理收到什么提示、提示用什么语言。", "The master switch and prompt injection: whether the plugin runs, what the root agent is told, and in which language."]
+        ],
+        guard: [
+          ["管原生 subagent 调用：违反档案规则的调用是提醒、拦截还是放行，以及要不要让所有子代理都改走 swarm_delegate。", "Controls native subagent calls: remind, block or allow a call that breaks the profile rules, and whether every subagent must go through swarm_delegate."]
+        ],
+        routing: [
+          ["选档和排队：每档同时能跑几个子代理，档位满了怎么办，供应商出故障时怎么改派，档案缺的信息从哪里补。", "Picking and queueing: how many subagents each tier runs at once, what happens when a tier is full, how a provider failure is handled, and where missing profile data is filled from."]
+        ],
+        effort: [
+          ["管思考强度（reasoning effort）：强度怎么折成成本，下级强度怎么限制，高强度子代理有几个名额。", "Controls reasoning effort: how an effort turns into cost, how the effort of a child is capped, and how many high-effort subagents may run."]
+        ],
+        prices: [
+          ["决定档案的价格从哪来。价格用来定档位（cheap / standard / strong）和相对成本；手写的价格永远优先于在线价格。", "Decides where the price of a profile comes from. Prices set the tier (cheap / standard / strong) and the relative cost; a handwritten price always wins over an online one."]
+        ],
+        scores: [
+          ["能力分是 0–5 的数，选路按它挑模型。来自榜单的能力分 = 模型在榜内的百分位 × 5，保留一位小数：只看名次，不看榜单原来的分数尺度。", "A strength is a number from 0 to 5 that routing uses to pick a model. A board score is the in-board percentile of the model × 5, to one decimal: only the rank counts, not the scale of the board."],
+          ["优先级：手写的能力分永远不被覆盖。多个来源写同一个能力键时，按 Epoch、Terminal-Bench、ARC Prize、lechmazur、OpenCompass 的顺序套用，后面的覆盖前面的。所有来源默认关闭，开启后会联网。", "Priority: a handwritten strength is never overwritten. When several sources write one key they apply in the order Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass, and the later one wins. Every source is off by default and uses the network once on."],
+          ["/swarm-scores refresh（宿主不会在设置页显示这条命令）：立即重新拉取所有已启用的价格表、能力榜单和版本监测，不管缓存多旧、拉取时机选了什么；关闭的来源不拉。", "/swarm-scores refresh (the Host does not list this command on the settings page): fetches every enabled price table, score board and version watch at once, whatever the cache age or fetch timing; a source that is off is not fetched."]
+        ],
+        more: [
+          ["两个可选功能：git worktree 隔离，以及会话里的 swarm 标签页。", "Two optional features: git worktree isolation and the swarm tab in conversations."]
+        ]
+      };
+      var FACT_LABELS = {
+        publisher: ["发布方", "Publisher"],
+        measures: ["测什么", "What it measures"],
+        keys: ["写哪些能力键", "Ability keys written"],
+        license: ["许可", "License"],
+        cadence: ["更新", "Updates"]
+      };
+      var EPOCH_FACTS = {
+        publisher: ["Epoch AI，Benchmarking Hub 的公开数据包（epoch.ai/data/benchmark_data.zip，约 2.4 MB）。", "Epoch AI, from the public data package of its Benchmarking Hub (epoch.ai/data/benchmark_data.zip, about 2.4 MB)."],
+        measures: ["五个基准：MirrorCode、FrontierMath Tiers 1–3 v2、ARC-AGI-2、Furniture Assembly、SimpleQA Verified；同一模型的多个思考强度取最高分。", "Five benchmarks: MirrorCode, FrontierMath Tiers 1–3 v2, ARC-AGI-2, Furniture Assembly, SimpleQA Verified; several effort levels of one model count as the best score."],
+        keys: ["coding、agentic、math、reasoning、vision、knowledge。toolUse、longContext、chinese、writing、instruction、dataAnalysis、research 没有对应基准，Epoch 不写。", "coding, agentic, math, reasoning, vision, knowledge. toolUse, longContext, chinese, writing, instruction, dataAnalysis and research have no benchmark; Epoch does not write them."],
+        license: ["CC BY 4.0，使用须署名：Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks。", "CC BY 4.0; credit: Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks."],
+        cadence: [`来源侧：没有写明更新周期。${CACHE_CADENCE[0]}`, `Source side: no update schedule is stated. ${CACHE_CADENCE[1]}`]
+      };
+      var VERSIONS_FACTS = {
+        publisher: ["models.dev、OpenRouter 和 Hugging Face（可选）三个公开目录，不需要密钥。", "Three public catalogs: models.dev, OpenRouter and Hugging Face (optional); no key is needed."],
+        measures: ["不是能力榜：查被监测档案的 API 名现在对应哪个日期版本，榜单分数只在版本对得上时套用。", "Not a score board: it finds which dated release the API name of a watched profile serves now; board scores apply only when the release matches."],
+        keys: ["不写任何能力键。", "Writes no ability key."],
+        license: ["来源没有写明（未确认）。", "Not stated by the sources (unconfirmed)."],
+        cadence: ["结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查；只查 leaderboards.versions.watch 里列出的档案，榜单一个都没启用时不查。", "Answers are cached in versions.json and resolved again after maxAgeDays (default 1); only profiles in leaderboards.versions.watch are covered, and nothing is queried unless a board is enabled."]
+      };
+      var boardKeys = (id) => ["enabled", "refresh", "match"].map((leaf) => `leaderboards.${id}.${leaf}`);
+      var GROUP_BLOCKS = {
+        routing: [
+          {
+            id: "tiers",
+            zh: "档位并发上限",
+            en: "Tier concurrency limits",
+            note: [["每档同时运行的子代理数。实际上限还受 DSH 子代理设置里的并发上限约束：它管一个主代理下所有层级的子代理，三档加起来也不会超过它。", "How many subagents of each tier run at once. The subagent capacity of DSH also applies: it covers all children under one main agent, and the three tiers together never exceed it."]],
+            keys: ["tiers.cheap.maxConcurrent", "tiers.standard.maxConcurrent", "tiers.strong.maxConcurrent"]
+          },
+          {
+            id: "full",
+            zh: "满额与排队",
+            en: "When a tier is full",
+            note: [["档位满了怎么办：先排队再降档、立即降档、只排队，或拒绝；排队本身也可以关掉。", "What happens when a tier is full: queue then downgrade, downgrade now, queue only, or reject; queueing itself can be turned off."]],
+            keys: ["selection.onTierFull", "queue.enabled"]
+          },
+          { id: "health", zh: "供应商故障", en: "Provider failures", keys: ["health.autoRetry"] },
+          {
+            id: "catalog",
+            zh: "档案补全",
+            en: "Profile fill-in",
+            note: [["档案缺上下文窗口、看图支持和可选思考强度时，从 DSH 模型目录补上。", "Fills the missing context window, vision support and supported efforts of a profile from the DSH model catalog."]],
+            keys: ["catalogAutofill"]
+          }
+        ],
+        effort: [
+          {
+            id: "cost",
+            zh: "强度与成本",
+            en: "Effort and cost",
+            note: [["思考强度越高越贵：这里决定怎么折算成本，以及档案不支持所填强度时怎么就近取。", "A higher effort costs more: these decide how cost is derived and how the nearest supported effort is picked."]],
+            keys: ["effort.deriveFromPrice", "effort.costTierAccounting", "effort.tieBreak"]
+          },
+          {
+            id: "cap",
+            zh: "上下级约束",
+            en: "Parent and child",
+            note: [["子代理的思考强度不能高过派它的代理；这条是否也管根代理的直接下级。", "The effort of a child may not exceed that of the agent that dispatched it; whether that also covers the direct children of the root agent."]],
+            keys: ["effort.childNotAboveParent", "effort.parentCapAppliesToRoot"]
+          },
+          {
+            id: "high",
+            zh: "高强度名额",
+            en: "High-effort slots",
+            note: [["同一棵树里同时运行的高强度子代理有上限，名额满了怎么办。", "High-effort subagents in one tree are capped; what happens when the slots are full."]],
+            keys: ["effort.highConcurrency", "effort.onHighFull"]
+          }
+        ],
+        prices: [
+          {
+            id: "litellm",
+            zh: "LiteLLM",
+            en: "LiteLLM",
+            note: [
+              ["LiteLLM 价格表：LiteLLM 项目公开的模型价格表（MIT 许可，默认从 GitHub 拉取，缓存在本地）。表里有输入价、输出价、缓存价和 off_peak_pricing 峰谷时段；价格单位是美元，这里按美元/百万 token 显示。", "The LiteLLM price table: the public model price list of the LiteLLM project (MIT, fetched from GitHub by default and cached locally). It holds input, output and cache prices and off_peak_pricing windows; prices are in USD, shown here per million tokens."],
+              ["价格用来定档位和相对成本。只给没有手写价格的档案定价，手写的价格永远优先；缓存超过 7 天重拉。默认关闭，开启会联网。", "Prices set the tier and the relative cost. Only profiles without a handwritten price are priced, and a handwritten price always wins; a cache older than 7 days is fetched again. Off by default; turning it on uses the network."]
+            ],
+            keys: ["prices.litellm.enabled", "prices.litellm.refresh", "prices.litellm.match", "prices.litellm.aliases"]
+          },
+          {
+            id: "notice",
+            zh: "峰谷切换提醒",
+            en: "Peak and off-peak notices",
+            note: [["价格按峰谷时段切换时，在切换前和切换后提醒主代理重新比对成本。", "When a price switches between peak and off-peak, the root agent is reminded before and after to compare costs again."]],
+            keys: ["prices.notice.leadMinutes", "prices.notice.afterMinutes"]
+          }
+        ],
+        scores: [
+          { id: "epoch", zh: "Epoch AI", en: "Epoch AI", keys: boardKeys("epoch"), facts: EPOCH_FACTS },
+          ...BOARD_DOCS.map((b) => ({ id: b.id, zh: b.name[0], en: b.name[1], keys: boardKeys(b.id), facts: boardFacts(b) })),
+          { id: "versions", zh: "上游版本监测", en: "Upstream version watch", keys: ["leaderboards.versions.enabled", "leaderboards.versions.sources"], facts: VERSIONS_FACTS }
+        ],
+        more: [
+          {
+            id: "isolation",
+            zh: "git worktree 隔离",
+            en: "git worktree isolation",
+            note: [["子任务在独立的 worktree 里做，之后用 swarm_merge 串行合并。", "A task works in its own worktree and is merged later, one at a time, with swarm_merge."]],
+            keys: ["isolation.enabled", "isolation.commitDirty"]
+          },
+          { id: "panel", zh: "会话面板", en: "Session panel", keys: ["panel.enabled"] },
+          {
+            id: "naming",
+            zh: "子代理命名",
+            en: "Child naming",
+            note: [["在子代理名字后加模型缩写和思考强度，方便在卡片上区分。", "Appends the model abbreviation and effort to child names so cards tell them apart."]],
+            keys: ["naming.suffix"]
+          }
+        ]
+      };
+      var BOARD_EDIT = ["不能直接改；点「改为手写」把当前值写进配置后才能改。", "Not editable as it is; Make hand-written writes the current value into the config, and then it can be edited."];
+      var SOURCE_LEGEND = {
+        "user": {
+          meaning: ["你写在配置里的值，优先级最高，任何自动来源都不会覆盖它。", "A value you wrote in the config; it has the highest priority and no automatic source overwrites it."],
+          edit: ["可以直接改；点「恢复自动」删掉这个键，回到自动来源的值。", "Editable in place; Back to automatic removes the key and returns to the automatic value."]
+        },
+        "user-global": {
+          meaning: ["只用于缓存命中率：配置里 usage.cacheHitRatio 写的全局值，对所有没写自己命中率的档案生效；写 0 也算写了，会压过实测。", "Cache hit ratio only: the global usage.cacheHitRatio from the config, used by every profile that has none of its own; 0 counts as written and beats measured values."],
+          edit: ["本页不编辑，要改请在配置文件里改 usage.cacheHitRatio；想给某个档案单独定，在它的卡片里写命中率（那是「手写」）。", "Not edited on this page; change usage.cacheHitRatio in the config file, or write the ratio on a card (that one is Hand-written)."]
+        },
+        "litellm": {
+          meaning: ["价格、档位和相对成本，来自 LiteLLM 在线价格表，档案名要能对上表里的一行；后面跟着匹配到的名字。需要开启「在线价格」。", "Price, tier and relative cost from the LiteLLM online table, matched to a row of it; the matched name follows. Needs online prices on."],
+          edit: ["不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价手写格式表达不了，要在配置文件里写 price。", "Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be written here; put price in the config file."]
+        },
+        "epoch": {
+          meaning: ["能力分来自 Epoch AI 的基准（coding、agentic、math、reasoning、vision、knowledge），按榜内百分位换算成 0–5；后面跟着匹配到的榜上名字。需要开启 Epoch。", "Strengths from Epoch AI benchmarks (coding, agentic, math, reasoning, vision, knowledge), converted to 0–5 by in-board percentile; the matched board name follows. Needs Epoch on."],
+          edit: BOARD_EDIT
+        },
+        "terminalbench": {
+          meaning: ["agentic 能力分来自 Terminal-Bench 4.1 的提交记录；与 Epoch 同时开启时以它为准。需要开启 Terminal-Bench。", "The agentic strength from Terminal-Bench 4.1 submissions; it wins over Epoch when both are on. Needs Terminal-Bench on."],
+          edit: BOARD_EDIT
+        },
+        "arcprize": {
+          meaning: ["reasoning 能力分来自 ARC Prize 的 ARC-AGI-3 Standard 成绩；与 Epoch 同时开启时以它为准。需要开启 ARC Prize。", "The reasoning strength from the ARC Prize ARC-AGI-3 Standard result; it wins over Epoch when both are on. Needs ARC Prize on."],
+          edit: BOARD_EDIT
+        },
+        "lechmazur": {
+          meaning: ["writing 能力分来自 lechmazur 的创意写作榜。需要开启 lechmazur 写作。", "The writing strength from the lechmazur creative-writing board. Needs lechmazur Writing on."],
+          edit: BOARD_EDIT
+        },
+        "opencompass": {
+          meaning: ["chinese 能力分来自 OpenCompass 司南官方榜的总分。需要开启 OpenCompass。", "The chinese strength from the overall score of the OpenCompass official board. Needs OpenCompass on."],
+          edit: BOARD_EDIT
+        },
+        "leaderboard": {
+          meaning: ["能力分来自某个榜单，但没有记录是哪一个（来源不在已知榜单里时才出现）。", "A strength from some board, but which one was not recorded (shown only when the source is not a known board)."],
+          edit: BOARD_EDIT
+        },
+        "catalog": {
+          meaning: ["由 DSH 模型目录补上的值，例如可选的思考强度列表；由「从 DSH 模型目录补全」控制。", "A value filled from the DSH model catalog, such as the list of supported efforts; controlled by the Fill from the DSH catalog switch."],
+          edit: ["不能直接改；点「改为手写」后才能改。", "Not editable as it is; Make hand-written first."]
+        },
+        "whitelist": {
+          meaning: ["配置里没有手写档案，这张卡片是由宿主的子代理模型白名单自动生成的，路由就来自白名单。", "The config has no hand-written profile, so this card is generated from the Host subagent model whitelist and its route comes from there."],
+          edit: ["点「改为手写」后才能改；第一次保存会把档案的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。", "Make hand-written first; the first save writes the profile id and route into the config, after which whitelist changes no longer reach the profile."]
+        },
+        "measured-session": {
+          meaning: ["缓存命中率取自当前会话里该档案最近 usage.windowCalls 次调用（默认 50）的实测；样本不少于 usage.minCalls（默认 20）才采用。", "The cache hit ratio measured in the current session over the last usage.windowCalls calls of the profile (default 50); used once there are at least usage.minCalls (default 20)."],
+          edit: ["自动算出，不能直接改；写手写命中率会压过它。", "Computed automatically and not editable; a hand-written ratio overrides it."]
+        },
+        "measured-global": {
+          meaning: ["缓存命中率取自该档案在 usage.json 里的全局累计实测（跨会话），样本不少于 usage.minCalls 才采用。", "The cache hit ratio from the global totals of the profile in usage.json (across sessions); used once there are at least usage.minCalls calls."],
+          edit: ["自动算出，不能直接改；写手写命中率会压过它。", "Computed automatically and not editable; a hand-written ratio overrides it."]
+        },
+        "derived": {
+          meaning: ["由别的值算出来的，配置里没有这个键；例如按手写价格算出的档位和相对成本，或由路由里的思考强度定出的强度列表。后面写明它依据哪个值。", "Computed from another value; the config has no such key. Examples: the tier and relative cost computed from a hand-written price, or the effort list pinned by the effort in the route. The tag names its basis."],
+          edit: ["点「改为手写」可以把当前值写进配置，之后就不再随依据变化。", "Make hand-written writes the current value into the config, and it no longer follows its basis."]
+        },
+        "default": {
+          meaning: ["没有任何来源给出值时用的默认值，例如缓存命中率 0。标签后可能写着为什么还是默认（实测样本不足、实测调用没有输入 token）。", "The default used when no source gives a value, for example a cache hit ratio of 0. The tag may say why it is still the default (too few measured calls, calls without input tokens)."],
+          edit: ["点「改为手写」后才能改。", "Make hand-written first."]
+        }
+      };
+      var LEGEND_GROUPS = [
+        { id: "written", zh: "你写的", en: "Written by you", ids: ["user", "user-global"] },
+        { id: "external", zh: "外部来源", en: "External sources", ids: ["litellm", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass", "leaderboard", "catalog", "whitelist"] },
+        { id: "computed", zh: "实测、推导与默认", en: "Measured, derived and default", ids: ["measured-session", "measured-global", "derived", "default"] }
+      ];
+      var cache = (zhName, enName) => [
+        `${zhName}数据的本地缓存。缓存超过 maxAgeDays（默认 7 天）才重新联网；拉取失败时继续用旧缓存。`,
+        `The local cache of the ${enName} data. It is fetched again only after maxAgeDays (default 7); a failed fetch keeps the old cache.`
+      ];
+      var FILE_NOTES = {
+        home: ["DSH 数据目录。插件的缓存和用量文件放在它下面的 .dsh-swarm/；宿主没设置 DSH_HOME 时退回 ~/.dsh。", "The DSH data directory. The caches and the usage file of the plugin live under .dsh-swarm/ in it; ~/.dsh when the Host sets no DSH_HOME."],
+        patch: ["当前 profile 的配置补丁：插件的配置写在这个文件里，包括模型档案和 leaderboards.versions.watch。", "The config patch of the active profile: the config of the plugin lives in this file, model profiles and leaderboards.versions.watch included."],
+        usage: ["全局用量累计：按档案记调用数和 token，用来实测缓存命中率；文件损坏时从空开始。", "Global usage totals: calls and tokens per profile, used to measure the cache hit ratio; a damaged file starts empty."],
+        ledger: ["调度台账：每次分派记一行，默认是 .dsh-swarm/dispatch.jsonl，相对每个会话根代理的工作目录；该目录自带 .gitignore，不进版本库。", "The dispatch ledger: one line per dispatch, by default .dsh-swarm/dispatch.jsonl relative to the root working directory of each session; that directory carries its own .gitignore."],
+        log: ["插件日志：每行一个 JSON（时间、级别、正文），记插件发给宿主日志的提示和警告，上面的「插件日志」读它。超过 log.maxBytes 时改名为 .1，只留一个旧文件。", "The plugin log: one JSON per line (time, level, text) of the notices and warnings the plugin sends to the Host log; the Plugin log section above reads it. Past log.maxBytes it is renamed to .1 and one old file is kept."],
+        litellm: ["LiteLLM 价格表的本地缓存。缓存超过 7 天才重新联网；拉取失败时继续用旧缓存。", "The local cache of the LiteLLM price table. It is fetched again only after 7 days; a failed fetch keeps the old cache."],
+        epoch: cache("Epoch AI ", "Epoch AI"),
+        terminalbench: cache("Terminal-Bench ", "Terminal-Bench"),
+        arcprize: cache("ARC Prize ", "ARC Prize"),
+        lechmazur: cache("lechmazur 写作榜", "lechmazur Writing"),
+        opencompass: cache("OpenCompass 司南", "OpenCompass"),
+        versions: ["版本监测结果的本地缓存。超过 maxAgeDays（默认 1 天）才重新查询；失败的结果不写进缓存。", "The local cache of the version-watch answers. It is queried again only after maxAgeDays (default 1); a failed answer is never cached."]
+      };
+      var FILE_GROUPS = [
+        { id: "state", zh: "配置与状态", en: "Config and state", ids: ["home", "patch", "usage", "ledger", "log"] },
+        { id: "cache", zh: "缓存", en: "Caches", ids: ["litellm", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass", "versions"] }
+      ];
+    
+      // client-src/profile-model.ts
+      var WEEKDAY = /^(mon|tue|wed|thu|fri|sat|sun)/i;
+      function clockOk(text) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+        return m !== null && Number(m[2]) <= 59 && Number(m[1]) * 60 + Number(m[2]) <= 1440;
+      }
+      function parseDays(text) {
+        const tokens = text.split(/[\s,，、]+/).filter((s) => s.length > 0);
+        const out = [];
+        for (const tok of tokens) {
+          if (/^[1-7]$/.test(tok)) out.push(Number(tok));
+          else if (WEEKDAY.test(tok)) out.push(tok.toLowerCase());
+          else return null;
+        }
+        return out.length > 0 ? out : void 0;
+      }
+      function zoneOk(text) {
+        const t = text.trim();
+        if (t === "") return true;
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: t });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      var priceText = (text, required) => {
+        const p = parseField("number", text);
+        return p === void 0 ? false : p === "clear" ? !required : true;
+      };
+      var windowOk = (w) => ({ from: clockOk(w.from), to: clockOk(w.to), days: parseDays(w.days) !== null, timezone: zoneOk(w.timezone) });
+      var periodOk = (p) => ({
+        input: priceText(p.input, true),
+        output: priceText(p.output, true),
+        cacheRead: priceText(p.cacheRead, false),
+        cacheWrite: priceText(p.cacheWrite, false),
+        windows: p.windows.length > 0
+      });
+      function buildPeriods(d) {
+        const out = [];
+        for (const p of d.periods) {
+          const ok = periodOk(p);
+          if (!ok.input || !ok.output || !ok.cacheRead || !ok.cacheWrite || !ok.windows) return void 0;
+          const num2 = (text) => {
+            const v = parseField("number", text);
+            return v === void 0 || v === "clear" ? void 0 : v.value;
+          };
+          const windows = [];
+          for (const w of p.windows) {
+            const wk = windowOk(w);
+            if (!wk.from || !wk.to || !wk.days || !wk.timezone) return void 0;
+            const days = parseDays(w.days);
+            windows.push({ from: w.from.trim(), to: w.to.trim(), ...days ? { days } : {}, ...w.timezone.trim() ? { timezone: w.timezone.trim() } : {} });
+          }
+          const cacheRead = num2(p.cacheRead);
+          const cacheWrite = num2(p.cacheWrite);
+          out.push({ ...p.label.trim() ? { label: p.label.trim() } : {}, input: num2(p.input), output: num2(p.output), ...cacheRead !== void 0 ? { cacheRead } : {}, ...cacheWrite !== void 0 ? { cacheWrite } : {}, windows });
+        }
+        return out;
+      }
+      function canon(v) {
+        if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+        if (v !== null && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`;
+        return JSON.stringify(v);
+      }
+      var numText = (v) => typeof v === "number" ? String(v) : "";
+      function touDraftOf(price) {
+        const periods = (price?.periods ?? []).map((p) => ({
+          label: p.label ?? "",
+          input: numText(p.input),
+          output: numText(p.output),
+          cacheRead: numText(p.cacheRead),
+          cacheWrite: numText(p.cacheWrite),
+          windows: p.windows.map((w) => ({ from: w.from, to: w.to, days: (w.days ?? []).join(","), timezone: w.timezone ?? "" }))
+        }));
+        return { on: periods.length > 0, label: price?.label ?? "", periods };
+      }
+      var cloneTou = (d) => ({ on: d.on, label: d.label, periods: d.periods.map((p) => ({ ...p, windows: p.windows.map((w) => ({ ...w })) })) });
+      var RELOAD_DELAYS = [400, 1e3, 2e3, 4e3];
+      var NOTICE_MS = 2e3;
+      var WATCH_MS = 5e3;
+      var REQUIRED_PRICE = ["input", "output"];
+      var TOU = "price.tou";
+      var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      function keyPath(key) {
+        for (const head of ["price", "strengths"]) if (key.startsWith(`${head}.`)) return [head, key.slice(head.length + 1)];
+        return [key];
+      }
+      function defaultWait(ms) {
+        const timer = globalThis.setTimeout;
+        return typeof timer === "function" ? new Promise((resolve) => {
+          timer(() => resolve(), ms);
+        }) : Promise.resolve();
+      }
+      function defaultEvery(fn, ms) {
+        const g = globalThis;
+        if (typeof g.setInterval !== "function") return () => {
+        };
+        const id = g.setInterval(fn, ms);
+        return () => {
+          g.clearInterval?.(id);
+        };
+      }
+      function defaultVisible() {
+        return globalThis.document?.visibilityState !== "hidden";
+      }
+      function defaultCopy(text) {
+        const clipboard = globalThis.navigator?.clipboard;
+        return clipboard && typeof clipboard.writeText === "function" ? clipboard.writeText(text) : Promise.reject(new Error("clipboard is not available"));
+      }
+      var ProfileForm = class {
+        constructor(transport, options = {}) {
+          __publicField(this, "transport", transport);
+          __publicField(this, "data");
+          __publicField(this, "status", "loading");
+          /** profile id → field key → draft. Extra keys: `price` (reset of the whole price) and `watch` (removal of the watch entry). */
+          __publicField(this, "staged", /* @__PURE__ */ new Map());
+          __publicField(this, "listeners", /* @__PURE__ */ new Set());
+          __publicField(this, "notices", /* @__PURE__ */ new Map());
+          __publicField(this, "wait");
+          __publicField(this, "copyText");
+          __publicField(this, "every");
+          __publicField(this, "visible");
+          /** Open pages showing the data; the timer runs while there is at least one. */
+          __publicField(this, "watchers", 0);
+          __publicField(this, "stopWatch");
+          __publicField(this, "reading", false);
+          __publicField(this, "opener");
+          __publicField(this, "openable", false);
+          __publicField(this, "saving", false);
+          __publicField(this, "error");
+          __publicField(this, "errorWhy");
+          /** Which log entries the page lists. Local to the page: switching it reads nothing. */
+          __publicField(this, "logShown", "all");
+          __publicField(this, "version", 0);
+          /** Bumped by every read, so a slower earlier read cannot overwrite a later one. */
+          __publicField(this, "generation", 0);
+          __publicField(this, "scheduled", 0);
+          __publicField(this, "disposed", false);
+          /** For React.useSyncExternalStore. */
+          __publicField(this, "subscribe", (listener) => {
+            this.listeners.add(listener);
+            return () => {
+              this.listeners.delete(listener);
+            };
+          });
+          __publicField(this, "getVersion", () => this.version);
+          this.wait = options.wait ?? defaultWait;
+          this.copyText = options.copyText ?? defaultCopy;
+          this.every = options.every ?? defaultEvery;
+          this.visible = options.visible ?? defaultVisible;
+        }
+        snapshot() {
+          return this.data;
+        }
+        logFilter() {
+          return this.logShown;
+        }
+        setLogFilter(filter) {
+          if (filter === this.logShown) return;
+          this.logShown = filter;
+          this.bump();
+        }
+        row(id) {
+          return this.data?.profiles.find((r) => r.id === id);
+        }
+        // ── reading ───────────────────────────────────────────────────────────────
+        /**
+         * Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. Data equal
+         * to what the page shows changes nothing. `quiet`: a failed read keeps data already shown (the plugin may be
+         * reloading for a moment).
+         */
+        async refresh(retryDelays = [], options = {}) {
+          const generation = ++this.generation;
+          const stale = () => generation !== this.generation || this.disposed;
+          this.reading = true;
+          try {
+            for (let attempt = 0; ; attempt++) {
+              try {
+                const data = await this.transport.load();
+                if (stale()) return;
+                if (this.status === "ready" && same(data, this.data)) return;
+                this.data = data;
+                this.status = "ready";
+                this.bump();
+                return;
+              } catch {
+                if (stale()) return;
+                const delay = retryDelays[attempt];
+                if (delay === void 0) {
+                  if (options.quiet && this.status === "ready") return;
+                  this.status = "unavailable";
+                  this.bump();
+                  return;
+                }
+                await this.wait(delay);
+                if (stale()) return;
+              }
+            }
+          } finally {
+            if (generation === this.generation) this.reading = false;
+          }
+        }
+        /**
+         * A page showing the data: read now, then every WATCH_MS while any page is open and visible. Returns the
+         * page's release; the timer stops with the last one.
+         */
+        watch() {
+          this.watchers++;
+          if (this.watchers === 1) {
+            void this.poll();
+            this.stopWatch = this.every(() => {
+              void this.poll();
+            }, WATCH_MS);
+          }
+          let released = false;
+          return () => {
+            if (released) return;
+            released = true;
+            if (--this.watchers === 0) {
+              this.stopWatch?.();
+              this.stopWatch = void 0;
+            }
+          };
+        }
+        /** One timed read; skipped while a read or a save is under way, or while the page is hidden. */
+        poll() {
+          if (this.disposed || this.reading || this.saving || !this.visible()) return Promise.resolve();
+          return this.refresh([], { quiet: true });
+        }
+        /** Read again shortly, once for a burst of calls: the row's config changed, so the plugin is reloading. */
+        refreshSoon() {
+          const ticket = ++this.scheduled;
+          void this.wait(RELOAD_DELAYS[0] ?? 0).then(() => {
+            if (ticket !== this.scheduled || this.saving || this.disposed) return;
+            return this.refresh(RELOAD_DELAYS);
+          });
+        }
+        // ── drafts ────────────────────────────────────────────────────────────────
+        drafts(id) {
+          let d = this.staged.get(id);
+          if (!d) {
+            d = /* @__PURE__ */ new Map();
+            this.staged.set(id, d);
+          }
+          return d;
+        }
+        stage(id, key, s) {
+          this.drafts(id).set(key, s);
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        /** What the Host reported for a field; the watch entry is config only, so its keys are always hand-written. */
+        state(row, key) {
+          if (key === "watch.family" || key === "watch.modelsDev") {
+            const value = key === "watch.family" ? row.watch?.family : row.watch?.modelsDev;
+            return { ...value !== void 0 ? { value } : {}, source: value !== void 0 ? "user" : "default", written: value !== void 0 };
+          }
+          return row.fields[key] ?? { source: "default", written: false };
+        }
+        priceWritten(row) {
+          return row.fields["price.input"]?.written === true;
+        }
+        view(id, key) {
+          const row = this.row(id);
+          const kind = fieldKind(key);
+          if (!row || !kind) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: false, invalid: false, resetting: false };
+          const state = this.state(row, key);
+          const drafts = this.staged.get(id);
+          const isPrice = key.startsWith("price.");
+          const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== void 0 ? { calls: state.calls } : {}, ...state.unmeasured ? { unmeasured: state.unmeasured } : {} };
+          const whole = isPrice ? drafts?.get("price") : key.startsWith("watch.") ? drafts?.get("watch") : void 0;
+          const s = drafts?.get(key);
+          if (whole?.clear || s?.clear) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: true, invalid: false, resetting: true };
+          if (!s) {
+            const editable = state.written || isPrice && this.priceWritten(row);
+            return { value: state.value, text: formatField(kind, state.value), source: state.source, ...extra, editable, written: state.written, staged: false, invalid: false, resetting: false };
+          }
+          if (kind === "route") return { value: s.value ?? state.value, text: "", source: "user", editable: true, written: true, staged: true, invalid: s.value === void 0, resetting: false };
+          const parsed = parseField(kind, s.text);
+          const required = key === "watch.family" || isPrice && REQUIRED_PRICE.includes(key.slice("price.".length));
+          const invalid = parsed === void 0 || parsed === "clear" && required;
+          const value = parsed === void 0 || parsed === "clear" ? state.value : parsed.value;
+          return { value, text: s.text, source: "user", editable: true, written: parsed !== void 0 && parsed !== "clear", staged: true, invalid, resetting: false };
+        }
+        /** Stage a draft: text for typed fields, a boolean for the switch, a route for the route list. */
+        edit(id, key, input) {
+          if (typeof input === "object") this.stage(id, key, { clear: false, text: "", value: { provider: input.provider, model: input.model } });
+          else this.stage(id, key, { clear: false, text: typeof input === "boolean" ? String(input) : input });
+        }
+        /** Whether an automatic value can be written by hand as it stands. */
+        canAdopt(id, key) {
+          const row = this.row(id);
+          if (!row) return false;
+          return !(key.startsWith("price.") && row.priceBlocked === true);
+        }
+        /**
+         * Make an automatic value hand-written: its current value becomes the draft, and saving writes it. A
+         * price is adopted whole (all four prices; its periods are added on save), because `price` needs input
+         * and output together and a hand-written price replaces the online one entirely.
+         */
+        adopt(id, key) {
+          const row = this.row(id);
+          if (!row || !this.canAdopt(id, key)) return;
+          if (key === "route") {
+            const current = this.state(row, "route").value;
+            if (current) this.edit(id, "route", current);
+            return;
+          }
+          if (key.startsWith("price.")) {
+            this.stagePrice(row);
+            return;
+          }
+          const kind = fieldKind(key);
+          if (kind !== void 0 && kind !== "route") this.drafts(id).set(key, { clear: false, text: formatField(kind, this.state(row, key).value) });
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        /** Stage the four current prices and the time-of-use editor as drafts, which makes the price hand-written on save. */
+        stagePrice(row) {
+          const drafts = this.drafts(row.id);
+          drafts.delete("price");
+          for (const k of PRICE_KEYS) drafts.set(`price.${k}`, { clear: false, text: formatField("number", this.state(row, `price.${k}`).value) });
+          drafts.set(TOU, { clear: false, text: "", tou: touDraftOf(row.priceInput) });
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        // ── time-of-use mode ──────────────────────────────────────────────────────
+        /**
+         * The editor state of a price: the staged draft, else what the card's price has now (a written price
+         * is on when it has periods). Not stored until the first edit.
+         */
+        touDraft(id) {
+          const staged = this.staged.get(id)?.get(TOU)?.tou;
+          return cloneTou(staged ?? touDraftOf(this.row(id)?.priceInput));
+        }
+        editTou(id, change) {
+          if (!this.row(id)) return;
+          const d = this.touDraft(id);
+          change(d);
+          this.drafts(id).delete("price");
+          this.stage(id, TOU, { clear: false, text: "", tou: d });
+        }
+        /** A period for the editor, priced like the base price shown now and open all day. */
+        newPeriod(id) {
+          const text = (k) => this.view(id, `price.${k}`).text;
+          return { label: "", input: text("input"), output: text("output"), cacheRead: text("cacheRead"), cacheWrite: text("cacheWrite"), windows: [{ from: "00:00", to: "00:00", days: "", timezone: "" }] };
+        }
+        /**
+         * Switch between a flat hand-written price (off) and one with periods (on). The periods stay in the draft
+         * while it is off, so switching back loses nothing; saving writes what the switch says then.
+         */
+        setTou(id, on) {
+          const fresh = on && this.touDraft(id).periods.length === 0 ? this.newPeriod(id) : void 0;
+          this.editTou(id, (d) => {
+            d.on = on;
+            if (fresh) d.periods.push(fresh);
+          });
+        }
+        setTouLabel(id, text) {
+          this.editTou(id, (d) => {
+            d.label = text;
+          });
+        }
+        setPeriod(id, i, key, text) {
+          this.editTou(id, (d) => {
+            const p = d.periods[i];
+            if (p) p[key] = text;
+          });
+        }
+        addPeriod(id) {
+          const fresh = this.newPeriod(id);
+          this.editTou(id, (d) => {
+            d.periods.push(fresh);
+          });
+        }
+        removePeriod(id, i) {
+          this.editTou(id, (d) => {
+            d.periods.splice(i, 1);
+          });
+        }
+        setWindow(id, i, j, key, text) {
+          this.editTou(id, (d) => {
+            const w = d.periods[i]?.windows[j];
+            if (w) w[key] = text;
+          });
+        }
+        addWindow(id, i) {
+          this.editTou(id, (d) => {
+            d.periods[i]?.windows.push({ from: "00:00", to: "00:00", days: "", timezone: "" });
+          });
+        }
+        removeWindow(id, i, j) {
+          this.editTou(id, (d) => {
+            d.periods[i]?.windows.splice(j, 1);
+          });
+        }
+        /**
+         * Stage the removal of a hand-written key, so its automatic value returns. `price.input` and
+         * `price.output` cannot be removed alone: resetting either removes the whole hand-written price.
+         * `watch` removes the profile's version-watch entry.
+         */
+        reset(id, key) {
+          const drafts = this.drafts(id);
+          const priceKey = key.startsWith("price.") ? key.slice("price.".length) : void 0;
+          if (key === "price" || priceKey !== void 0 && REQUIRED_PRICE.includes(priceKey)) {
+            for (const k of PRICE_KEYS) drafts.delete(`price.${k}`);
+            drafts.delete(TOU);
+            this.stage(id, "price", { clear: true, text: "" });
+          } else if (key === "watch") {
+            drafts.delete("watch.family");
+            drafts.delete("watch.modelsDev");
+            this.stage(id, "watch", { clear: true, text: "" });
+          } else this.stage(id, key, { clear: true, text: "" });
+        }
+        /** Drop one draft (`price` and `watch` drop the whole group). */
+        unstage(id, key) {
+          const drafts = this.staged.get(id);
+          if (!drafts) return;
+          for (const k of [...drafts.keys()]) if (k === key || k.startsWith(`${key}.`)) drafts.delete(k);
+          if (drafts.size === 0) this.staged.delete(id);
+          this.bump();
+        }
+        /** Keys with a draft that the Host did not report: strength scores and watch fields being added. */
+        added(id, prefix) {
+          const row = this.row(id);
+          return [...this.staged.get(id)?.keys() ?? []].filter((k) => k.startsWith(prefix) && row?.fields[k] === void 0);
+        }
+        /** A staged draft exists for this key (or for a key below it). */
+        hasDraft(id, key) {
+          return [...this.staged.get(id)?.keys() ?? []].some((k) => k === key || k.startsWith(`${key}.`));
+        }
+        discard() {
+          if (this.staged.size === 0 && this.error === void 0) return;
+          this.staged.clear();
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        // ── plan ──────────────────────────────────────────────────────────────────
+        /** Edit of one plain field of an entry that is in the config. */
+        leafOps(row, key, s, required = false) {
+          const state = this.state(row, key);
+          const path = ["profiles", row.id, ...keyPath(key)];
+          if (s.clear) return state.written ? required ? [void 0] : [{ op: "unset", path }] : [];
+          const kind = fieldKind(key);
+          if (kind === void 0 || kind === "route") return [void 0];
+          const parsed = parseField(kind, s.text);
+          if (parsed === void 0) return [void 0];
+          if (parsed === "clear") return required ? [void 0] : state.written ? [{ op: "unset", path }] : [];
+          if (state.written && same(parsed.value, state.value)) return [];
+          return [{ op: "set", path, value: parsed.value }];
+        }
+        /** The whole `price` object for an entry without a hand-written price; `undefined` = a draft is not acceptable. */
+        buildPrice(row, drafts) {
+          const price = {};
+          for (const k of PRICE_KEYS) {
+            const s = drafts.get(`price.${k}`);
+            const text = s ? s.clear ? "" : s.text : formatField("number", this.state(row, `price.${k}`).value);
+            const parsed = parseField("number", text);
+            if (parsed === void 0) return void 0;
+            if (parsed === "clear") {
+              if (REQUIRED_PRICE.includes(k)) return void 0;
+              continue;
+            }
+            price[k] = parsed.value;
+          }
+          const tou = drafts.get(TOU)?.tou ?? touDraftOf(row.priceInput);
+          if (tou.on) {
+            const periods = buildPeriods(tou);
+            if (periods === void 0) return void 0;
+            if (periods.length > 0) {
+              if (tou.label.trim()) price.label = tou.label.trim();
+              price.periods = periods;
+            }
+          }
+          return price;
+        }
+        /**
+         * Edits of `label` and `periods` inside a hand-written price, only where the editor differs from the
+         * config. Mode off, or on without periods, removes both keys: a missing `periods` is what makes a price flat.
+         */
+        touOps(row, d, path) {
+          const was = row.priceInput?.periods ?? [];
+          const wasLabel = row.priceInput?.label;
+          const periods = d.on ? buildPeriods(d) : [];
+          if (periods === void 0) return [void 0];
+          const ops = [];
+          if (periods.length === 0) {
+            if (was.length > 0) ops.push({ op: "unset", path: [...path, "periods"] });
+            if (wasLabel !== void 0) ops.push({ op: "unset", path: [...path, "label"] });
+            return ops;
+          }
+          if (canon(periods) !== canon(was)) ops.push({ op: "set", path: [...path, "periods"], value: periods });
+          const label2 = d.label.trim();
+          if (label2 !== (wasLabel ?? "")) ops.push(label2 ? { op: "set", path: [...path, "label"], value: label2 } : { op: "unset", path: [...path, "label"] });
+          return ops;
+        }
+        priceOps(row, drafts) {
+          const written = this.priceWritten(row);
+          const path = ["profiles", row.id, "price"];
+          if (drafts.get("price")?.clear) return written ? [{ op: "unset", path }] : [];
+          const leaves = PRICE_KEYS.filter((k) => drafts.has(`price.${k}`));
+          const tou = drafts.get(TOU)?.tou;
+          if (leaves.length === 0 && !tou) return [];
+          if (written) {
+            const ops = leaves.flatMap((k) => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`), REQUIRED_PRICE.includes(k)));
+            if (tou) ops.push(...this.touOps(row, tou, path));
+            return ops;
+          }
+          const price = this.buildPrice(row, drafts);
+          return [price === void 0 ? void 0 : { op: "set", path, value: price }];
+        }
+        routeOps(row, s) {
+          if (s.clear || !s.value) return [void 0];
+          const current = this.state(row, "route").value;
+          const ops = [];
+          if (current?.provider !== s.value.provider) ops.push({ op: "set", path: ["profiles", row.id, "route", "provider"], value: s.value.provider });
+          if (current?.model !== s.value.model) ops.push({ op: "set", path: ["profiles", row.id, "route", "model"], value: s.value.model });
+          return ops;
+        }
+        entryOps(row, drafts) {
+          const ops = [...this.priceOps(row, drafts)];
+          for (const [key, s] of drafts) {
+            if (key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
+            ops.push(...key === "route" ? this.routeOps(row, s) : this.leafOps(row, key, s));
+          }
+          return ops;
+        }
+        /** Drafts that would write something into a profile that has no config entry yet. */
+        writes(drafts) {
+          if (!drafts) return false;
+          for (const [key, s] of drafts) if (!s.clear && key !== "watch" && !key.startsWith("watch.")) return true;
+          return false;
+        }
+        /** The config entry of a profile generated from the whitelist: id, route and whatever the drafts write. */
+        newEntry(row, drafts) {
+          const current = this.state(row, "route").value;
+          const route = drafts?.get("route")?.value ?? current;
+          if (!route) return void 0;
+          const entry = { id: row.id, route: { provider: route.provider, model: route.model } };
+          if (drafts) {
+            if (PRICE_KEYS.some((k) => {
+              const s = drafts.get(`price.${k}`);
+              return s !== void 0 && !s.clear;
+            })) {
+              const price = this.buildPrice(row, drafts);
+              if (price === void 0) return void 0;
+              entry.price = price;
+            }
+            for (const [key, s] of drafts) {
+              if (s.clear || key === "route" || key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
+              const kind = fieldKind(key);
+              if (kind === void 0 || kind === "route") return void 0;
+              const parsed = parseField(kind, s.text);
+              if (parsed === void 0) return void 0;
+              if (parsed === "clear") continue;
+              const [head, leaf] = keyPath(key);
+              if (leaf === void 0) entry[head] = parsed.value;
+              else entry[head] = { ...entry[head], [leaf]: parsed.value };
+            }
+          }
+          return { op: "set", path: ["profiles", row.id], value: entry };
+        }
+        watchOps(row, drafts) {
+          const path = [...WATCH_PATH, row.id];
+          if (drafts.get("watch")?.clear) return row.watch ? [{ op: "unset", path }] : [];
+          const fam = drafts.get("watch.family");
+          const dev = drafts.get("watch.modelsDev");
+          if (!fam && !dev) return [];
+          const text = (s, current) => s ? s.clear ? "" : s.text.trim() : current ?? "";
+          const family = text(fam, row.watch?.family);
+          const modelsDev = text(dev, row.watch?.modelsDev);
+          if (family === "") return [void 0];
+          if (!row.watch) return [{ op: "set", path, value: { family, ...modelsDev ? { modelsDev } : {} } }];
+          const ops = [];
+          if (family !== (row.watch.family ?? "")) ops.push({ op: "set", path: [...path, "family"], value: family });
+          if (modelsDev !== (row.watch.modelsDev ?? "")) ops.push(modelsDev ? { op: "set", path: [...path, "modelsDev"], value: modelsDev } : { op: "unset", path: [...path, "modelsDev"] });
+          return ops;
+        }
+        /**
+         * The edits a save would send; an `undefined` entry is a draft that cannot be saved and blocks the save.
+         * While the profiles are generated from the Host whitelist the config has none, and writing one entry
+         * would make it the only profile. So the first edit writes an entry (id and route) for every generated
+         * profile, and the set of profiles stays what it was.
+         */
+        plan() {
+          const data = this.data;
+          if (!data) return [];
+          const out = [];
+          const materialize = data.profiles.some((r) => !r.configured && this.writes(this.staged.get(r.id)));
+          for (const row of data.profiles) {
+            const drafts = this.staged.get(row.id);
+            if (!row.configured) {
+              if (materialize) out.push(this.newEntry(row, drafts));
+            } else if (drafts) out.push(...this.entryOps(row, drafts));
+            if (drafts) out.push(...this.watchOps(row, drafts));
+          }
+          return out;
+        }
+        shell() {
+          const plan = this.plan();
+          return {
+            status: this.status,
+            dirty: plan.length > 0,
+            invalid: plan.some((p) => p === void 0),
+            saving: this.saving,
+            staged: this.staged.size > 0,
+            ...this.error !== void 0 ? { error: this.error } : {},
+            ...this.errorWhy ? { errorCode: this.errorWhy.code, errorParams: this.errorWhy.params } : {}
+          };
+        }
+        /** Send the plan. On success the drafts are dropped and the data is read again; on refusal the drafts stay and the reason is kept. */
+        async save() {
+          const plan = this.plan();
+          if (plan.length === 0 || this.saving || plan.some((p) => p === void 0)) return false;
+          this.saving = true;
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+          let reply;
+          try {
+            reply = await this.transport.save(plan);
+          } catch (error) {
+            reply = { ok: false, error: String(error?.message ?? error) };
+          }
+          this.saving = false;
+          if (reply.ok) this.staged.clear();
+          else {
+            this.error = reply.error;
+            this.errorWhy = reply.code !== void 0 ? { code: reply.code, params: reply.params ?? {} } : void 0;
+          }
+          this.bump();
+          if (reply.ok) await this.refresh(RELOAD_DELAYS);
+          return reply.ok;
+        }
+        // ── files ─────────────────────────────────────────────────────────────────
+        /** Give or withdraw the Host's file-manager access; the Open control shows only when the Host says it can open paths. */
+        setOpener(opener) {
+          this.opener = opener;
+          this.openable = false;
+          this.bump();
+          if (!opener) return;
+          void opener.canOpen().then((ok) => ok, () => false).then((ok) => {
+            if (this.opener !== opener || this.disposed) return;
+            this.openable = ok;
+            this.bump();
+          });
+        }
+        canOpen() {
+          return this.openable && this.opener !== void 0;
+        }
+        notice(key) {
+          return this.notices.get(key);
+        }
+        flash(key, notice) {
+          this.notices.set(key, notice);
+          this.bump();
+          void this.wait(NOTICE_MS).then(() => {
+            if (this.notices.get(key) !== notice || this.disposed) return;
+            this.notices.delete(key);
+            this.bump();
+          });
+        }
+        async copy(key, text) {
+          let ok = true;
+          try {
+            await this.copyText(text);
+          } catch {
+            ok = false;
+          }
+          this.flash(key, ok ? "copied" : "copy-failed");
+        }
+        async reveal(key, path) {
+          const opener = this.opener;
+          let ok = false;
+          if (opener) {
+            try {
+              ok = await opener.reveal(path);
+            } catch {
+              ok = false;
+            }
+          }
+          this.flash(key, ok ? "opened" : "open-failed");
+        }
+        dispose() {
+          this.disposed = true;
+          this.stopWatch?.();
+          this.stopWatch = void 0;
+          this.listeners.clear();
+        }
+        bump() {
+          this.version++;
+          for (const l of this.listeners) l();
+        }
+      };
+      function fetchTransport(fetchImpl) {
+        const call = (url, init) => {
+          if (fetchImpl) return fetchImpl(url, init);
+          const page = globalThis;
+          if (typeof page.fetch !== "function") return Promise.reject(new Error("fetch is not available"));
+          return page.fetch(url, init);
+        };
+        return {
+          async load() {
+            const r = await call(SETTINGS_ROUTE, { credentials: "same-origin", cache: "no-store" });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const data = await r.json();
+            if (!data || data.v !== 1 || !Array.isArray(data.profiles) || !Array.isArray(data.files)) throw new Error("unexpected settings data");
+            return data;
+          },
+          async save(ops) {
+            const r = await call(SETTINGS_SAVE_ROUTE, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ ops }) });
+            let body;
+            try {
+              body = await r.json();
+            } catch {
+              body = void 0;
+            }
+            const reply = body;
+            if (reply && reply.ok === true) return { ok: true };
+            const code = reply && typeof reply.code === "string" && reply.code !== "" ? reply.code : void 0;
+            const params = reply && reply.params !== null && typeof reply.params === "object" && !Array.isArray(reply.params) ? reply.params : void 0;
+            return { ok: false, error: reply && typeof reply.error === "string" && reply.error !== "" ? reply.error : `HTTP ${r.status}`, ...code !== void 0 ? { code, ...params ? { params } : {} } : {} };
+          }
+        };
+      }
+    
+      // client-src/profiles.ts
+      var keyList = (keys, sep) => String(keys ?? "").split(",").filter(Boolean).join(sep);
+      var PROFILE_COPY = {
+        zh: {
+          title: "模型档案",
+          changed: (n) => `已改 ${n} 项`,
+          unsaved: "未保存",
+          legend: {
+            title: "来源标签说明",
+            intro: "卡片里每个值后面的标签说明这个值从哪来。手写的值可以直接改；自动来的值先点「改为手写」，把当前值写进配置后再改。",
+            meaning: "含义",
+            edit: "能不能改"
+          },
+          cards: "档案卡片",
+          configuredGroup: "已写入配置的档案",
+          generatedGroup: "自动生成的档案（未写入配置）",
+          blocks: { route: "路由与档位", price: "价格与峰谷时段", strengths: "能力分", cache: "缓存命中率", limits: "思考强度与并发", watch: "版本监测" },
+          intro: "每张卡片是一个模型档案，每个值后面标着来源。手写的值可以直接改；自动来的值点「改为手写」，把当前值写进配置。档案的改动在这一节单独保存，保存后插件重新加载。",
+          generated: "配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。",
+          routing: "任务类型写在 dsh-swarm 配置的 taskTypes 键；各任务类型的首选、备选档案和默认档位写在 routing 键（键名是任务类型 id）。这两项本页不编辑，写法见插件的 examples/。",
+          unavailable: "读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。",
+          loading: "正在读取档案…",
+          none: "没有档案：配置里没有写，宿主白名单也是空的。",
+          adopt: "改为手写",
+          reset: "恢复自动",
+          cancel: "取消",
+          notSet: "未设置",
+          resetting: "保存后恢复自动值",
+          removing: "保存后删除",
+          on: "开",
+          off: "关",
+          disabled: "已停用",
+          auto: "自动生成",
+          route: "路由",
+          enabled: "启用",
+          tier: "档位",
+          cost: "相对成本",
+          price: "价格（美元/百万 token）",
+          priceKeys: { input: "输入", output: "输出", cacheRead: "缓存读", cacheWrite: "缓存写" },
+          strengths: "能力分（0–5）",
+          cacheHitRatio: "缓存命中率（0–1）",
+          efforts: "思考强度列表",
+          maxConcurrent: "并发上限",
+          effortsHint: "用逗号或空格分隔，从低到高。",
+          maxHint: "这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。",
+          calls: (n) => `${n} 次调用`,
+          effective: (pct2, tier, cost) => `按缓存命中率 ${pct2} 折算后：${tier} · ${cost}（选路用这个）`,
+          unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
+          periods: "峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）",
+          now: "当前时段",
+          priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
+          tou: "分时段计价",
+          touOn: "开：手写峰谷价。基础价是所有时段之外的价格，下面的时段各有自己的价格和时间窗。",
+          touOff: "关：手写统一价，全天一个价格；保存时不写 periods 和 label，已有的会被删掉。",
+          baseLabel: "基础价名称（label）",
+          periodLabel: "时段名称",
+          period: "时段",
+          addPeriod: "添加时段",
+          removePeriod: "删除时段",
+          windows: "时间窗",
+          addWindow: "添加时间窗",
+          removeWindow: "删除",
+          from: "开始 HH:MM",
+          to: "结束 HH:MM",
+          days: "星期：1–7 或 mon…sun，空 = 每天",
+          zone: "时区，空 = UTC",
+          noWindow: "每个时段至少要有一个时间窗。",
+          routeReadOnly: "宿主没有提供子代理模型白名单，路由请在配置文件里改。",
+          routeOutside: "（不在白名单里）",
+          addStrength: "添加能力分…",
+          watch: "版本监测",
+          addWatch: "添加版本监测",
+          removeWatch: "删除版本监测",
+          watchFamily: "family（型号基名）",
+          watchModelsDev: "modelsDev（提供方 id/模型 id）",
+          watchHint: "写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。",
+          invalid: { number: "请填不小于 0 的数", ratio: "请填 0 到 1 之间的数", natural: "请填非负整数", score: "请填 0 到 5 之间的数", text: "必填", other: "填写不对" },
+          save: "保存模型档案",
+          saving: "保存中…",
+          discard: "放弃",
+          hasInvalid: "有填写不对的项，改好才能保存。",
+          blocked: "「开关与数值」有未保存的改动，请先保存那一块。",
+          failed: "保存被拒绝：",
+          punct: { colon: "：", semi: "；", stop: "。" },
+          reason: (code, p) => {
+            switch (code) {
+              case "bad-json":
+                return "请求内容不是有效的 JSON。";
+              case "bad-op":
+                return "无效的修改项。";
+              case "bad-key":
+                return `无效的配置键：${p.key}。`;
+              case "replace-profiles":
+                return "不能整体替换 profiles。";
+              case "profiles-not-list":
+                return "配置里的 profiles 不是列表（可能是表达式），请直接在配置文件里改。";
+              case "no-delete-profile":
+                return "设置页不删除档案；要停用请关掉它的「启用」。";
+              case "profile-exists":
+                return `档案 ${p.id} 已在配置里，不能整体覆盖。`;
+              case "new-profile-needs-route":
+                return `新档案 ${p.id} 需要 id 和 route（provider、model）。`;
+              case "profile-extra-key":
+                return `设置页不写档案的 ${p.key}。`;
+              case "profile-missing":
+                return `档案 ${p.id} 不在配置里。`;
+              case "profile-id-locked":
+                return "档案 id 不能在设置页改。";
+              case "profile-key-forbidden":
+                return `设置页不改档案的 ${p.key}。`;
+              case "route-required":
+                return "route 是必填项，不能清除。";
+              case "watch-keys":
+                return `版本监测在设置页只改 ${keyList(p.keys, "、")}。`;
+              case "watch-needs-family":
+                return "版本监测需要 family（型号基名）。";
+              case "watch-keys-write":
+                return `版本监测在设置页只写 ${keyList(p.keys, "、")}。`;
+              case "watch-exists":
+                return `档案 ${p.id} 已有版本监测设置，不能整体覆盖。`;
+              case "watch-value-text":
+                return `版本监测的 ${p.key} 要填非空文字。`;
+              case "bad-path":
+                return `档案设置只改 profiles 和 ${p.allowed}，不改 ${p.path === "" || p.path === void 0 ? "（空路径）" : p.path}。`;
+              case "no-editor":
+                return "这个 profile 不能保存配置：宿主没有提供 configEditor，或 dsh-swarm 不是 profile 里的条目。";
+              case "no-ops":
+                return "没有可保存的修改。";
+              case "too-many-ops":
+                return `一次保存最多 ${p.max} 项修改。`;
+              default:
+                return void 0;
+            }
+          },
+          log: {
+            title: "插件日志",
+            on: (path, size, total) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
+            off: "日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。",
+            all: "全部",
+            warnOnly: "只看警告",
+            count: (n, warnings) => `共 ${n} 条，警告 ${warnings} 条`,
+            none: "还没有日志。",
+            noWarn: "没有警告。",
+            info: "信息",
+            warn: "警告",
+            badge: (n) => `警告 ${n} 条`
+          },
+          files: "文件位置",
+          filesIntro: "插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。",
+          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", log: "插件日志（plugin.log.jsonl）", litellm: "LiteLLM 价格缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
+          otherFiles: "其他文件",
+          exists: "存在",
+          missing: "不存在",
+          notes: { memory: "没有配置文件，只记在内存里。", off: "日志文件已关闭（log.file 为空），不写文件。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
+          written: "配置写法：",
+          copy: "复制路径",
+          open: "打开",
+          notices: { "copied": "已复制", "copy-failed": "复制失败", "opened": "已打开", "open-failed": "打不开" }
+        },
+        en: {
+          title: "Model profiles",
+          changed: (n) => `${n} changed`,
+          unsaved: "Unsaved",
+          legend: {
+            title: "Source tag legend",
+            intro: "The tag after each value on a card says where the value came from. A hand-written value can be edited in place; for an automatic one, use Make hand-written first, which writes its current value into the config.",
+            meaning: "Meaning",
+            edit: "Editable?"
+          },
+          cards: "Profile cards",
+          configuredGroup: "Profiles written in the config",
+          generatedGroup: "Generated profiles (not in the config)",
+          blocks: { route: "Route and tier", price: "Price and time-of-use periods", strengths: "Strengths", cache: "Cache hit ratio", limits: "Effort and concurrency", watch: "Version watch" },
+          intro: 'One card per model profile; every value shows its source. Hand-written values can be edited in place; for an automatic value, "Make hand-written" writes its current value into the config. Profile edits are saved in this section on their own, and saving reloads the plugin.',
+          generated: "The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles.",
+          routing: "Task types live under the taskTypes key of the dsh-swarm config; preferred and fallback profiles and the default tier per task type live under routing (keyed by task type id). Neither is edited on this page; see the plugin examples/.",
+          unavailable: "Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.",
+          loading: "Loading profiles…",
+          none: "No profiles: the config has none and the Host whitelist is empty.",
+          adopt: "Make hand-written",
+          reset: "Back to automatic",
+          cancel: "Cancel",
+          notSet: "Not set",
+          resetting: "Automatic again after saving",
+          removing: "Removed after saving",
+          on: "On",
+          off: "Off",
+          disabled: "Disabled",
+          auto: "Generated",
+          route: "Route",
+          enabled: "Enabled",
+          tier: "Tier",
+          cost: "Relative cost",
+          price: "Price (USD per million tokens)",
+          priceKeys: { input: "Input", output: "Output", cacheRead: "Cache read", cacheWrite: "Cache write" },
+          strengths: "Strengths (0–5)",
+          cacheHitRatio: "Cache hit ratio (0–1)",
+          efforts: "Reasoning efforts",
+          maxConcurrent: "Concurrency cap",
+          effortsHint: "Separate with commas or spaces, least to greatest.",
+          maxHint: "Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.",
+          calls: (n) => `${n} calls`,
+          effective: (pct2, tier, cost) => `Folded at cache hit ratio ${pct2}: ${tier} · ${cost} (routing uses this)`,
+          unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
+          periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)',
+          now: "Now",
+          priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
+          tou: "Time-of-use pricing",
+          touOn: "On: a hand-written price with periods. The base price applies outside every period; each period below has its own prices and time windows.",
+          touOff: "Off: one hand-written price all day; saving writes no periods or label and removes any that exist.",
+          baseLabel: "Base price name (label)",
+          periodLabel: "Period name",
+          period: "Period",
+          addPeriod: "Add period",
+          removePeriod: "Remove period",
+          windows: "Time windows",
+          addWindow: "Add time window",
+          removeWindow: "Remove",
+          from: "From HH:MM",
+          to: "To HH:MM",
+          days: "Weekdays: 1–7 or mon…sun, empty = every day",
+          zone: "Time zone, empty = UTC",
+          noWindow: "Each period needs at least one time window.",
+          routeReadOnly: "The Host reports no subagent model whitelist; change the route in the config file.",
+          routeOutside: " (not in the whitelist)",
+          addStrength: "Add a strength…",
+          watch: "Version watch",
+          addWatch: "Add version watch",
+          removeWatch: "Remove version watch",
+          watchFamily: "family (model base name)",
+          watchModelsDev: "modelsDev (provider id/model id)",
+          watchHint: "Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.",
+          invalid: { number: "Enter a number ≥ 0", ratio: "Enter a number from 0 to 1", natural: "Enter a whole number ≥ 0", score: "Enter a number from 0 to 5", text: "Required", other: "Not valid" },
+          save: "Save model profiles",
+          saving: "Saving…",
+          discard: "Discard",
+          hasInvalid: "Some values are not valid; fix them to save.",
+          blocked: "Switches and numbers has unsaved changes; save that block first.",
+          failed: "The save was refused: ",
+          punct: { colon: ": ", semi: "; ", stop: ". " },
+          reason: (code, p) => {
+            switch (code) {
+              case "bad-json":
+                return "The request body is not valid JSON.";
+              case "bad-op":
+                return "Invalid edit.";
+              case "bad-key":
+                return `Invalid config key: ${p.key}.`;
+              case "replace-profiles":
+                return "The whole profiles list cannot be replaced.";
+              case "profiles-not-list":
+                return "profiles in the config is not a list (it may be an expression); edit the config file directly.";
+              case "no-delete-profile":
+                return "The settings page does not delete profiles; turn Enabled off to disable one.";
+              case "profile-exists":
+                return `Profile ${p.id} is already in the config and cannot be replaced as a whole.`;
+              case "new-profile-needs-route":
+                return `New profile ${p.id} needs an id and a route (provider, model).`;
+              case "profile-extra-key":
+                return `The settings page does not write ${p.key} of a profile.`;
+              case "profile-missing":
+                return `Profile ${p.id} is not in the config.`;
+              case "profile-id-locked":
+                return "A profile id cannot be changed on the settings page.";
+              case "profile-key-forbidden":
+                return `The settings page does not change ${p.key} of a profile.`;
+              case "route-required":
+                return "route is required and cannot be cleared.";
+              case "watch-keys":
+                return `The settings page only changes ${keyList(p.keys, ", ")} of a version watch.`;
+              case "watch-needs-family":
+                return "A version watch needs family (the model base name).";
+              case "watch-keys-write":
+                return `The settings page only writes ${keyList(p.keys, ", ")} of a version watch.`;
+              case "watch-exists":
+                return `Profile ${p.id} already has a version watch and it cannot be replaced as a whole.`;
+              case "watch-value-text":
+                return `${p.key} of a version watch must be non-empty text.`;
+              case "bad-path":
+                return `Profile settings only change profiles and ${p.allowed}, not ${p.path === "" || p.path === void 0 ? "(empty path)" : p.path}.`;
+              case "no-editor":
+                return "This profile cannot save its config: the Host provides no configEditor, or dsh-swarm is not an entry of the profile.";
+              case "no-ops":
+                return "There is nothing to save.";
+              case "too-many-ops":
+                return `A save takes at most ${p.max} edits.`;
+              default:
+                return void 0;
+            }
+          },
+          log: {
+            title: "Plugin log",
+            on: (path, size, total) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
+            off: "The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.",
+            all: "All",
+            warnOnly: "Warnings only",
+            count: (n, warnings) => `${n} ${n === 1 ? "entry" : "entries"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}`,
+            none: "No log entries yet.",
+            noWarn: "No warnings.",
+            info: "Info",
+            warn: "Warning",
+            badge: (n) => `${n} ${n === 1 ? "warning" : "warnings"}`
+          },
+          files: "File locations",
+          filesIntro: "Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.",
+          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", log: "Plugin log (plugin.log.jsonl)", litellm: "LiteLLM price cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
+          otherFiles: "Other files",
+          exists: "Exists",
+          missing: "Missing",
+          notes: { memory: "No file configured; kept in memory only.", off: "The log file is off (log.file is empty); nothing is written.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
+          written: "In the config: ",
+          copy: "Copy path",
+          open: "Open",
+          notices: { "copied": "Copied", "copy-failed": "Copy failed", "opened": "Opened", "open-failed": "Could not open" }
+        }
+      };
+      var PROFILES_ANCHOR = "dsh-swarm-profiles";
+      var FILES_ANCHOR = "dsh-swarm-files";
+      var SAVE_CLASS = "dsh-swarm-save";
+      var LOG_ANCHOR = "dsh-swarm-log";
+      var routeText = (r) => r ? `${r.provider}/${r.model}` : "";
+      function formatLogTime(at) {
+        const d = new Date(at);
+        if (Number.isNaN(d.getTime())) return at;
+        const two = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+      }
+      function formatBytes(n) {
+        if (n >= 1024 * 1024) return `${Number((n / 1024 / 1024).toFixed(1))} MiB`;
+        if (n >= 1024) return `${Number((n / 1024).toFixed(1))} KiB`;
+        return `${n} B`;
+      }
+      function createProfileSections(h, tokens) {
+        const { C: C2, F: F2, kit } = tokens;
+        const field = { fontSize: F2.body, padding: "2px 6px", borderRadius: 6, border: `1px solid ${C2.border2}`, background: C2.field, color: C2.fieldText, boxSizing: "border-box" };
+        const S2 = {
+          intro: { fontSize: F2.small, color: C2.secondary, margin: "0 0 8px", lineHeight: 1.6 },
+          card: { border: `1px solid ${C2.border1}`, borderRadius: 8, padding: "8px 12px", margin: "8px 0" },
+          head: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", paddingBottom: 4 },
+          sub: { fontSize: F2.small, color: C2.tertiary },
+          row: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0", borderTop: `1px solid ${C2.border1}` },
+          legendTag: { margin: 0, paddingTop: 2 },
+          legendText: { margin: 0, fontSize: F2.small, color: C2.secondary, lineHeight: 1.5 },
+          name: { fontSize: F2.body, minWidth: "9em" },
+          indent: { fontSize: F2.body, minWidth: "8em", paddingLeft: "1em", boxSizing: "border-box" },
+          value: { fontSize: F2.body },
+          badge: { fontSize: F2.tiny, color: C2.secondary, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.border2}`, whiteSpace: "nowrap" },
+          link: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.link },
+          input: { ...field, width: "6em" },
+          wide: { ...field, width: "18em", maxWidth: "100%" },
+          select: { ...field },
+          option: { background: C2.field, color: C2.fieldText },
+          hint: { fontSize: F2.small, color: C2.tertiary, lineHeight: 1.5, flexBasis: "100%" },
+          warn: { fontSize: F2.small, color: C2.warn },
+          path: { fontFamily: "var(--font-mono, monospace)", fontSize: F2.code, wordBreak: "break-all" },
+          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "16px 0 8px" },
+          tabOn: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.fieldText, fontWeight: 600, textDecoration: "underline" },
+          logList: { listStyle: "none", margin: 0, padding: 0, maxHeight: "32em", overflowY: "auto" },
+          logRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.border1}` },
+          logRowWarn: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.warn}` },
+          logTime: { fontSize: F2.small, color: C2.tertiary, whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
+          logTagWarn: { fontSize: F2.tiny, color: C2.warn, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.warn}`, whiteSpace: "nowrap" },
+          logText: { fontSize: F2.small, color: C2.fieldText, flex: "1 1 20em", minWidth: 0, wordBreak: "break-word" }
+        };
+        function badge(v, l, t) {
+          const parts = [SOURCE_LABELS[v.source][l === "zh" ? 0 : 1]];
+          if (v.detail) parts.push(v.detail);
+          if (v.calls !== void 0) parts.push(t.calls(v.calls));
+          if (v.unmeasured) parts.push(t.unmeasured(v.unmeasured));
+          return h("span", { key: "source", style: S2.badge, "data-source": v.source }, parts.join(" · "));
+        }
+        function shown(kind, value, t) {
+          if (value === void 0 || value === null) return t.notSet;
+          if (kind === "boolean") return value === true ? t.on : t.off;
+          if (kind === "route") return routeText(value);
+          if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : t.notSet;
+          if (kind === "ratio" && typeof value === "number") return formatPercent(value);
+          return String(value);
+        }
+        function invalidText(kind, t) {
+          return kind === "number" || kind === "ratio" || kind === "natural" || kind === "score" || kind === "text" ? t.invalid[kind] : t.invalid.other;
+        }
+        function control(form, id, key, label2, v, disabled, reactKey = "control") {
+          const kind = fieldKind(key);
+          if (kind === "tier") {
+            return h(
+              "select",
+              { key: reactKey, "aria-label": label2, style: S2.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(id, key, e.target.value) },
+              ...TIERS.map((o) => h("option", { key: o, value: o, style: S2.option }, o))
+            );
+          }
+          const numeric = kind === "number" || kind === "ratio" || kind === "natural" || kind === "score";
+          return h("input", {
+            key: reactKey,
+            type: "text",
+            inputMode: numeric ? "decimal" : "text",
+            "aria-label": label2,
+            style: numeric ? S2.input : S2.wide,
+            value: v.text,
+            disabled,
+            spellCheck: false,
+            "aria-invalid": v.invalid || void 0,
+            onChange: (e) => form.edit(id, key, e.target.value)
+          });
+        }
+        function actions(form, row, key, v, disabled, t, resetKey = key) {
+          if (disabled) return [];
+          const written = row.fields[key]?.written === true;
+          const draft = form.hasDraft(row.id, key);
+          return [
+            v.editable && written && !v.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, resetKey) }, t.reset) : null,
+            draft ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, key) }, t.cancel) : null,
+            !v.editable && !v.resetting && form.canAdopt(row.id, key) ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": key, onClick: () => form.adopt(row.id, key) }, t.adopt) : null
+          ];
+        }
+        function fieldRow(form, row, key, label2, disabled, l, t, opts = {}) {
+          const v = form.view(row.id, key);
+          const kind = fieldKind(key);
+          const state = row.fields[key];
+          const direct = kind === "boolean";
+          const toggle = (value) => {
+            if (state?.written !== true && value === state?.value) form.unstage(row.id, key);
+            else form.edit(row.id, key, value);
+          };
+          const body = v.resetting ? h("span", { key: "value", style: S2.sub }, t.resetting) : direct ? h(tokens.Switch, { key: "control", label: label2, checked: v.value === true, disabled, onChange: toggle }) : v.editable ? control(form, row.id, key, label2, v, disabled) : h("span", { key: "value", style: S2.value }, shown(kind, v.value, t));
+          return h(
+            "div",
+            { key, style: S2.row, "data-profile-field": key },
+            h("span", { key: "name", style: opts.indent ? S2.indent : S2.name }, label2),
+            body,
+            v.resetting ? null : badge(v, l, t),
+            ...actions(form, row, key, direct ? { ...v, editable: true } : v, disabled, t),
+            v.invalid ? h("span", { key: "invalid", style: S2.warn }, invalidText(kind, t)) : null,
+            opts.hint ? h("div", { key: "hint", style: S2.hint }, opts.hint) : null
+          );
+        }
+        function routeRow(form, row, routes, disabled, l, t) {
+          const v = form.view(row.id, "route");
+          const current = v.value;
+          let body;
+          if (!v.editable || routes === null) body = h("span", { key: "value", style: S2.value }, shown("route", current, t));
+          else {
+            const list = routes;
+            const listed = list.findIndex((r) => r.provider === current?.provider && r.model === current?.model);
+            const options = list.map((r, i) => h("option", { key: String(i), value: String(i), style: S2.option }, routeText(r)));
+            if (listed < 0 && current) options.unshift(h("option", { key: "current", value: "-1", style: S2.option }, routeText(current) + t.routeOutside));
+            body = h("select", {
+              key: "control",
+              "aria-label": t.route,
+              style: S2.select,
+              value: String(listed),
+              disabled,
+              onChange: (e) => {
+                const pick = list[Number(e.target.value)];
+                if (pick) form.edit(row.id, "route", pick);
+              }
+            }, ...options);
+          }
+          return h(
+            "div",
+            { key: "route", style: S2.row, "data-profile-field": "route" },
+            h("span", { key: "name", style: S2.name }, t.route),
+            body,
+            badge(v, l, t),
+            // A route cannot be reset (it is required); a generated profile's route is adopted like any automatic value.
+            !disabled && form.hasDraft(row.id, "route") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "route") }, t.cancel) : null,
+            !disabled && !v.editable && routes !== null ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "route", onClick: () => form.adopt(row.id, "route") }, t.adopt) : null,
+            routes === null ? h("div", { key: "hint", style: S2.hint }, t.routeReadOnly) : null
+          );
+        }
+        function touEditor(form, row, _l, t) {
+          const id = row.id;
+          const d = form.touDraft(id);
+          const text = (key, label2, value, ok, onChange, style = S2.input) => h("input", { key, type: "text", "aria-label": label2, title: label2, placeholder: label2, style, value, spellCheck: false, "aria-invalid": ok ? void 0 : true, onChange: (e) => onChange(e.target.value) });
+          const link = (key, label2, onClick) => h("button", { key, type: "button", style: S2.link, onClick }, label2);
+          const body = !d.on ? [h("div", { key: "off", style: S2.hint }, t.touOff)] : [
+            h("div", { key: "on", style: S2.hint }, t.touOn),
+            h("div", { key: "base", style: S2.row }, h("span", { key: "name", style: S2.sub }, t.baseLabel), text("base", t.baseLabel, d.label, true, (v) => form.setTouLabel(id, v))),
+            ...d.periods.map((p, i) => {
+              const ok = periodOk(p);
+              return h(
+                "div",
+                { key: `period-${i}`, style: S2.row, "data-profile-period": String(i) },
+                h("span", { key: "name", style: S2.sub }, `${t.period} ${i + 1}`),
+                text("label", t.periodLabel, p.label, true, (v) => form.setPeriod(id, i, "label", v), S2.wide),
+                ...PRICE_KEYS.flatMap((k) => [h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]), text(k, `${t.period} ${i + 1} ${t.priceKeys[k]}`, p[k], ok[k], (v) => form.setPeriod(id, i, k, v))]),
+                link("remove", t.removePeriod, () => form.removePeriod(id, i)),
+                ...p.windows.map((w, j) => {
+                  const wk = windowOk(w);
+                  return h(
+                    "div",
+                    { key: `window-${j}`, style: S2.row, "data-profile-window": `${i}-${j}` },
+                    h("span", { key: "name", style: S2.indent }, `${t.windows} ${j + 1}`),
+                    text("from", t.from, w.from, wk.from, (v) => form.setWindow(id, i, j, "from", v)),
+                    text("to", t.to, w.to, wk.to, (v) => form.setWindow(id, i, j, "to", v)),
+                    text("days", t.days, w.days, wk.days, (v) => form.setWindow(id, i, j, "days", v)),
+                    text("zone", t.zone, w.timezone, wk.timezone, (v) => form.setWindow(id, i, j, "timezone", v)),
+                    link("remove", t.removeWindow, () => form.removeWindow(id, i, j))
+                  );
+                }),
+                !ok.windows ? h("span", { key: "no-window", style: S2.warn }, t.noWindow) : null,
+                link("add-window", t.addWindow, () => form.addWindow(id, i))
+              );
+            }),
+            h("div", { key: "add", style: S2.row }, link("add-period", t.addPeriod, () => form.addPeriod(id)))
+          ];
+          return h(
+            "div",
+            { key: "tou", style: S2.row, "data-profile-tou": d.on ? "on" : "off" },
+            h(tokens.Switch, { key: "switch", label: t.tou, checked: d.on, disabled: false, onChange: (on) => form.setTou(id, on) }),
+            ...body
+          );
+        }
+        function priceRow(form, row, disabled, l, t) {
+          const views = PRICE_KEYS.map((k) => ({ k, v: form.view(row.id, `price.${k}`) }));
+          const first = views[0].v;
+          const written = row.fields["price.input"]?.written === true;
+          const cells = first.resetting ? [h("span", { key: "value", style: S2.sub }, t.resetting)] : views.flatMap(({ k, v }) => [
+            h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]),
+            first.editable ? control(form, row.id, `price.${k}`, `${t.price} ${t.priceKeys[k]}`, v, disabled, `${k}-control`) : h("span", { key: `${k}-value`, style: S2.value }, shown("number", v.value, t))
+          ]);
+          const invalid = views.find((x) => x.v.invalid);
+          const periods = row.periods.map((p) => `${p.label} ${p.input}/${p.output} · ${p.windows.join("; ")}`);
+          return h(
+            "div",
+            { key: "price", style: S2.row, "data-profile-field": "price" },
+            h("span", { key: "name", style: S2.name }, t.price),
+            ...cells,
+            first.resetting ? null : badge(first, l, t),
+            !disabled && written && !first.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, "price") }, t.reset) : null,
+            !disabled && form.hasDraft(row.id, "price") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "price") }, t.cancel) : null,
+            !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, "price.input") ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "price", onClick: () => form.adopt(row.id, "price.input") }, t.adopt) : null,
+            invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.number) : null,
+            periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h("div", { key: "periods", style: S2.hint, "data-profile-periods": "" }, `${t.periods}${t.punct.colon}${row.baseLabel ?? ""} ${shown("number", row.fields["price.input"]?.value, t)}/${shown("number", row.fields["price.output"]?.value, t)}${t.punct.semi}${periods.join(t.punct.semi)}${row.now ? `${t.punct.stop}${t.now}${t.punct.colon}${row.now.label} ${row.now.input}/${row.now.output}` : ""}`) : null,
+            !disabled && first.editable && !first.resetting ? touEditor(form, row, l, t) : null,
+            row.priceBlocked ? h("div", { key: "blocked", style: S2.hint }, t.priceBlocked) : null
+          );
+        }
+        function strengthRows(form, row, known, disabled, l, t) {
+          const keys = [...Object.keys(row.fields).filter((k) => k.startsWith("strengths.")), ...form.added(row.id, "strengths.")];
+          const free = known.filter((k) => !keys.includes(`strengths.${k}`));
+          return [
+            h(
+              "div",
+              { key: "strengths", style: S2.row, "data-profile-field": "strengths" },
+              h("span", { key: "name", style: S2.name }, t.strengths),
+              free.length > 0 && !disabled ? h("select", {
+                key: "add",
+                "aria-label": t.addStrength,
+                style: S2.select,
+                value: "",
+                onChange: (e) => {
+                  if (e.target.value) form.edit(row.id, `strengths.${e.target.value}`, "");
+                }
+              }, h("option", { key: "", value: "", style: S2.option }, t.addStrength), ...free.map((k) => h("option", { key: k, value: k, style: S2.option }, k))) : null
+            ),
+            ...keys.map((k) => fieldRow(form, row, k, k.slice("strengths.".length), disabled, l, t, { indent: true }))
+          ];
+        }
+        function watchRow(form, row, disabled, t) {
+          const family = form.view(row.id, "watch.family");
+          const dev = form.view(row.id, "watch.modelsDev");
+          const open = row.watch !== void 0 || form.hasDraft(row.id, "watch");
+          let body;
+          if (!open) body = disabled ? [] : [h("button", { key: "add", type: "button", style: S2.link, onClick: () => form.edit(row.id, "watch.family", "") }, t.addWatch)];
+          else if (family.resetting) body = [h("span", { key: "value", style: S2.sub }, t.removing), disabled ? null : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel)];
+          else {
+            body = [
+              h("span", { key: "family-name", style: S2.sub }, t.watchFamily),
+              control(form, row.id, "watch.family", t.watchFamily, family, disabled, "family"),
+              h("span", { key: "dev-name", style: S2.sub }, t.watchModelsDev),
+              h("input", { key: "dev", type: "text", "aria-label": t.watchModelsDev, style: S2.wide, value: dev.text, disabled, spellCheck: false, onChange: (e) => form.edit(row.id, "watch.modelsDev", e.target.value) }),
+              disabled ? null : row.watch !== void 0 ? h("button", { key: "remove", type: "button", style: S2.link, onClick: () => form.reset(row.id, "watch") }, t.removeWatch) : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel),
+              family.invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.text) : null,
+              h("div", { key: "hint", style: S2.hint }, t.watchHint)
+            ];
+          }
+          return h("div", { key: "watch", style: S2.row, "data-profile-field": "watch" }, h("span", { key: "name", style: S2.name }, t.watch), ...body);
+        }
+        function sub(key, title, ...children) {
+          return h("div", { key, style: kit.styles.block5, "data-profile-block": key }, kit.heading(5, title), ...children);
+        }
+        function card(form, row, routes, known, disabled, l, t) {
+          const enabled = form.view(row.id, "enabled").value !== false;
+          return h(
+            "div",
+            { key: row.id, style: S2.card, "data-profile": row.id },
+            h(
+              "div",
+              { key: "head", style: S2.head },
+              kit.heading(4, row.label, { key: "title" }),
+              row.label !== row.id ? h("span", { key: "id", style: S2.sub }, row.id) : null,
+              enabled ? null : h("span", { key: "off", style: S2.badge }, t.disabled),
+              row.configured ? null : h("span", { key: "auto", style: S2.badge }, t.auto)
+            ),
+            sub(
+              "route",
+              t.blocks.route,
+              fieldRow(form, row, "enabled", t.enabled, disabled, l, t),
+              routeRow(form, row, routes, disabled, l, t),
+              fieldRow(form, row, "tier", t.tier, disabled, l, t),
+              fieldRow(form, row, "cost", t.cost, disabled, l, t),
+              row.effective ? h("div", { key: "effective", style: S2.hint, "data-profile-effective": "" }, t.effective(formatPercent(row.effective.hitRatio), row.effective.tier, row.effective.cost)) : null
+            ),
+            sub("price", t.blocks.price, priceRow(form, row, disabled, l, t)),
+            sub("strengths", t.blocks.strengths, ...strengthRows(form, row, known, disabled, l, t)),
+            sub("cache", t.blocks.cache, fieldRow(form, row, "cacheHitRatio", t.cacheHitRatio, disabled, l, t)),
+            sub(
+              "limits",
+              t.blocks.limits,
+              fieldRow(form, row, "efforts", t.efforts, disabled, l, t, { hint: t.effortsHint }),
+              fieldRow(form, row, "maxConcurrent", t.maxConcurrent, disabled, l, t, { hint: t.maxHint })
+            ),
+            sub("watch", t.blocks.watch, watchRow(form, row, disabled, t))
+          );
+        }
+        function legend(l, t) {
+          const i = l === "zh" ? 0 : 1;
+          return kit.fold({
+            key: "legend",
+            level: 2,
+            title: t.legend.title,
+            attrs: { "data-source-legend-section": "" },
+            children: [
+              h("p", { key: "intro", style: S2.intro }, t.legend.intro),
+              ...LEGEND_GROUPS.map((g) => h(
+                "div",
+                { key: g.id, style: kit.styles.block3, "data-legend-group": g.id },
+                kit.heading(3, i === 0 ? g.zh : g.en),
+                h(
+                  "dl",
+                  { key: "list", style: kit.styles.facts },
+                  ...g.ids.flatMap((id) => [
+                    h("dt", { key: id + "-tag", style: S2.legendTag, "data-source-legend": id }, h("span", { style: S2.badge }, SOURCE_LABELS[id][i])),
+                    h(
+                      "dd",
+                      { key: id + "-text", style: S2.legendText },
+                      h("div", { key: "meaning" }, `${t.legend.meaning}${t.punct.colon}${SOURCE_LEGEND[id].meaning[i]}`),
+                      h("div", { key: "edit" }, `${t.legend.edit}${t.punct.colon}${SOURCE_LEGEND[id].edit[i]}`)
+                    )
+                  ])
+                )
+              ))
+            ]
+          });
+        }
+        function profilesSection(form, l, blocked) {
+          const t = PROFILE_COPY[l];
+          const shell = form.shell();
+          const data = form.snapshot();
+          const attrs = { "data-anchor": PROFILES_ANCHOR, "data-swarm-section": "profiles" };
+          const note = h("p", { key: "routing", style: S2.intro, "data-profile-routing-note": "" }, t.routing);
+          if (shell.status !== "ready" || !data) {
+            return kit.fold({ key: "profiles", level: 1, title: t.title, attrs, children: [
+              h("p", { key: "state", style: S2.intro, "data-profile-state": shell.status }, shell.status === "loading" ? t.loading : t.unavailable),
+              note
+            ] });
+          }
+          const disabled = shell.saving;
+          const written = data.profiles.reduce((n, row) => n + Object.values(row.fields).filter((x) => x.written).length, 0);
+          const configured = data.profiles.filter((r) => r.configured);
+          const generated = data.profiles.filter((r) => !r.configured);
+          const listing = (key, title, rows, extra) => h(
+            "div",
+            { key, style: kit.styles.block3, "data-profile-group": key },
+            kit.heading(3, title),
+            extra ?? null,
+            ...rows.map((row) => card(form, row, data.routes, data.strengthKeys, disabled, l, t))
+          );
+          return kit.fold({
+            key: "profiles",
+            level: 1,
+            title: t.title,
+            count: written > 0 ? t.changed(written) : void 0,
+            pending: shell.dirty ? t.unsaved : void 0,
+            attrs,
+            children: [
+              h("p", { key: "intro", style: S2.intro }, t.intro),
+              legend(l, t),
+              kit.fold({ key: "cards", level: 2, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
+                data.profiles.length === 0 ? h("p", { key: "none", style: S2.intro }, t.none) : null,
+                configured.length > 0 ? listing("configured", t.configuredGroup, configured) : null,
+                generated.length > 0 ? listing("generated", t.generatedGroup, generated, h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, t.generated)) : null
+              ] }),
+              h(
+                "div",
+                { key: "actions", style: S2.actions, "data-profile-actions": "" },
+                h("button", { key: "save", type: "button", className: SAVE_CLASS, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => {
+                  void form.save();
+                } }, shell.saving ? t.saving : t.save),
+                shell.staged || shell.error !== void 0 ? h("button", { key: "discard", type: "button", style: S2.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
+                shell.invalid ? h("span", { key: "invalid", style: S2.warn }, t.hasInvalid) : null,
+                blocked && shell.dirty ? h("span", { key: "blocked", style: S2.warn }, t.blocked) : null
+              ),
+              shell.error !== void 0 ? h("div", { key: "error", style: S2.warn, role: "alert", "data-profile-error": "" }, t.failed + ((shell.errorCode !== void 0 ? t.reason(shell.errorCode, shell.errorParams ?? {}) : void 0) ?? shell.error)) : null,
+              note
+            ]
+          });
+        }
+        function logSection(form, l) {
+          const t = PROFILE_COPY[l];
+          const lt = t.log;
+          const log = form.snapshot()?.log;
+          if (!log) return null;
+          const shell = form.shell();
+          const filter = form.logFilter();
+          const warnings = log.entries.filter((e) => e.level === "warn").length;
+          const shown2 = filter === "warn" ? log.entries.filter((e) => e.level === "warn") : log.entries;
+          const tab = (id, label2) => h("button", {
+            key: id,
+            type: "button",
+            style: filter === id ? S2.tabOn : S2.link,
+            "aria-pressed": String(filter === id),
+            "data-log-filter": id,
+            onClick: () => form.setLogFilter(id)
+          }, label2);
+          const entry = (e, i) => {
+            const warn = e.level === "warn";
+            return h(
+              "li",
+              { key: i, style: warn ? S2.logRowWarn : S2.logRow, "data-log-entry": "", "data-level": e.level },
+              h("span", { key: "time", style: S2.logTime }, formatLogTime(e.at)),
+              h("span", { key: "level", style: warn ? S2.logTagWarn : S2.badge, "data-log-level": e.level }, warn ? lt.warn : lt.info),
+              h("span", { key: "text", style: S2.logText }, e.text)
+            );
+          };
+          return kit.fold({
+            key: "log",
+            level: 1,
+            title: lt.title,
+            count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
+            attrs: { "data-anchor": LOG_ANCHOR, "data-swarm-section": "log" },
+            children: [
+              h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
+              h(
+                "div",
+                { key: "bar", style: S2.actions, "data-log-bar": "" },
+                tab("all", lt.all),
+                tab("warn", lt.warnOnly),
+                h("span", { key: "count", style: S2.sub, "data-log-count": "" }, lt.count(log.entries.length, warnings))
+              ),
+              shown2.length === 0 ? h("p", { key: "none", style: S2.intro, "data-log-empty": "" }, filter === "warn" && log.entries.length > 0 ? lt.noWarn : lt.none) : h("ol", { key: "list", style: S2.logList, "data-log-list": "" }, ...shown2.map(entry))
+            ]
+          });
+        }
+        function fileRow(form, row, index, l, t) {
+          const key = `${row.id}:${index}`;
+          const notice = form.notice(key);
+          const path = row.path;
+          return h(
+            "div",
+            { key, style: S2.row, "data-file": row.id },
+            h("span", { key: "name", style: S2.name }, t.fileNames[row.id]),
+            path === void 0 ? null : h("span", { key: "state", style: row.exists ? S2.badge : { ...S2.badge, color: C2.warn }, "data-file-exists": String(row.exists === true) }, row.exists ? t.exists : t.missing),
+            path === void 0 ? null : h("button", { key: "copy", type: "button", style: S2.link, onClick: () => {
+              void form.copy(key, path);
+            } }, t.copy),
+            path !== void 0 && row.exists && form.canOpen() ? h("button", { key: "open", type: "button", style: S2.link, onClick: () => {
+              void form.reveal(key, path);
+            } }, t.open) : null,
+            notice ? h("span", { key: "notice", style: S2.sub, role: "status" }, t.notices[notice]) : null,
+            path === void 0 ? null : h("div", { key: "path", style: { ...S2.path, flexBasis: "100%" } }, path),
+            h("div", { key: "purpose", style: S2.hint, "data-file-note": row.id }, FILE_NOTES[row.id][l === "zh" ? 0 : 1]),
+            row.note ? h("div", { key: "note", style: S2.hint }, t.notes[row.note]) : null,
+            row.configured !== "" && row.configured !== path ? h("div", { key: "written", style: S2.hint }, t.written + row.configured) : null
+          );
+        }
+        function filesSection(form, l) {
+          const t = PROFILE_COPY[l];
+          const data = form.snapshot();
+          if (!data) return null;
+          const indexed = data.files.map((row, i) => ({ row, i }));
+          const known = new Set(FILE_GROUPS.flatMap((g) => g.ids));
+          const groups = [
+            ...FILE_GROUPS.map((g) => ({ id: g.id, title: l === "zh" ? g.zh : g.en, items: indexed.filter((x) => g.ids.includes(x.row.id)) })),
+            { id: "other", title: t.otherFiles, items: indexed.filter((x) => !known.has(x.row.id)) }
+          ].filter((g) => g.items.length > 0);
+          return kit.fold({
+            key: "files",
+            level: 1,
+            title: t.files,
+            attrs: { "data-anchor": FILES_ANCHOR, "data-swarm-section": "files" },
+            children: [
+              h("p", { key: "intro", style: S2.intro }, t.filesIntro),
+              ...groups.map((g) => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { "data-file-group": g.id }, children: g.items.map((x) => fileRow(form, x.row, x.i, l, t)) }))
+            ]
+          });
+        }
+        return { profilesSection, logSection, filesSection };
+      }
+    
+      // client-src/model.ts
+      var COPY = {
+        zh: {
+          tab: "swarm",
+          empty: "本会话还没有子代理分派。子代理会话的状态显示在主会话的 swarm 标签页里；任何界面都可以用 /swarm-status 查看。",
+          tiers: "档位占用",
+          tree: "子代理树",
+          high: "高强度",
+          depth: "最大深度",
+          queuedN: (n) => `排队 ${n}`,
+          runs: "子代理",
+          none: "无",
+          cols: ["名称", "profile", "模型", "强度", "档位", "状态", "耗时"],
+          native: "原生",
+          warnings: "原生守卫提醒",
+          versions: "上游版本提醒",
+          ledger: (n) => `最近分派（${n} 条）`,
+          updated: (s) => `更新于 ${s} 前`,
+          usage: "子代理用量",
+          usageCols: ["名称", "profile", "调用", "输入", "缓存读/写", "输出", "命中率", "花费"],
+          usageTotal: "合计",
+          unknown: "用量未知",
+          unpriced: (r) => `未计价：${r}`,
+          depthN: (n) => `深度 ${n}`,
+          outcomes: {
+            "started": "已启动",
+            "queued": "排队中",
+            "rejected": "已拒绝",
+            "retried": "重试启动",
+            "queue-started": "排队后启动",
+            "queue-dropped": "排队取消",
+            "native-allowed": "原生放行",
+            "native-warned": "原生提醒",
+            "native-denied": "原生拒绝"
+          },
+          stops: {
+            "error": "出错",
+            "aborted": "已中止",
+            "parent-gone": "父会话已结束",
+            "queue-timeout": "排队超时",
+            "start-failed": "启动失败"
+          },
+          guard: { "native-warned": "原生提醒", "native-denied": "原生拒绝" }
+        },
+        en: {
+          tab: "swarm",
+          empty: "No delegations in this conversation yet. A subagent session shows its tree in the main conversation's swarm tab; /swarm-status works in any client.",
+          tiers: "Tiers",
+          tree: "Tree",
+          high: "High effort",
+          depth: "max depth",
+          queuedN: (n) => `${n} queued`,
+          runs: "Subagents",
+          none: "none",
+          cols: ["Name", "Profile", "Model", "Effort", "Tier", "State", "Time"],
+          native: "native",
+          warnings: "Native guard",
+          versions: "Upstream versions",
+          ledger: (n) => `Recent dispatches (${n})`,
+          updated: (s) => `updated ${s} ago`,
+          usage: "Subagent usage",
+          usageCols: ["Name", "Profile", "Calls", "Input", "Cache r/w", "Output", "Hit", "Cost"],
+          usageTotal: "Total",
+          unknown: "usage unknown",
+          unpriced: (r) => `unpriced: ${r}`,
+          depthN: (n) => `depth ${n}`,
+          outcomes: {
+            "started": "started",
+            "queued": "queued",
+            "rejected": "rejected",
+            "retried": "restarted",
+            "queue-started": "started from queue",
+            "queue-dropped": "dropped from queue",
+            "native-allowed": "native allowed",
+            "native-warned": "native warned",
+            "native-denied": "native denied"
+          },
+          stops: {
+            "error": "error",
+            "aborted": "aborted",
+            "parent-gone": "parent gone",
+            "queue-timeout": "queue timeout",
+            "start-failed": "start failed"
+          },
+          guard: { "native-warned": "Native warning", "native-denied": "Native denial" }
+        }
+      };
+      function durationText(ms, lang2) {
+        if (lang2 !== "zh" || ms === void 0 || !Number.isFinite(ms)) return duration(ms);
+        const s = Math.max(0, Math.round(ms / 1e3));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor(s % 3600 / 60);
+        return h > 0 ? `${h} 小时 ${m} 分` : m > 0 ? `${m} 分 ${s % 60} 秒` : `${s} 秒`;
+      }
+      var label = (table, code) => Object.hasOwn(table, code) ? table[code] : code;
+      function runView(r, now, lang2) {
+        const t = COPY[lang2];
+        const tone2 = r.state === "running" ? r.downgraded ? "warn" : "active" : r.state === "queued" ? "queued" : r.state === "dropped" ? "warn" : "done";
+        const tier = r.downgraded && r.requestedTier && r.tier ? `${r.requestedTier}→${r.tier}` : r.tier ?? r.requestedTier ?? "-";
+        const stop = r.stopReason && r.state !== "running" && r.stopReason !== "completed" ? ` · ${label(t.stops, r.stopReason)}` : "";
+        return {
+          key: r.id,
+          name: r.name ?? r.id,
+          title: [r.description, r.taskType && `${r.taskType}/${r.difficulty ?? "-"}`, r.depth !== void 0 && t.depthN(r.depth)].filter(Boolean).join(" · "),
+          profile: r.profile ?? "-",
+          model: r.model ?? "-",
+          effort: r.effort ?? "-",
+          tier,
+          state: stateLabel(r, lang2) + stop,
+          tone: tone2,
+          time: durationText(elapsed(r, now), lang2),
+          native: r.source === "native"
+        };
+      }
+      var num = (n) => n.toLocaleString("en-US");
+      var pct = (h) => h === void 0 ? "-" : `${Math.round(h * 1e3) / 10}%`;
+      var usd = (c) => c === void 0 ? "-" : `$${c < 0.01 && c > 0 ? c.toFixed(4) : c.toFixed(2)}`;
+      function usageRowView(r, lang2) {
+        const t = COPY[lang2];
+        return {
+          key: r.id,
+          name: r.name,
+          profile: r.profile ?? "-",
+          calls: r.unknown ? t.unknown : num(r.calls),
+          input: r.unknown ? "-" : num(r.input),
+          cache: r.unknown ? "-" : `${num(r.cacheRead)} / ${num(r.cacheWrite)}`,
+          output: r.unknown ? "-" : num(r.output),
+          hit: pct(r.hit),
+          cost: usd(r.cost),
+          unknown: r.unknown === true
+        };
+      }
+      function usageView(u, lang2) {
+        if (!u?.rows.length) return void 0;
+        const t = COPY[lang2];
+        const total = {
+          key: "total",
+          name: t.usageTotal,
+          profile: "",
+          calls: num(u.total.calls),
+          input: num(u.total.input),
+          cache: `${num(u.total.cacheRead)} / ${num(u.total.cacheWrite)}`,
+          output: num(u.total.output),
+          hit: pct(u.total.hit),
+          cost: usd(u.total.cost),
+          unknown: false
+        };
+        return { rows: u.rows.map((r) => usageRowView(r, lang2)), total, ...u.total.unpriced.length ? { note: t.unpriced(u.total.unpriced.join(", ")) } : {} };
+      }
+      function panelView(status, now, lang2) {
+        const t = COPY[lang2];
+        if (!status || status.runs.length === 0 && status.ledger.length === 0 && status.warnings.length === 0) {
+          return { empty: true, summary: [], tiers: [], runs: [], warnings: [], versions: [], ledger: [], ledgerTitle: "", updated: "", live: false };
+        }
+        const tiers = status.tiers.map((x) => ({
+          tier: x.tier,
+          text: `${x.running}/${x.max}${x.queued ? ` · ${t.queuedN(x.queued)}` : ""}`,
+          full: x.max > 0 && x.running >= x.max
+        }));
+        const summary = [
+          `${t.tree} ${status.tree.running}/${status.tree.limit}${status.tree.maxDepth !== void 0 ? ` · ${t.depth} ${status.tree.maxDepth}` : ""}`,
+          `${t.high} ${status.high.running}/${status.high.max} (≥${status.high.threshold})`
+        ];
+        const ledger = status.ledger.slice().reverse().map((l) => {
+          const time = formatLogTime(l.at);
+          const tier = l.tier && l.tier !== l.requestedTier ? `${l.requestedTier}→${l.tier}` : l.tier ?? l.requestedTier;
+          return `${time} ${label(t.outcomes, l.outcome)} · ${l.taskType}/${l.difficulty} · ${tier}${l.profile ? ` · ${l.profile}` : ""}${l.effort ? ` · ${l.effort}` : ""}${l.child ? ` → ${l.child}` : ""}`;
+        });
+        const usage = usageView(status.usage, lang2);
+        return {
+          empty: false,
+          ...usage ? { usage } : {},
+          summary,
+          tiers,
+          runs: status.runs.map((r) => runView(r, now, lang2)),
+          warnings: status.warnings.filter((w) => w.outcome !== "version").reverse().map((w) => `${formatLogTime(w.at)} ${label(t.guard, w.outcome)}: ${w.text}`),
+          versions: status.warnings.filter((w) => w.outcome === "version").map((w) => w.text),
+          ledger,
+          ledgerTitle: t.ledger(ledger.length),
+          updated: t.updated(durationText(now - status.at, lang2)),
+          live: status.runs.some((r) => r.state === "running" || r.state === "queued")
+        };
       }
     
       // src/settings-fields.ts
@@ -1111,6 +2979,22 @@ window.__ModuleLoader__.load({
                 "swarm tab in conversations",
                 "Off hides the tab; /swarm-status keeps working."
               ]
+            },
+            {
+              path: [
+                "naming",
+                "suffix"
+              ],
+              kind: "boolean",
+              default: false,
+              zh: [
+                "子代理名字加模型和强度后缀",
+                "开启后名字变成「工作名-模型缩写-强度」，如 search-sonnet-55-med，在子代理卡片上能直接看到模型和强度。"
+              ],
+              en: [
+                "Model and effort suffix on child names",
+                "On: names become work-model-effort, e.g. search-sonnet-55-med, so the subagent card shows the model and effort."
+              ]
             }
           ]
         }
@@ -1419,6 +3303,16 @@ window.__ModuleLoader__.load({
           "false": [
             "隐藏 swarm 标签页；/swarm-status 不受影响。",
             "Tab hidden; /swarm-status still works."
+          ]
+        },
+        "naming.suffix": {
+          "true": [
+            "子代理名字拼成「工作名-模型缩写-强度」，最长 32 字符，超长只截短工作名。",
+            "Child names become work-model-effort, at most 32 characters; only the work name is shortened."
+          ],
+          "false": [
+            "子代理名字保持原样；没给名字时由宿主起 agent-N。",
+            "Child names stay as given; without a name the host picks agent-N."
           ]
         },
         ...Object.assign({}, ...BOARD_DOCS.map(boardValueHints))
@@ -2815,6 +4709,42 @@ window.__ModuleLoader__.load({
             ]]
           ]
         },
+        "naming.suffix": {
+          zh: [
+            ["作用", [
+              "在子代理名字后面自动加上实际用的模型缩写和思考强度，名字形如 search-sonnet-55-med，悬停卡片时能直接看到。"
+            ]],
+            ["取值", [
+              "开：名字拼成「工作名-模型缩写-强度」。工作名取 swarm_delegate 的 name，没给就用 task_type；重试改派时写成「工作名-r1-模型-强度」。",
+              "关：名字保持原样，没给名字由宿主起 agent-N。"
+            ]],
+            ["缩写规则", [
+              "模型：去掉所有档案共有的前缀段（只有一个档案时不去），再删掉点号，如 group-sonnet-5.5 变成 sonnet-55。继承父级模型时不加模型段。",
+              "强度：minimal→min，medium→med，high→hi，xhigh→xhi，其余原样；用模型默认强度时不加强度段。",
+              "最长 32 字符，超长只截短工作名。"
+            ]],
+            ["建议", [
+              "想在界面上区分子代理用的模型和强度时再开。worktree 的分支和目录名不受影响。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "Appends the model abbreviation and reasoning effort actually used to the child name, e.g. search-sonnet-55-med, so the hover card shows them."
+            ]],
+            ["Values", [
+              "On: the name becomes work-model-effort. The work name is name from swarm_delegate, or task_type when none was given; a retry reads work-r1-model-effort.",
+              "Off: names stay as given, and the host picks agent-N when none was given."
+            ]],
+            ["Abbreviations", [
+              "Model: the leading segments shared by every profile id are dropped (not with a single profile), then dots are removed, so group-sonnet-5.5 becomes sonnet-55. No model part when the child inherits the parent model.",
+              "Effort: minimal→min, medium→med, high→hi, xhigh→xhi, others as they are; no effort part when the model default applies.",
+              "At most 32 characters; only the work name is shortened."
+            ]],
+            ["Advice", [
+              "Turn it on when you want to tell children apart by model and effort. Worktree branch and directory names are not affected."
+            ]]
+          ]
+        },
         ...Object.assign({}, ...BOARD_DOCS.map(boardHelp))
       };
       var OPTION_LABELS = {
@@ -2830,228 +4760,6 @@ window.__ModuleLoader__.load({
         "leaderboards.epoch.match": { segment: ["允许片段匹配", "Allow partial match"], exact: ["只认同名", "Exact name only"] },
         ...Object.assign({}, ...BOARD_DOCS.map(boardOptionLabels))
       };
-    
-      // src/settings-layout.ts
-      var GROUP_NOTES = {
-        general: [
-          ["插件的总开关和提示注入：插件是否运行、主代理收到什么提示、提示用什么语言。", "The master switch and prompt injection: whether the plugin runs, what the root agent is told, and in which language."]
-        ],
-        guard: [
-          ["管原生 subagent 调用：违反档案规则的调用是提醒、拦截还是放行，以及要不要让所有子代理都改走 swarm_delegate。", "Controls native subagent calls: remind, block or allow a call that breaks the profile rules, and whether every subagent must go through swarm_delegate."]
-        ],
-        routing: [
-          ["选档和排队：每档同时能跑几个子代理，档位满了怎么办，供应商出故障时怎么改派，档案缺的信息从哪里补。", "Picking and queueing: how many subagents each tier runs at once, what happens when a tier is full, how a provider failure is handled, and where missing profile data is filled from."]
-        ],
-        effort: [
-          ["管思考强度（reasoning effort）：强度怎么折成成本，下级强度怎么限制，高强度子代理有几个名额。", "Controls reasoning effort: how an effort turns into cost, how the effort of a child is capped, and how many high-effort subagents may run."]
-        ],
-        prices: [
-          ["决定档案的价格从哪来。价格用来定档位（cheap / standard / strong）和相对成本；手写的价格永远优先于在线价格。", "Decides where the price of a profile comes from. Prices set the tier (cheap / standard / strong) and the relative cost; a handwritten price always wins over an online one."]
-        ],
-        scores: [
-          ["能力分是 0–5 的数，选路按它挑模型。来自榜单的能力分 = 模型在榜内的百分位 × 5，保留一位小数：只看名次，不看榜单原来的分数尺度。", "A strength is a number from 0 to 5 that routing uses to pick a model. A board score is the in-board percentile of the model × 5, to one decimal: only the rank counts, not the scale of the board."],
-          ["优先级：手写的能力分永远不被覆盖。多个来源写同一个能力键时，按 Epoch、Terminal-Bench、ARC Prize、lechmazur、OpenCompass 的顺序套用，后面的覆盖前面的。所有来源默认关闭，开启后会联网。", "Priority: a handwritten strength is never overwritten. When several sources write one key they apply in the order Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass, and the later one wins. Every source is off by default and uses the network once on."],
-          ["/swarm-scores refresh（宿主不会在设置页显示这条命令）：立即重新拉取所有已启用的价格表、能力榜单和版本监测，不管缓存多旧、拉取时机选了什么；关闭的来源不拉。", "/swarm-scores refresh (the Host does not list this command on the settings page): fetches every enabled price table, score board and version watch at once, whatever the cache age or fetch timing; a source that is off is not fetched."]
-        ],
-        more: [
-          ["两个可选功能：git worktree 隔离，以及会话里的 swarm 标签页。", "Two optional features: git worktree isolation and the swarm tab in conversations."]
-        ]
-      };
-      var FACT_LABELS = {
-        publisher: ["发布方", "Publisher"],
-        measures: ["测什么", "What it measures"],
-        keys: ["写哪些能力键", "Ability keys written"],
-        license: ["许可", "License"],
-        cadence: ["更新", "Updates"]
-      };
-      var EPOCH_FACTS = {
-        publisher: ["Epoch AI，Benchmarking Hub 的公开数据包（epoch.ai/data/benchmark_data.zip，约 2.4 MB）。", "Epoch AI, from the public data package of its Benchmarking Hub (epoch.ai/data/benchmark_data.zip, about 2.4 MB)."],
-        measures: ["五个基准：MirrorCode、FrontierMath Tiers 1–3 v2、ARC-AGI-2、Furniture Assembly、SimpleQA Verified；同一模型的多个思考强度取最高分。", "Five benchmarks: MirrorCode, FrontierMath Tiers 1–3 v2, ARC-AGI-2, Furniture Assembly, SimpleQA Verified; several effort levels of one model count as the best score."],
-        keys: ["coding、agentic、math、reasoning、vision、knowledge。toolUse、longContext、chinese、writing、instruction、dataAnalysis、research 没有对应基准，Epoch 不写。", "coding, agentic, math, reasoning, vision, knowledge. toolUse, longContext, chinese, writing, instruction, dataAnalysis and research have no benchmark; Epoch does not write them."],
-        license: ["CC BY 4.0，使用须署名：Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks。", "CC BY 4.0; credit: Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks."],
-        cadence: [`来源侧：没有写明更新周期。${CACHE_CADENCE[0]}`, `Source side: no update schedule is stated. ${CACHE_CADENCE[1]}`]
-      };
-      var VERSIONS_FACTS = {
-        publisher: ["models.dev、OpenRouter 和 Hugging Face（可选）三个公开目录，不需要密钥。", "Three public catalogs: models.dev, OpenRouter and Hugging Face (optional); no key is needed."],
-        measures: ["不是能力榜：查被监测档案的 API 名现在对应哪个日期版本，榜单分数只在版本对得上时套用。", "Not a score board: it finds which dated release the API name of a watched profile serves now; board scores apply only when the release matches."],
-        keys: ["不写任何能力键。", "Writes no ability key."],
-        license: ["来源没有写明（未确认）。", "Not stated by the sources (unconfirmed)."],
-        cadence: ["结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查；只查 leaderboards.versions.watch 里列出的档案，榜单一个都没启用时不查。", "Answers are cached in versions.json and resolved again after maxAgeDays (default 1); only profiles in leaderboards.versions.watch are covered, and nothing is queried unless a board is enabled."]
-      };
-      var boardKeys = (id) => ["enabled", "refresh", "match"].map((leaf) => `leaderboards.${id}.${leaf}`);
-      var GROUP_BLOCKS = {
-        routing: [
-          {
-            id: "tiers",
-            zh: "档位并发上限",
-            en: "Tier concurrency limits",
-            note: [["每档同时运行的子代理数。实际上限还受 DSH 子代理设置里的并发上限约束：它管一个主代理下所有层级的子代理，三档加起来也不会超过它。", "How many subagents of each tier run at once. The subagent capacity of DSH also applies: it covers all children under one main agent, and the three tiers together never exceed it."]],
-            keys: ["tiers.cheap.maxConcurrent", "tiers.standard.maxConcurrent", "tiers.strong.maxConcurrent"]
-          },
-          {
-            id: "full",
-            zh: "满额与排队",
-            en: "When a tier is full",
-            note: [["档位满了怎么办：先排队再降档、立即降档、只排队，或拒绝；排队本身也可以关掉。", "What happens when a tier is full: queue then downgrade, downgrade now, queue only, or reject; queueing itself can be turned off."]],
-            keys: ["selection.onTierFull", "queue.enabled"]
-          },
-          { id: "health", zh: "供应商故障", en: "Provider failures", keys: ["health.autoRetry"] },
-          {
-            id: "catalog",
-            zh: "档案补全",
-            en: "Profile fill-in",
-            note: [["档案缺上下文窗口、看图支持和可选思考强度时，从 DSH 模型目录补上。", "Fills the missing context window, vision support and supported efforts of a profile from the DSH model catalog."]],
-            keys: ["catalogAutofill"]
-          }
-        ],
-        effort: [
-          {
-            id: "cost",
-            zh: "强度与成本",
-            en: "Effort and cost",
-            note: [["思考强度越高越贵：这里决定怎么折算成本，以及档案不支持所填强度时怎么就近取。", "A higher effort costs more: these decide how cost is derived and how the nearest supported effort is picked."]],
-            keys: ["effort.deriveFromPrice", "effort.costTierAccounting", "effort.tieBreak"]
-          },
-          {
-            id: "cap",
-            zh: "上下级约束",
-            en: "Parent and child",
-            note: [["子代理的思考强度不能高过派它的代理；这条是否也管根代理的直接下级。", "The effort of a child may not exceed that of the agent that dispatched it; whether that also covers the direct children of the root agent."]],
-            keys: ["effort.childNotAboveParent", "effort.parentCapAppliesToRoot"]
-          },
-          {
-            id: "high",
-            zh: "高强度名额",
-            en: "High-effort slots",
-            note: [["同一棵树里同时运行的高强度子代理有上限，名额满了怎么办。", "High-effort subagents in one tree are capped; what happens when the slots are full."]],
-            keys: ["effort.highConcurrency", "effort.onHighFull"]
-          }
-        ],
-        prices: [
-          {
-            id: "litellm",
-            zh: "LiteLLM",
-            en: "LiteLLM",
-            note: [
-              ["LiteLLM 价格表：LiteLLM 项目公开的模型价格表（MIT 许可，默认从 GitHub 拉取，缓存在本地）。表里有输入价、输出价、缓存价和 off_peak_pricing 峰谷时段；价格单位是美元，这里按美元/百万 token 显示。", "The LiteLLM price table: the public model price list of the LiteLLM project (MIT, fetched from GitHub by default and cached locally). It holds input, output and cache prices and off_peak_pricing windows; prices are in USD, shown here per million tokens."],
-              ["价格用来定档位和相对成本。只给没有手写价格的档案定价，手写的价格永远优先；缓存超过 7 天重拉。默认关闭，开启会联网。", "Prices set the tier and the relative cost. Only profiles without a handwritten price are priced, and a handwritten price always wins; a cache older than 7 days is fetched again. Off by default; turning it on uses the network."]
-            ],
-            keys: ["prices.litellm.enabled", "prices.litellm.refresh", "prices.litellm.match", "prices.litellm.aliases"]
-          },
-          {
-            id: "notice",
-            zh: "峰谷切换提醒",
-            en: "Peak and off-peak notices",
-            note: [["价格按峰谷时段切换时，在切换前和切换后提醒主代理重新比对成本。", "When a price switches between peak and off-peak, the root agent is reminded before and after to compare costs again."]],
-            keys: ["prices.notice.leadMinutes", "prices.notice.afterMinutes"]
-          }
-        ],
-        scores: [
-          { id: "epoch", zh: "Epoch AI", en: "Epoch AI", keys: boardKeys("epoch"), facts: EPOCH_FACTS },
-          ...BOARD_DOCS.map((b) => ({ id: b.id, zh: b.name[0], en: b.name[1], keys: boardKeys(b.id), facts: boardFacts(b) })),
-          { id: "versions", zh: "上游版本监测", en: "Upstream version watch", keys: ["leaderboards.versions.enabled", "leaderboards.versions.sources"], facts: VERSIONS_FACTS }
-        ],
-        more: [
-          {
-            id: "isolation",
-            zh: "git worktree 隔离",
-            en: "git worktree isolation",
-            note: [["子任务在独立的 worktree 里做，之后用 swarm_merge 串行合并。", "A task works in its own worktree and is merged later, one at a time, with swarm_merge."]],
-            keys: ["isolation.enabled", "isolation.commitDirty"]
-          },
-          { id: "panel", zh: "会话面板", en: "Session panel", keys: ["panel.enabled"] }
-        ]
-      };
-      var BOARD_EDIT = ["不能直接改；点「改为手写」把当前值写进配置后才能改。", "Not editable as it is; Make hand-written writes the current value into the config, and then it can be edited."];
-      var SOURCE_LEGEND = {
-        "user": {
-          meaning: ["你写在配置里的值，优先级最高，任何自动来源都不会覆盖它。", "A value you wrote in the config; it has the highest priority and no automatic source overwrites it."],
-          edit: ["可以直接改；点「恢复自动」删掉这个键，回到自动来源的值。", "Editable in place; Back to automatic removes the key and returns to the automatic value."]
-        },
-        "user-global": {
-          meaning: ["只用于缓存命中率：配置里 usage.cacheHitRatio 写的全局值，对所有没写自己命中率的档案生效；写 0 也算写了，会压过实测。", "Cache hit ratio only: the global usage.cacheHitRatio from the config, used by every profile that has none of its own; 0 counts as written and beats measured values."],
-          edit: ["本页不编辑，要改请在配置文件里改 usage.cacheHitRatio；想给某个档案单独定，在它的卡片里写命中率（那是「手写」）。", "Not edited on this page; change usage.cacheHitRatio in the config file, or write the ratio on a card (that one is Hand-written)."]
-        },
-        "litellm": {
-          meaning: ["价格、档位和相对成本，来自 LiteLLM 在线价格表，档案名要能对上表里的一行；后面跟着匹配到的名字。需要开启「在线价格」。", "Price, tier and relative cost from the LiteLLM online table, matched to a row of it; the matched name follows. Needs online prices on."],
-          edit: ["不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价手写格式表达不了，要在配置文件里写 price。", "Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be written here; put price in the config file."]
-        },
-        "epoch": {
-          meaning: ["能力分来自 Epoch AI 的基准（coding、agentic、math、reasoning、vision、knowledge），按榜内百分位换算成 0–5；后面跟着匹配到的榜上名字。需要开启 Epoch。", "Strengths from Epoch AI benchmarks (coding, agentic, math, reasoning, vision, knowledge), converted to 0–5 by in-board percentile; the matched board name follows. Needs Epoch on."],
-          edit: BOARD_EDIT
-        },
-        "terminalbench": {
-          meaning: ["agentic 能力分来自 Terminal-Bench 4.1 的提交记录；与 Epoch 同时开启时以它为准。需要开启 Terminal-Bench。", "The agentic strength from Terminal-Bench 4.1 submissions; it wins over Epoch when both are on. Needs Terminal-Bench on."],
-          edit: BOARD_EDIT
-        },
-        "arcprize": {
-          meaning: ["reasoning 能力分来自 ARC Prize 的 ARC-AGI-3 Standard 成绩；与 Epoch 同时开启时以它为准。需要开启 ARC Prize。", "The reasoning strength from the ARC Prize ARC-AGI-3 Standard result; it wins over Epoch when both are on. Needs ARC Prize on."],
-          edit: BOARD_EDIT
-        },
-        "lechmazur": {
-          meaning: ["writing 能力分来自 lechmazur 的创意写作榜。需要开启 lechmazur 写作。", "The writing strength from the lechmazur creative-writing board. Needs lechmazur Writing on."],
-          edit: BOARD_EDIT
-        },
-        "opencompass": {
-          meaning: ["chinese 能力分来自 OpenCompass 司南官方榜的总分。需要开启 OpenCompass。", "The chinese strength from the overall score of the OpenCompass official board. Needs OpenCompass on."],
-          edit: BOARD_EDIT
-        },
-        "leaderboard": {
-          meaning: ["能力分来自某个榜单，但没有记录是哪一个（来源不在已知榜单里时才出现）。", "A strength from some board, but which one was not recorded (shown only when the source is not a known board)."],
-          edit: BOARD_EDIT
-        },
-        "catalog": {
-          meaning: ["由 DSH 模型目录补上的值，例如可选的思考强度列表；由「从 DSH 模型目录补全」控制。", "A value filled from the DSH model catalog, such as the list of supported efforts; controlled by the Fill from the DSH catalog switch."],
-          edit: ["不能直接改；点「改为手写」后才能改。", "Not editable as it is; Make hand-written first."]
-        },
-        "whitelist": {
-          meaning: ["配置里没有手写档案，这张卡片是由宿主的子代理模型白名单自动生成的，路由就来自白名单。", "The config has no hand-written profile, so this card is generated from the Host subagent model whitelist and its route comes from there."],
-          edit: ["点「改为手写」后才能改；第一次保存会把档案的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。", "Make hand-written first; the first save writes the profile id and route into the config, after which whitelist changes no longer reach the profile."]
-        },
-        "measured-session": {
-          meaning: ["缓存命中率取自当前会话里该档案最近 usage.windowCalls 次调用（默认 50）的实测；样本不少于 usage.minCalls（默认 20）才采用。", "The cache hit ratio measured in the current session over the last usage.windowCalls calls of the profile (default 50); used once there are at least usage.minCalls (default 20)."],
-          edit: ["自动算出，不能直接改；写手写命中率会压过它。", "Computed automatically and not editable; a hand-written ratio overrides it."]
-        },
-        "measured-global": {
-          meaning: ["缓存命中率取自该档案在 usage.json 里的全局累计实测（跨会话），样本不少于 usage.minCalls 才采用。", "The cache hit ratio from the global totals of the profile in usage.json (across sessions); used once there are at least usage.minCalls calls."],
-          edit: ["自动算出，不能直接改；写手写命中率会压过它。", "Computed automatically and not editable; a hand-written ratio overrides it."]
-        },
-        "derived": {
-          meaning: ["由别的值算出来的，配置里没有这个键；例如按手写价格算出的档位和相对成本，或由路由里的思考强度定出的强度列表。后面写明它依据哪个值。", "Computed from another value; the config has no such key. Examples: the tier and relative cost computed from a hand-written price, or the effort list pinned by the effort in the route. The tag names its basis."],
-          edit: ["点「改为手写」可以把当前值写进配置，之后就不再随依据变化。", "Make hand-written writes the current value into the config, and it no longer follows its basis."]
-        },
-        "default": {
-          meaning: ["没有任何来源给出值时用的默认值，例如缓存命中率 0。标签后可能写着为什么还是默认（实测样本不足、实测调用没有输入 token）。", "The default used when no source gives a value, for example a cache hit ratio of 0. The tag may say why it is still the default (too few measured calls, calls without input tokens)."],
-          edit: ["点「改为手写」后才能改。", "Make hand-written first."]
-        }
-      };
-      var LEGEND_GROUPS = [
-        { id: "written", zh: "你写的", en: "Written by you", ids: ["user", "user-global"] },
-        { id: "external", zh: "外部来源", en: "External sources", ids: ["litellm", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass", "leaderboard", "catalog", "whitelist"] },
-        { id: "computed", zh: "实测、推导与默认", en: "Measured, derived and default", ids: ["measured-session", "measured-global", "derived", "default"] }
-      ];
-      var cache = (zhName, enName) => [
-        `${zhName}数据的本地缓存。缓存超过 maxAgeDays（默认 7 天）才重新联网；拉取失败时继续用旧缓存。`,
-        `The local cache of the ${enName} data. It is fetched again only after maxAgeDays (default 7); a failed fetch keeps the old cache.`
-      ];
-      var FILE_NOTES = {
-        home: ["DSH 数据目录。插件的缓存和用量文件放在它下面的 .dsh-swarm/；宿主没设置 DSH_HOME 时退回 ~/.dsh。", "The DSH data directory. The caches and the usage file of the plugin live under .dsh-swarm/ in it; ~/.dsh when the Host sets no DSH_HOME."],
-        patch: ["当前 profile 的配置补丁：插件的配置写在这个文件里，包括模型档案和 leaderboards.versions.watch。", "The config patch of the active profile: the config of the plugin lives in this file, model profiles and leaderboards.versions.watch included."],
-        usage: ["全局用量累计：按档案记调用数和 token，用来实测缓存命中率；文件损坏时从空开始。", "Global usage totals: calls and tokens per profile, used to measure the cache hit ratio; a damaged file starts empty."],
-        ledger: ["调度台账：每次分派记一行，默认是 .dsh-swarm/dispatch.jsonl，相对每个会话根代理的工作目录；该目录自带 .gitignore，不进版本库。", "The dispatch ledger: one line per dispatch, by default .dsh-swarm/dispatch.jsonl relative to the root working directory of each session; that directory carries its own .gitignore."],
-        log: ["插件日志：每行一个 JSON（时间、级别、正文），记插件发给宿主日志的提示和警告，上面的「插件日志」读它。超过 log.maxBytes 时改名为 .1，只留一个旧文件。", "The plugin log: one JSON per line (time, level, text) of the notices and warnings the plugin sends to the Host log; the Plugin log section above reads it. Past log.maxBytes it is renamed to .1 and one old file is kept."],
-        litellm: ["LiteLLM 价格表的本地缓存。缓存超过 7 天才重新联网；拉取失败时继续用旧缓存。", "The local cache of the LiteLLM price table. It is fetched again only after 7 days; a failed fetch keeps the old cache."],
-        epoch: cache("Epoch AI ", "Epoch AI"),
-        terminalbench: cache("Terminal-Bench ", "Terminal-Bench"),
-        arcprize: cache("ARC Prize ", "ARC Prize"),
-        lechmazur: cache("lechmazur 写作榜", "lechmazur Writing"),
-        opencompass: cache("OpenCompass 司南", "OpenCompass"),
-        versions: ["版本监测结果的本地缓存。超过 maxAgeDays（默认 1 天）才重新查询；失败的结果不写进缓存。", "The local cache of the version-watch answers. It is queried again only after maxAgeDays (default 1); a failed answer is never cached."]
-      };
-      var FILE_GROUPS = [
-        { id: "state", zh: "配置与状态", en: "Config and state", ids: ["home", "patch", "usage", "ledger", "log"] },
-        { id: "cache", zh: "缓存", en: "Caches", ids: ["litellm", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass", "versions"] }
-      ];
     
       // client-src/settings-model.ts
       function getPath(obj, path) {
@@ -3070,7 +4778,7 @@ window.__ModuleLoader__.load({
         }
         return true;
       }
-      var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       function formatValue(field, value) {
         if (field.kind === "json") return value === void 0 ? "" : JSON.stringify(value, null, 2);
         if (field.kind === "number") return typeof value === "number" ? String(value) : "";
@@ -3186,8 +4894,8 @@ window.__ModuleLoader__.load({
               if (this.stored(f)) out.push({ op: "unset", path: f.path });
               continue;
             }
-            if (same(parsed.value, this.effective(f)) && !this.stored(f)) continue;
-            if (same(parsed.value, getPath(this.snap().user, f.path))) continue;
+            if (same2(parsed.value, this.effective(f)) && !this.stored(f)) continue;
+            if (same2(parsed.value, getPath(this.snap().user, f.path))) continue;
             out.push({ op: "set", path: f.path, value: parsed.value });
           }
           return out;
@@ -3252,1481 +4960,6 @@ window.__ModuleLoader__.load({
           for (const l of this.listeners) l();
         }
       };
-    
-      // src/types.ts
-      var TIERS = ["cheap", "standard", "strong"];
-    
-      // src/profile-fields.ts
-      var SETTINGS_ROUTE = "/api/dsh-swarm/settings";
-      var SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
-      var SOURCE_LABELS = {
-        "user": ["手写", "Hand-written"],
-        "user-global": ["手写（全局 usage.cacheHitRatio）", "Hand-written (global usage.cacheHitRatio)"],
-        "litellm": ["LiteLLM 价格", "LiteLLM prices"],
-        "epoch": ["Epoch", "Epoch"],
-        "terminalbench": ["Terminal-Bench", "Terminal-Bench"],
-        "arcprize": ["ARC Prize", "ARC Prize"],
-        "lechmazur": ["lechmazur 写作", "lechmazur Writing"],
-        "opencompass": ["OpenCompass 司南", "OpenCompass"],
-        "leaderboard": ["榜单", "Leaderboard"],
-        "catalog": ["宿主目录", "Host catalog"],
-        "whitelist": ["宿主白名单", "Host whitelist"],
-        "measured-session": ["实测（本会话用量）", "Measured (this session)"],
-        "measured-global": ["实测（全局用量）", "Measured (global usage)"],
-        "derived": ["推导", "Derived"],
-        "default": ["默认值", "Default"]
-      };
-      function formatPercent(ratio) {
-        return `${(ratio * 100).toFixed(1)}%`;
-      }
-      var PRICE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
-      var LOG_LIMIT = 200;
-      var LOG_RECENT_MS = 24 * 60 * 60 * 1e3;
-      function fieldKind(key) {
-        if (key === "tier") return "tier";
-        if (key === "cost" || key.startsWith("price.")) return "number";
-        if (key === "cacheHitRatio") return "ratio";
-        if (key === "maxConcurrent") return "natural";
-        if (key.startsWith("strengths.")) return "score";
-        if (key === "efforts") return "list";
-        if (key === "enabled") return "boolean";
-        if (key === "route") return "route";
-        if (key === "watch.family" || key === "watch.modelsDev") return "text";
-        return void 0;
-      }
-      function formatField(kind, value) {
-        if (value === void 0 || value === null) return "";
-        if (kind === "list") return Array.isArray(value) ? value.join(", ") : "";
-        if (kind === "boolean") return value === true ? "true" : "false";
-        if (kind === "route") return "";
-        return typeof value === "number" || typeof value === "string" ? String(value) : "";
-      }
-      function parseField(kind, text) {
-        const t = text.trim();
-        if (kind === "boolean") return t === "true" ? { value: true } : t === "false" ? { value: false } : void 0;
-        if (kind === "route") return void 0;
-        if (t === "") return "clear";
-        if (kind === "tier") return TIERS.includes(t) ? { value: t } : void 0;
-        if (kind === "text") return { value: t };
-        if (kind === "list") {
-          const items = [...new Set(t.split(/[\s,，、\/]+/).filter((s) => s.length > 0))];
-          return items.length > 0 ? { value: items } : "clear";
-        }
-        const n = Number(t);
-        if (!Number.isFinite(n) || n < 0) return void 0;
-        if (kind === "ratio" && n > 1) return void 0;
-        if (kind === "score" && n > 5) return void 0;
-        if (kind === "natural" && !Number.isInteger(n)) return void 0;
-        return { value: n };
-      }
-      var WATCH_PATH = ["leaderboards", "versions", "watch"];
-    
-      // client-src/profile-model.ts
-      var WEEKDAY = /^(mon|tue|wed|thu|fri|sat|sun)/i;
-      function clockOk(text) {
-        const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
-        return m !== null && Number(m[2]) <= 59 && Number(m[1]) * 60 + Number(m[2]) <= 1440;
-      }
-      function parseDays(text) {
-        const tokens = text.split(/[\s,，、]+/).filter((s) => s.length > 0);
-        const out = [];
-        for (const tok of tokens) {
-          if (/^[1-7]$/.test(tok)) out.push(Number(tok));
-          else if (WEEKDAY.test(tok)) out.push(tok.toLowerCase());
-          else return null;
-        }
-        return out.length > 0 ? out : void 0;
-      }
-      function zoneOk(text) {
-        const t = text.trim();
-        if (t === "") return true;
-        try {
-          new Intl.DateTimeFormat("en-US", { timeZone: t });
-          return true;
-        } catch {
-          return false;
-        }
-      }
-      var priceText = (text, required) => {
-        const p = parseField("number", text);
-        return p === void 0 ? false : p === "clear" ? !required : true;
-      };
-      var windowOk = (w) => ({ from: clockOk(w.from), to: clockOk(w.to), days: parseDays(w.days) !== null, timezone: zoneOk(w.timezone) });
-      var periodOk = (p) => ({
-        input: priceText(p.input, true),
-        output: priceText(p.output, true),
-        cacheRead: priceText(p.cacheRead, false),
-        cacheWrite: priceText(p.cacheWrite, false),
-        windows: p.windows.length > 0
-      });
-      function buildPeriods(d) {
-        const out = [];
-        for (const p of d.periods) {
-          const ok = periodOk(p);
-          if (!ok.input || !ok.output || !ok.cacheRead || !ok.cacheWrite || !ok.windows) return void 0;
-          const num2 = (text) => {
-            const v = parseField("number", text);
-            return v === void 0 || v === "clear" ? void 0 : v.value;
-          };
-          const windows = [];
-          for (const w of p.windows) {
-            const wk = windowOk(w);
-            if (!wk.from || !wk.to || !wk.days || !wk.timezone) return void 0;
-            const days = parseDays(w.days);
-            windows.push({ from: w.from.trim(), to: w.to.trim(), ...days ? { days } : {}, ...w.timezone.trim() ? { timezone: w.timezone.trim() } : {} });
-          }
-          const cacheRead = num2(p.cacheRead);
-          const cacheWrite = num2(p.cacheWrite);
-          out.push({ ...p.label.trim() ? { label: p.label.trim() } : {}, input: num2(p.input), output: num2(p.output), ...cacheRead !== void 0 ? { cacheRead } : {}, ...cacheWrite !== void 0 ? { cacheWrite } : {}, windows });
-        }
-        return out;
-      }
-      function canon(v) {
-        if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
-        if (v !== null && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`;
-        return JSON.stringify(v);
-      }
-      var numText = (v) => typeof v === "number" ? String(v) : "";
-      function touDraftOf(price) {
-        const periods = (price?.periods ?? []).map((p) => ({
-          label: p.label ?? "",
-          input: numText(p.input),
-          output: numText(p.output),
-          cacheRead: numText(p.cacheRead),
-          cacheWrite: numText(p.cacheWrite),
-          windows: p.windows.map((w) => ({ from: w.from, to: w.to, days: (w.days ?? []).join(","), timezone: w.timezone ?? "" }))
-        }));
-        return { on: periods.length > 0, label: price?.label ?? "", periods };
-      }
-      var cloneTou = (d) => ({ on: d.on, label: d.label, periods: d.periods.map((p) => ({ ...p, windows: p.windows.map((w) => ({ ...w })) })) });
-      var RELOAD_DELAYS = [400, 1e3, 2e3, 4e3];
-      var NOTICE_MS = 2e3;
-      var WATCH_MS = 5e3;
-      var REQUIRED_PRICE = ["input", "output"];
-      var TOU = "price.tou";
-      var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-      function keyPath(key) {
-        for (const head of ["price", "strengths"]) if (key.startsWith(`${head}.`)) return [head, key.slice(head.length + 1)];
-        return [key];
-      }
-      function defaultWait(ms) {
-        const timer = globalThis.setTimeout;
-        return typeof timer === "function" ? new Promise((resolve) => {
-          timer(() => resolve(), ms);
-        }) : Promise.resolve();
-      }
-      function defaultEvery(fn, ms) {
-        const g = globalThis;
-        if (typeof g.setInterval !== "function") return () => {
-        };
-        const id = g.setInterval(fn, ms);
-        return () => {
-          g.clearInterval?.(id);
-        };
-      }
-      function defaultVisible() {
-        return globalThis.document?.visibilityState !== "hidden";
-      }
-      function defaultCopy(text) {
-        const clipboard = globalThis.navigator?.clipboard;
-        return clipboard && typeof clipboard.writeText === "function" ? clipboard.writeText(text) : Promise.reject(new Error("clipboard is not available"));
-      }
-      var ProfileForm = class {
-        constructor(transport, options = {}) {
-          __publicField(this, "transport", transport);
-          __publicField(this, "data");
-          __publicField(this, "status", "loading");
-          /** profile id → field key → draft. Extra keys: `price` (reset of the whole price) and `watch` (removal of the watch entry). */
-          __publicField(this, "staged", /* @__PURE__ */ new Map());
-          __publicField(this, "listeners", /* @__PURE__ */ new Set());
-          __publicField(this, "notices", /* @__PURE__ */ new Map());
-          __publicField(this, "wait");
-          __publicField(this, "copyText");
-          __publicField(this, "every");
-          __publicField(this, "visible");
-          /** Open pages showing the data; the timer runs while there is at least one. */
-          __publicField(this, "watchers", 0);
-          __publicField(this, "stopWatch");
-          __publicField(this, "reading", false);
-          __publicField(this, "opener");
-          __publicField(this, "openable", false);
-          __publicField(this, "saving", false);
-          __publicField(this, "error");
-          /** Which log entries the page lists. Local to the page: switching it reads nothing. */
-          __publicField(this, "logShown", "all");
-          __publicField(this, "version", 0);
-          /** Bumped by every read, so a slower earlier read cannot overwrite a later one. */
-          __publicField(this, "generation", 0);
-          __publicField(this, "scheduled", 0);
-          __publicField(this, "disposed", false);
-          /** For React.useSyncExternalStore. */
-          __publicField(this, "subscribe", (listener) => {
-            this.listeners.add(listener);
-            return () => {
-              this.listeners.delete(listener);
-            };
-          });
-          __publicField(this, "getVersion", () => this.version);
-          this.wait = options.wait ?? defaultWait;
-          this.copyText = options.copyText ?? defaultCopy;
-          this.every = options.every ?? defaultEvery;
-          this.visible = options.visible ?? defaultVisible;
-        }
-        snapshot() {
-          return this.data;
-        }
-        logFilter() {
-          return this.logShown;
-        }
-        setLogFilter(filter) {
-          if (filter === this.logShown) return;
-          this.logShown = filter;
-          this.bump();
-        }
-        row(id) {
-          return this.data?.profiles.find((r) => r.id === id);
-        }
-        // ── reading ───────────────────────────────────────────────────────────────
-        /**
-         * Read the page data; on failure retry after each of `retryDelays`, then report it as unavailable. Data equal
-         * to what the page shows changes nothing. `quiet`: a failed read keeps data already shown (the plugin may be
-         * reloading for a moment).
-         */
-        async refresh(retryDelays = [], options = {}) {
-          const generation = ++this.generation;
-          const stale = () => generation !== this.generation || this.disposed;
-          this.reading = true;
-          try {
-            for (let attempt = 0; ; attempt++) {
-              try {
-                const data = await this.transport.load();
-                if (stale()) return;
-                if (this.status === "ready" && same2(data, this.data)) return;
-                this.data = data;
-                this.status = "ready";
-                this.bump();
-                return;
-              } catch {
-                if (stale()) return;
-                const delay = retryDelays[attempt];
-                if (delay === void 0) {
-                  if (options.quiet && this.status === "ready") return;
-                  this.status = "unavailable";
-                  this.bump();
-                  return;
-                }
-                await this.wait(delay);
-                if (stale()) return;
-              }
-            }
-          } finally {
-            if (generation === this.generation) this.reading = false;
-          }
-        }
-        /**
-         * A page showing the data: read now, then every WATCH_MS while any page is open and visible. Returns the
-         * page's release; the timer stops with the last one.
-         */
-        watch() {
-          this.watchers++;
-          if (this.watchers === 1) {
-            void this.poll();
-            this.stopWatch = this.every(() => {
-              void this.poll();
-            }, WATCH_MS);
-          }
-          let released = false;
-          return () => {
-            if (released) return;
-            released = true;
-            if (--this.watchers === 0) {
-              this.stopWatch?.();
-              this.stopWatch = void 0;
-            }
-          };
-        }
-        /** One timed read; skipped while a read or a save is under way, or while the page is hidden. */
-        poll() {
-          if (this.disposed || this.reading || this.saving || !this.visible()) return Promise.resolve();
-          return this.refresh([], { quiet: true });
-        }
-        /** Read again shortly, once for a burst of calls: the row's config changed, so the plugin is reloading. */
-        refreshSoon() {
-          const ticket = ++this.scheduled;
-          void this.wait(RELOAD_DELAYS[0] ?? 0).then(() => {
-            if (ticket !== this.scheduled || this.saving || this.disposed) return;
-            return this.refresh(RELOAD_DELAYS);
-          });
-        }
-        // ── drafts ────────────────────────────────────────────────────────────────
-        drafts(id) {
-          let d = this.staged.get(id);
-          if (!d) {
-            d = /* @__PURE__ */ new Map();
-            this.staged.set(id, d);
-          }
-          return d;
-        }
-        stage(id, key, s) {
-          this.drafts(id).set(key, s);
-          this.error = void 0;
-          this.bump();
-        }
-        /** What the Host reported for a field; the watch entry is config only, so its keys are always hand-written. */
-        state(row, key) {
-          if (key === "watch.family" || key === "watch.modelsDev") {
-            const value = key === "watch.family" ? row.watch?.family : row.watch?.modelsDev;
-            return { ...value !== void 0 ? { value } : {}, source: value !== void 0 ? "user" : "default", written: value !== void 0 };
-          }
-          return row.fields[key] ?? { source: "default", written: false };
-        }
-        priceWritten(row) {
-          return row.fields["price.input"]?.written === true;
-        }
-        view(id, key) {
-          const row = this.row(id);
-          const kind = fieldKind(key);
-          if (!row || !kind) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: false, invalid: false, resetting: false };
-          const state = this.state(row, key);
-          const drafts = this.staged.get(id);
-          const isPrice = key.startsWith("price.");
-          const extra = { ...state.detail ? { detail: state.detail } : {}, ...state.calls !== void 0 ? { calls: state.calls } : {}, ...state.unmeasured ? { unmeasured: state.unmeasured } : {} };
-          const whole = isPrice ? drafts?.get("price") : key.startsWith("watch.") ? drafts?.get("watch") : void 0;
-          const s = drafts?.get(key);
-          if (whole?.clear || s?.clear) return { value: void 0, text: "", source: "default", editable: false, written: false, staged: true, invalid: false, resetting: true };
-          if (!s) {
-            const editable = state.written || isPrice && this.priceWritten(row);
-            return { value: state.value, text: formatField(kind, state.value), source: state.source, ...extra, editable, written: state.written, staged: false, invalid: false, resetting: false };
-          }
-          if (kind === "route") return { value: s.value ?? state.value, text: "", source: "user", editable: true, written: true, staged: true, invalid: s.value === void 0, resetting: false };
-          const parsed = parseField(kind, s.text);
-          const required = key === "watch.family" || isPrice && REQUIRED_PRICE.includes(key.slice("price.".length));
-          const invalid = parsed === void 0 || parsed === "clear" && required;
-          const value = parsed === void 0 || parsed === "clear" ? state.value : parsed.value;
-          return { value, text: s.text, source: "user", editable: true, written: parsed !== void 0 && parsed !== "clear", staged: true, invalid, resetting: false };
-        }
-        /** Stage a draft: text for typed fields, a boolean for the switch, a route for the route list. */
-        edit(id, key, input) {
-          if (typeof input === "object") this.stage(id, key, { clear: false, text: "", value: { provider: input.provider, model: input.model } });
-          else this.stage(id, key, { clear: false, text: typeof input === "boolean" ? String(input) : input });
-        }
-        /** Whether an automatic value can be written by hand as it stands. */
-        canAdopt(id, key) {
-          const row = this.row(id);
-          if (!row) return false;
-          return !(key.startsWith("price.") && row.priceBlocked === true);
-        }
-        /**
-         * Make an automatic value hand-written: its current value becomes the draft, and saving writes it. A
-         * price is adopted whole (all four prices; its periods are added on save), because `price` needs input
-         * and output together and a hand-written price replaces the online one entirely.
-         */
-        adopt(id, key) {
-          const row = this.row(id);
-          if (!row || !this.canAdopt(id, key)) return;
-          if (key === "route") {
-            const current = this.state(row, "route").value;
-            if (current) this.edit(id, "route", current);
-            return;
-          }
-          if (key.startsWith("price.")) {
-            this.stagePrice(row);
-            return;
-          }
-          const kind = fieldKind(key);
-          if (kind !== void 0 && kind !== "route") this.drafts(id).set(key, { clear: false, text: formatField(kind, this.state(row, key).value) });
-          this.error = void 0;
-          this.bump();
-        }
-        /** Stage the four current prices and the time-of-use editor as drafts, which makes the price hand-written on save. */
-        stagePrice(row) {
-          const drafts = this.drafts(row.id);
-          drafts.delete("price");
-          for (const k of PRICE_KEYS) drafts.set(`price.${k}`, { clear: false, text: formatField("number", this.state(row, `price.${k}`).value) });
-          drafts.set(TOU, { clear: false, text: "", tou: touDraftOf(row.priceInput) });
-          this.error = void 0;
-          this.bump();
-        }
-        // ── time-of-use mode ──────────────────────────────────────────────────────
-        /**
-         * The editor state of a price: the staged draft, else what the card's price has now (a written price
-         * is on when it has periods). Not stored until the first edit.
-         */
-        touDraft(id) {
-          const staged = this.staged.get(id)?.get(TOU)?.tou;
-          return cloneTou(staged ?? touDraftOf(this.row(id)?.priceInput));
-        }
-        editTou(id, change) {
-          if (!this.row(id)) return;
-          const d = this.touDraft(id);
-          change(d);
-          this.drafts(id).delete("price");
-          this.stage(id, TOU, { clear: false, text: "", tou: d });
-        }
-        /** A period for the editor, priced like the base price shown now and open all day. */
-        newPeriod(id) {
-          const text = (k) => this.view(id, `price.${k}`).text;
-          return { label: "", input: text("input"), output: text("output"), cacheRead: text("cacheRead"), cacheWrite: text("cacheWrite"), windows: [{ from: "00:00", to: "00:00", days: "", timezone: "" }] };
-        }
-        /**
-         * Switch between a flat hand-written price (off) and one with periods (on). The periods stay in the draft
-         * while it is off, so switching back loses nothing; saving writes what the switch says then.
-         */
-        setTou(id, on) {
-          const fresh = on && this.touDraft(id).periods.length === 0 ? this.newPeriod(id) : void 0;
-          this.editTou(id, (d) => {
-            d.on = on;
-            if (fresh) d.periods.push(fresh);
-          });
-        }
-        setTouLabel(id, text) {
-          this.editTou(id, (d) => {
-            d.label = text;
-          });
-        }
-        setPeriod(id, i, key, text) {
-          this.editTou(id, (d) => {
-            const p = d.periods[i];
-            if (p) p[key] = text;
-          });
-        }
-        addPeriod(id) {
-          const fresh = this.newPeriod(id);
-          this.editTou(id, (d) => {
-            d.periods.push(fresh);
-          });
-        }
-        removePeriod(id, i) {
-          this.editTou(id, (d) => {
-            d.periods.splice(i, 1);
-          });
-        }
-        setWindow(id, i, j, key, text) {
-          this.editTou(id, (d) => {
-            const w = d.periods[i]?.windows[j];
-            if (w) w[key] = text;
-          });
-        }
-        addWindow(id, i) {
-          this.editTou(id, (d) => {
-            d.periods[i]?.windows.push({ from: "00:00", to: "00:00", days: "", timezone: "" });
-          });
-        }
-        removeWindow(id, i, j) {
-          this.editTou(id, (d) => {
-            d.periods[i]?.windows.splice(j, 1);
-          });
-        }
-        /**
-         * Stage the removal of a hand-written key, so its automatic value returns. `price.input` and
-         * `price.output` cannot be removed alone: resetting either removes the whole hand-written price.
-         * `watch` removes the profile's version-watch entry.
-         */
-        reset(id, key) {
-          const drafts = this.drafts(id);
-          const priceKey = key.startsWith("price.") ? key.slice("price.".length) : void 0;
-          if (key === "price" || priceKey !== void 0 && REQUIRED_PRICE.includes(priceKey)) {
-            for (const k of PRICE_KEYS) drafts.delete(`price.${k}`);
-            drafts.delete(TOU);
-            this.stage(id, "price", { clear: true, text: "" });
-          } else if (key === "watch") {
-            drafts.delete("watch.family");
-            drafts.delete("watch.modelsDev");
-            this.stage(id, "watch", { clear: true, text: "" });
-          } else this.stage(id, key, { clear: true, text: "" });
-        }
-        /** Drop one draft (`price` and `watch` drop the whole group). */
-        unstage(id, key) {
-          const drafts = this.staged.get(id);
-          if (!drafts) return;
-          for (const k of [...drafts.keys()]) if (k === key || k.startsWith(`${key}.`)) drafts.delete(k);
-          if (drafts.size === 0) this.staged.delete(id);
-          this.bump();
-        }
-        /** Keys with a draft that the Host did not report: strength scores and watch fields being added. */
-        added(id, prefix) {
-          const row = this.row(id);
-          return [...this.staged.get(id)?.keys() ?? []].filter((k) => k.startsWith(prefix) && row?.fields[k] === void 0);
-        }
-        /** A staged draft exists for this key (or for a key below it). */
-        hasDraft(id, key) {
-          return [...this.staged.get(id)?.keys() ?? []].some((k) => k === key || k.startsWith(`${key}.`));
-        }
-        discard() {
-          if (this.staged.size === 0 && this.error === void 0) return;
-          this.staged.clear();
-          this.error = void 0;
-          this.bump();
-        }
-        // ── plan ──────────────────────────────────────────────────────────────────
-        /** Edit of one plain field of an entry that is in the config. */
-        leafOps(row, key, s, required = false) {
-          const state = this.state(row, key);
-          const path = ["profiles", row.id, ...keyPath(key)];
-          if (s.clear) return state.written ? required ? [void 0] : [{ op: "unset", path }] : [];
-          const kind = fieldKind(key);
-          if (kind === void 0 || kind === "route") return [void 0];
-          const parsed = parseField(kind, s.text);
-          if (parsed === void 0) return [void 0];
-          if (parsed === "clear") return required ? [void 0] : state.written ? [{ op: "unset", path }] : [];
-          if (state.written && same2(parsed.value, state.value)) return [];
-          return [{ op: "set", path, value: parsed.value }];
-        }
-        /** The whole `price` object for an entry without a hand-written price; `undefined` = a draft is not acceptable. */
-        buildPrice(row, drafts) {
-          const price = {};
-          for (const k of PRICE_KEYS) {
-            const s = drafts.get(`price.${k}`);
-            const text = s ? s.clear ? "" : s.text : formatField("number", this.state(row, `price.${k}`).value);
-            const parsed = parseField("number", text);
-            if (parsed === void 0) return void 0;
-            if (parsed === "clear") {
-              if (REQUIRED_PRICE.includes(k)) return void 0;
-              continue;
-            }
-            price[k] = parsed.value;
-          }
-          const tou = drafts.get(TOU)?.tou ?? touDraftOf(row.priceInput);
-          if (tou.on) {
-            const periods = buildPeriods(tou);
-            if (periods === void 0) return void 0;
-            if (periods.length > 0) {
-              if (tou.label.trim()) price.label = tou.label.trim();
-              price.periods = periods;
-            }
-          }
-          return price;
-        }
-        /**
-         * Edits of `label` and `periods` inside a hand-written price, only where the editor differs from the
-         * config. Mode off, or on without periods, removes both keys: a missing `periods` is what makes a price flat.
-         */
-        touOps(row, d, path) {
-          const was = row.priceInput?.periods ?? [];
-          const wasLabel = row.priceInput?.label;
-          const periods = d.on ? buildPeriods(d) : [];
-          if (periods === void 0) return [void 0];
-          const ops = [];
-          if (periods.length === 0) {
-            if (was.length > 0) ops.push({ op: "unset", path: [...path, "periods"] });
-            if (wasLabel !== void 0) ops.push({ op: "unset", path: [...path, "label"] });
-            return ops;
-          }
-          if (canon(periods) !== canon(was)) ops.push({ op: "set", path: [...path, "periods"], value: periods });
-          const label = d.label.trim();
-          if (label !== (wasLabel ?? "")) ops.push(label ? { op: "set", path: [...path, "label"], value: label } : { op: "unset", path: [...path, "label"] });
-          return ops;
-        }
-        priceOps(row, drafts) {
-          const written = this.priceWritten(row);
-          const path = ["profiles", row.id, "price"];
-          if (drafts.get("price")?.clear) return written ? [{ op: "unset", path }] : [];
-          const leaves = PRICE_KEYS.filter((k) => drafts.has(`price.${k}`));
-          const tou = drafts.get(TOU)?.tou;
-          if (leaves.length === 0 && !tou) return [];
-          if (written) {
-            const ops = leaves.flatMap((k) => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`), REQUIRED_PRICE.includes(k)));
-            if (tou) ops.push(...this.touOps(row, tou, path));
-            return ops;
-          }
-          const price = this.buildPrice(row, drafts);
-          return [price === void 0 ? void 0 : { op: "set", path, value: price }];
-        }
-        routeOps(row, s) {
-          if (s.clear || !s.value) return [void 0];
-          const current = this.state(row, "route").value;
-          const ops = [];
-          if (current?.provider !== s.value.provider) ops.push({ op: "set", path: ["profiles", row.id, "route", "provider"], value: s.value.provider });
-          if (current?.model !== s.value.model) ops.push({ op: "set", path: ["profiles", row.id, "route", "model"], value: s.value.model });
-          return ops;
-        }
-        entryOps(row, drafts) {
-          const ops = [...this.priceOps(row, drafts)];
-          for (const [key, s] of drafts) {
-            if (key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
-            ops.push(...key === "route" ? this.routeOps(row, s) : this.leafOps(row, key, s));
-          }
-          return ops;
-        }
-        /** Drafts that would write something into a profile that has no config entry yet. */
-        writes(drafts) {
-          if (!drafts) return false;
-          for (const [key, s] of drafts) if (!s.clear && key !== "watch" && !key.startsWith("watch.")) return true;
-          return false;
-        }
-        /** The config entry of a profile generated from the whitelist: id, route and whatever the drafts write. */
-        newEntry(row, drafts) {
-          const current = this.state(row, "route").value;
-          const route = drafts?.get("route")?.value ?? current;
-          if (!route) return void 0;
-          const entry = { id: row.id, route: { provider: route.provider, model: route.model } };
-          if (drafts) {
-            if (PRICE_KEYS.some((k) => {
-              const s = drafts.get(`price.${k}`);
-              return s !== void 0 && !s.clear;
-            })) {
-              const price = this.buildPrice(row, drafts);
-              if (price === void 0) return void 0;
-              entry.price = price;
-            }
-            for (const [key, s] of drafts) {
-              if (s.clear || key === "route" || key === "price" || key.startsWith("price.") || key === "watch" || key.startsWith("watch.")) continue;
-              const kind = fieldKind(key);
-              if (kind === void 0 || kind === "route") return void 0;
-              const parsed = parseField(kind, s.text);
-              if (parsed === void 0) return void 0;
-              if (parsed === "clear") continue;
-              const [head, leaf] = keyPath(key);
-              if (leaf === void 0) entry[head] = parsed.value;
-              else entry[head] = { ...entry[head], [leaf]: parsed.value };
-            }
-          }
-          return { op: "set", path: ["profiles", row.id], value: entry };
-        }
-        watchOps(row, drafts) {
-          const path = [...WATCH_PATH, row.id];
-          if (drafts.get("watch")?.clear) return row.watch ? [{ op: "unset", path }] : [];
-          const fam = drafts.get("watch.family");
-          const dev = drafts.get("watch.modelsDev");
-          if (!fam && !dev) return [];
-          const text = (s, current) => s ? s.clear ? "" : s.text.trim() : current ?? "";
-          const family = text(fam, row.watch?.family);
-          const modelsDev = text(dev, row.watch?.modelsDev);
-          if (family === "") return [void 0];
-          if (!row.watch) return [{ op: "set", path, value: { family, ...modelsDev ? { modelsDev } : {} } }];
-          const ops = [];
-          if (family !== (row.watch.family ?? "")) ops.push({ op: "set", path: [...path, "family"], value: family });
-          if (modelsDev !== (row.watch.modelsDev ?? "")) ops.push(modelsDev ? { op: "set", path: [...path, "modelsDev"], value: modelsDev } : { op: "unset", path: [...path, "modelsDev"] });
-          return ops;
-        }
-        /**
-         * The edits a save would send; an `undefined` entry is a draft that cannot be saved and blocks the save.
-         * While the profiles are generated from the Host whitelist the config has none, and writing one entry
-         * would make it the only profile. So the first edit writes an entry (id and route) for every generated
-         * profile, and the set of profiles stays what it was.
-         */
-        plan() {
-          const data = this.data;
-          if (!data) return [];
-          const out = [];
-          const materialize = data.profiles.some((r) => !r.configured && this.writes(this.staged.get(r.id)));
-          for (const row of data.profiles) {
-            const drafts = this.staged.get(row.id);
-            if (!row.configured) {
-              if (materialize) out.push(this.newEntry(row, drafts));
-            } else if (drafts) out.push(...this.entryOps(row, drafts));
-            if (drafts) out.push(...this.watchOps(row, drafts));
-          }
-          return out;
-        }
-        shell() {
-          const plan = this.plan();
-          return {
-            status: this.status,
-            dirty: plan.length > 0,
-            invalid: plan.some((p) => p === void 0),
-            saving: this.saving,
-            staged: this.staged.size > 0,
-            ...this.error !== void 0 ? { error: this.error } : {}
-          };
-        }
-        /** Send the plan. On success the drafts are dropped and the data is read again; on refusal the drafts stay and the reason is kept. */
-        async save() {
-          const plan = this.plan();
-          if (plan.length === 0 || this.saving || plan.some((p) => p === void 0)) return false;
-          this.saving = true;
-          this.error = void 0;
-          this.bump();
-          let reply;
-          try {
-            reply = await this.transport.save(plan);
-          } catch (error) {
-            reply = { ok: false, error: String(error?.message ?? error) };
-          }
-          this.saving = false;
-          if (reply.ok) this.staged.clear();
-          else this.error = reply.error;
-          this.bump();
-          if (reply.ok) await this.refresh(RELOAD_DELAYS);
-          return reply.ok;
-        }
-        // ── files ─────────────────────────────────────────────────────────────────
-        /** Give or withdraw the Host's file-manager access; the Open control shows only when the Host says it can open paths. */
-        setOpener(opener) {
-          this.opener = opener;
-          this.openable = false;
-          this.bump();
-          if (!opener) return;
-          void opener.canOpen().then((ok) => ok, () => false).then((ok) => {
-            if (this.opener !== opener || this.disposed) return;
-            this.openable = ok;
-            this.bump();
-          });
-        }
-        canOpen() {
-          return this.openable && this.opener !== void 0;
-        }
-        notice(key) {
-          return this.notices.get(key);
-        }
-        flash(key, notice) {
-          this.notices.set(key, notice);
-          this.bump();
-          void this.wait(NOTICE_MS).then(() => {
-            if (this.notices.get(key) !== notice || this.disposed) return;
-            this.notices.delete(key);
-            this.bump();
-          });
-        }
-        async copy(key, text) {
-          let ok = true;
-          try {
-            await this.copyText(text);
-          } catch {
-            ok = false;
-          }
-          this.flash(key, ok ? "copied" : "copy-failed");
-        }
-        async reveal(key, path) {
-          const opener = this.opener;
-          let ok = false;
-          if (opener) {
-            try {
-              ok = await opener.reveal(path);
-            } catch {
-              ok = false;
-            }
-          }
-          this.flash(key, ok ? "opened" : "open-failed");
-        }
-        dispose() {
-          this.disposed = true;
-          this.stopWatch?.();
-          this.stopWatch = void 0;
-          this.listeners.clear();
-        }
-        bump() {
-          this.version++;
-          for (const l of this.listeners) l();
-        }
-      };
-      function fetchTransport(fetchImpl) {
-        const call = (url, init) => {
-          if (fetchImpl) return fetchImpl(url, init);
-          const page = globalThis;
-          if (typeof page.fetch !== "function") return Promise.reject(new Error("fetch is not available"));
-          return page.fetch(url, init);
-        };
-        return {
-          async load() {
-            const r = await call(SETTINGS_ROUTE, { credentials: "same-origin", cache: "no-store" });
-            if (!r.ok) throw new Error(`HTTP ${r.status}`);
-            const data = await r.json();
-            if (!data || data.v !== 1 || !Array.isArray(data.profiles) || !Array.isArray(data.files)) throw new Error("unexpected settings data");
-            return data;
-          },
-          async save(ops) {
-            const r = await call(SETTINGS_SAVE_ROUTE, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ ops }) });
-            let body;
-            try {
-              body = await r.json();
-            } catch {
-              body = void 0;
-            }
-            const reply = body;
-            if (reply && reply.ok === true) return { ok: true };
-            return { ok: false, error: reply && typeof reply.error === "string" && reply.error !== "" ? reply.error : `HTTP ${r.status}` };
-          }
-        };
-      }
-    
-      // client-src/profiles.ts
-      var PROFILE_COPY = {
-        zh: {
-          title: "模型档案",
-          changed: (n) => `已改 ${n} 项`,
-          unsaved: "未保存",
-          legend: {
-            title: "来源标签说明",
-            intro: "卡片里每个值后面的标签说明这个值从哪来。手写的值可以直接改；自动来的值先点「改为手写」，把当前值写进配置后再改。",
-            meaning: "含义",
-            edit: "能不能改"
-          },
-          cards: "档案卡片",
-          configuredGroup: "已写入配置的档案",
-          generatedGroup: "自动生成的档案（未写入配置）",
-          blocks: { route: "路由与档位", price: "价格与峰谷时段", strengths: "能力分", cache: "缓存命中率", limits: "思考强度与并发", watch: "版本监测" },
-          intro: "每张卡片是一个模型档案，每个值后面标着来源。手写的值可以直接改；自动来的值点「改为手写」，把当前值写进配置。档案的改动在这一节单独保存，保存后插件重新加载。",
-          generated: "配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。",
-          routing: "任务类型写在 dsh-swarm 配置的 taskTypes 键；各任务类型的首选、备选档案和默认档位写在 routing 键（键名是任务类型 id）。这两项本页不编辑，写法见插件的 examples/。",
-          unavailable: "读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。",
-          loading: "正在读取档案…",
-          none: "没有档案：配置里没有写，宿主白名单也是空的。",
-          adopt: "改为手写",
-          reset: "恢复自动",
-          cancel: "取消",
-          notSet: "未设置",
-          resetting: "保存后恢复自动值",
-          removing: "保存后删除",
-          on: "开",
-          off: "关",
-          disabled: "已停用",
-          auto: "自动生成",
-          route: "路由",
-          enabled: "启用",
-          tier: "档位",
-          cost: "相对成本",
-          price: "价格（美元/百万 token）",
-          priceKeys: { input: "输入", output: "输出", cacheRead: "缓存读", cacheWrite: "缓存写" },
-          strengths: "能力分（0–5）",
-          cacheHitRatio: "缓存命中率（0–1）",
-          efforts: "思考强度列表",
-          maxConcurrent: "并发上限",
-          effortsHint: "用逗号或空格分隔，从低到高。",
-          maxHint: "这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。",
-          calls: (n) => `${n} 次调用`,
-          effective: (pct2, tier, cost) => `按缓存命中率 ${pct2} 折算后：${tier} · ${cost}（选路用这个）`,
-          unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
-          periods: "峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）",
-          now: "当前时段",
-          priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
-          tou: "分时段计价",
-          touOn: "开：手写峰谷价。基础价是所有时段之外的价格，下面的时段各有自己的价格和时间窗。",
-          touOff: "关：手写统一价，全天一个价格；保存时不写 periods 和 label，已有的会被删掉。",
-          baseLabel: "基础价名称（label）",
-          periodLabel: "时段名称",
-          period: "时段",
-          addPeriod: "添加时段",
-          removePeriod: "删除时段",
-          windows: "时间窗",
-          addWindow: "添加时间窗",
-          removeWindow: "删除",
-          from: "开始 HH:MM",
-          to: "结束 HH:MM",
-          days: "星期：1–7 或 mon…sun，空 = 每天",
-          zone: "时区，空 = UTC",
-          noWindow: "每个时段至少要有一个时间窗。",
-          routeReadOnly: "宿主没有提供子代理模型白名单，路由请在配置文件里改。",
-          routeOutside: "（不在白名单里）",
-          addStrength: "添加能力分…",
-          watch: "版本监测",
-          addWatch: "添加版本监测",
-          removeWatch: "删除版本监测",
-          watchFamily: "family（型号基名）",
-          watchModelsDev: "modelsDev（提供方 id/模型 id）",
-          watchHint: "写进 leaderboards.versions.watch；只在启用上游版本监测时生效。family 必填。",
-          invalid: { number: "请填不小于 0 的数", ratio: "请填 0 到 1 之间的数", natural: "请填非负整数", score: "请填 0 到 5 之间的数", text: "必填", other: "填写不对" },
-          save: "保存模型档案",
-          saving: "保存中…",
-          discard: "放弃",
-          hasInvalid: "有填写不对的项，改好才能保存。",
-          blocked: "「开关与数值」有未保存的改动，请先保存那一块。",
-          failed: "保存被拒绝：",
-          log: {
-            title: "插件日志",
-            on: (path, size, total) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
-            off: "日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。",
-            all: "全部",
-            warnOnly: "只看警告",
-            count: (n, warnings) => `共 ${n} 条，警告 ${warnings} 条`,
-            none: "还没有日志。",
-            noWarn: "没有警告。",
-            info: "信息",
-            warn: "警告",
-            badge: (n) => `警告 ${n} 条`
-          },
-          files: "文件位置",
-          filesIntro: "插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。",
-          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", log: "插件日志（plugin.log.jsonl）", litellm: "LiteLLM 价格缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
-          otherFiles: "其他文件",
-          exists: "存在",
-          missing: "不存在",
-          notes: { memory: "没有配置文件，只记在内存里。", off: "日志文件已关闭（log.file 为空），不写文件。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
-          written: "配置写法：",
-          copy: "复制路径",
-          open: "打开",
-          notices: { "copied": "已复制", "copy-failed": "复制失败", "opened": "已打开", "open-failed": "打不开" }
-        },
-        en: {
-          title: "Model profiles",
-          changed: (n) => `${n} changed`,
-          unsaved: "Unsaved",
-          legend: {
-            title: "Source tag legend",
-            intro: "The tag after each value on a card says where the value came from. A hand-written value can be edited in place; for an automatic one, use Make hand-written first, which writes its current value into the config.",
-            meaning: "Meaning",
-            edit: "Editable?"
-          },
-          cards: "Profile cards",
-          configuredGroup: "Profiles written in the config",
-          generatedGroup: "Generated profiles (not in the config)",
-          blocks: { route: "Route and tier", price: "Price and time-of-use periods", strengths: "Strengths", cache: "Cache hit ratio", limits: "Effort and concurrency", watch: "Version watch" },
-          intro: 'One card per model profile; every value shows its source. Hand-written values can be edited in place; for an automatic value, "Make hand-written" writes its current value into the config. Profile edits are saved in this section on their own, and saving reloads the plugin.',
-          generated: "The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles.",
-          routing: "Task types live under the taskTypes key of the dsh-swarm config; preferred and fallback profiles and the default tier per task type live under routing (keyed by task type id). Neither is edited on this page; see the plugin examples/.",
-          unavailable: "Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.",
-          loading: "Loading profiles…",
-          none: "No profiles: the config has none and the Host whitelist is empty.",
-          adopt: "Make hand-written",
-          reset: "Back to automatic",
-          cancel: "Cancel",
-          notSet: "Not set",
-          resetting: "Automatic again after saving",
-          removing: "Removed after saving",
-          on: "On",
-          off: "Off",
-          disabled: "Disabled",
-          auto: "Generated",
-          route: "Route",
-          enabled: "Enabled",
-          tier: "Tier",
-          cost: "Relative cost",
-          price: "Price (USD per million tokens)",
-          priceKeys: { input: "Input", output: "Output", cacheRead: "Cache read", cacheWrite: "Cache write" },
-          strengths: "Strengths (0–5)",
-          cacheHitRatio: "Cache hit ratio (0–1)",
-          efforts: "Reasoning efforts",
-          maxConcurrent: "Concurrency cap",
-          effortsHint: "Separate with commas or spaces, least to greatest.",
-          maxHint: "Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.",
-          calls: (n) => `${n} calls`,
-          effective: (pct2, tier, cost) => `Folded at cache hit ratio ${pct2}: ${tier} · ${cost} (routing uses this)`,
-          unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
-          periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)',
-          now: "Now",
-          priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
-          tou: "Time-of-use pricing",
-          touOn: "On: a hand-written price with periods. The base price applies outside every period; each period below has its own prices and time windows.",
-          touOff: "Off: one hand-written price all day; saving writes no periods or label and removes any that exist.",
-          baseLabel: "Base price name (label)",
-          periodLabel: "Period name",
-          period: "Period",
-          addPeriod: "Add period",
-          removePeriod: "Remove period",
-          windows: "Time windows",
-          addWindow: "Add time window",
-          removeWindow: "Remove",
-          from: "From HH:MM",
-          to: "To HH:MM",
-          days: "Weekdays: 1–7 or mon…sun, empty = every day",
-          zone: "Time zone, empty = UTC",
-          noWindow: "Each period needs at least one time window.",
-          routeReadOnly: "The Host reports no subagent model whitelist; change the route in the config file.",
-          routeOutside: " (not in the whitelist)",
-          addStrength: "Add a strength…",
-          watch: "Version watch",
-          addWatch: "Add version watch",
-          removeWatch: "Remove version watch",
-          watchFamily: "family (model base name)",
-          watchModelsDev: "modelsDev (provider id/model id)",
-          watchHint: "Stored under leaderboards.versions.watch; only used while upstream version watch is enabled. family is required.",
-          invalid: { number: "Enter a number ≥ 0", ratio: "Enter a number from 0 to 1", natural: "Enter a whole number ≥ 0", score: "Enter a number from 0 to 5", text: "Required", other: "Not valid" },
-          save: "Save model profiles",
-          saving: "Saving…",
-          discard: "Discard",
-          hasInvalid: "Some values are not valid; fix them to save.",
-          blocked: "Switches and numbers has unsaved changes; save that block first.",
-          failed: "The save was refused: ",
-          log: {
-            title: "Plugin log",
-            on: (path, size, total) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
-            off: "The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.",
-            all: "All",
-            warnOnly: "Warnings only",
-            count: (n, warnings) => `${n} ${n === 1 ? "entry" : "entries"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}`,
-            none: "No log entries yet.",
-            noWarn: "No warnings.",
-            info: "Info",
-            warn: "Warning",
-            badge: (n) => `${n} ${n === 1 ? "warning" : "warnings"}`
-          },
-          files: "File locations",
-          filesIntro: "Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.",
-          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", log: "Plugin log (plugin.log.jsonl)", litellm: "LiteLLM price cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
-          otherFiles: "Other files",
-          exists: "Exists",
-          missing: "Missing",
-          notes: { memory: "No file configured; kept in memory only.", off: "The log file is off (log.file is empty); nothing is written.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
-          written: "In the config: ",
-          copy: "Copy path",
-          open: "Open",
-          notices: { "copied": "Copied", "copy-failed": "Copy failed", "opened": "Opened", "open-failed": "Could not open" }
-        }
-      };
-      var PROFILES_ANCHOR = "dsh-swarm-profiles";
-      var FILES_ANCHOR = "dsh-swarm-files";
-      var SAVE_CLASS = "dsh-swarm-save";
-      var LOG_ANCHOR = "dsh-swarm-log";
-      var routeText = (r) => r ? `${r.provider}/${r.model}` : "";
-      function formatLogTime(at) {
-        const d = new Date(at);
-        if (Number.isNaN(d.getTime())) return at;
-        const two = (n) => String(n).padStart(2, "0");
-        return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-      }
-      function formatBytes(n) {
-        if (n >= 1024 * 1024) return `${Number((n / 1024 / 1024).toFixed(1))} MiB`;
-        if (n >= 1024) return `${Number((n / 1024).toFixed(1))} KiB`;
-        return `${n} B`;
-      }
-      function createProfileSections(h, tokens) {
-        const { C: C2, F: F2, kit } = tokens;
-        const field = { fontSize: F2.body, padding: "2px 6px", borderRadius: 6, border: `1px solid ${C2.border2}`, background: C2.field, color: C2.fieldText, boxSizing: "border-box" };
-        const S2 = {
-          intro: { fontSize: F2.small, color: C2.secondary, margin: "0 0 8px", lineHeight: 1.6 },
-          card: { border: `1px solid ${C2.border1}`, borderRadius: 8, padding: "8px 12px", margin: "8px 0" },
-          head: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", paddingBottom: 4 },
-          sub: { fontSize: F2.small, color: C2.tertiary },
-          row: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0", borderTop: `1px solid ${C2.border1}` },
-          legendTag: { margin: 0, paddingTop: 2 },
-          legendText: { margin: 0, fontSize: F2.small, color: C2.secondary, lineHeight: 1.5 },
-          name: { fontSize: F2.body, minWidth: "9em" },
-          indent: { fontSize: F2.body, minWidth: "8em", paddingLeft: "1em", boxSizing: "border-box" },
-          value: { fontSize: F2.body },
-          badge: { fontSize: F2.tiny, color: C2.secondary, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.border2}`, whiteSpace: "nowrap" },
-          link: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.link },
-          input: { ...field, width: "6em" },
-          wide: { ...field, width: "18em", maxWidth: "100%" },
-          select: { ...field },
-          option: { background: C2.field, color: C2.fieldText },
-          hint: { fontSize: F2.small, color: C2.tertiary, lineHeight: 1.5, flexBasis: "100%" },
-          warn: { fontSize: F2.small, color: C2.warn },
-          path: { fontFamily: "var(--font-mono, monospace)", fontSize: F2.code, wordBreak: "break-all" },
-          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "16px 0 8px" },
-          tabOn: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.fieldText, fontWeight: 600, textDecoration: "underline" },
-          logList: { listStyle: "none", margin: 0, padding: 0, maxHeight: "32em", overflowY: "auto" },
-          logRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.border1}` },
-          logRowWarn: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.warn}` },
-          logTime: { fontSize: F2.small, color: C2.tertiary, whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
-          logTagWarn: { fontSize: F2.tiny, color: C2.warn, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.warn}`, whiteSpace: "nowrap" },
-          logText: { fontSize: F2.small, color: C2.fieldText, flex: "1 1 20em", minWidth: 0, wordBreak: "break-word" }
-        };
-        function badge(v, l, t) {
-          const parts = [SOURCE_LABELS[v.source][l === "zh" ? 0 : 1]];
-          if (v.detail) parts.push(v.detail);
-          if (v.calls !== void 0) parts.push(t.calls(v.calls));
-          if (v.unmeasured) parts.push(t.unmeasured(v.unmeasured));
-          return h("span", { key: "source", style: S2.badge, "data-source": v.source }, parts.join(" · "));
-        }
-        function shown(kind, value, t) {
-          if (value === void 0 || value === null) return t.notSet;
-          if (kind === "boolean") return value === true ? t.on : t.off;
-          if (kind === "route") return routeText(value);
-          if (Array.isArray(value)) return value.length > 0 ? value.join(", ") : t.notSet;
-          if (kind === "ratio" && typeof value === "number") return formatPercent(value);
-          return String(value);
-        }
-        function invalidText(kind, t) {
-          return kind === "number" || kind === "ratio" || kind === "natural" || kind === "score" || kind === "text" ? t.invalid[kind] : t.invalid.other;
-        }
-        function control(form, id, key, label, v, disabled, reactKey = "control") {
-          const kind = fieldKind(key);
-          if (kind === "tier") {
-            return h(
-              "select",
-              { key: reactKey, "aria-label": label, style: S2.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(id, key, e.target.value) },
-              ...TIERS.map((o) => h("option", { key: o, value: o, style: S2.option }, o))
-            );
-          }
-          const numeric = kind === "number" || kind === "ratio" || kind === "natural" || kind === "score";
-          return h("input", {
-            key: reactKey,
-            type: "text",
-            inputMode: numeric ? "decimal" : "text",
-            "aria-label": label,
-            style: numeric ? S2.input : S2.wide,
-            value: v.text,
-            disabled,
-            spellCheck: false,
-            "aria-invalid": v.invalid || void 0,
-            onChange: (e) => form.edit(id, key, e.target.value)
-          });
-        }
-        function actions(form, row, key, v, disabled, t, resetKey = key) {
-          if (disabled) return [];
-          const written = row.fields[key]?.written === true;
-          const draft = form.hasDraft(row.id, key);
-          return [
-            v.editable && written && !v.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, resetKey) }, t.reset) : null,
-            draft ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, key) }, t.cancel) : null,
-            !v.editable && !v.resetting && form.canAdopt(row.id, key) ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": key, onClick: () => form.adopt(row.id, key) }, t.adopt) : null
-          ];
-        }
-        function fieldRow(form, row, key, label, disabled, l, t, opts = {}) {
-          const v = form.view(row.id, key);
-          const kind = fieldKind(key);
-          const state = row.fields[key];
-          const direct = kind === "boolean";
-          const toggle = (value) => {
-            if (state?.written !== true && value === state?.value) form.unstage(row.id, key);
-            else form.edit(row.id, key, value);
-          };
-          const body = v.resetting ? h("span", { key: "value", style: S2.sub }, t.resetting) : direct ? h(tokens.Switch, { key: "control", label, checked: v.value === true, disabled, onChange: toggle }) : v.editable ? control(form, row.id, key, label, v, disabled) : h("span", { key: "value", style: S2.value }, shown(kind, v.value, t));
-          return h(
-            "div",
-            { key, style: S2.row, "data-profile-field": key },
-            h("span", { key: "name", style: opts.indent ? S2.indent : S2.name }, label),
-            body,
-            v.resetting ? null : badge(v, l, t),
-            ...actions(form, row, key, direct ? { ...v, editable: true } : v, disabled, t),
-            v.invalid ? h("span", { key: "invalid", style: S2.warn }, invalidText(kind, t)) : null,
-            opts.hint ? h("div", { key: "hint", style: S2.hint }, opts.hint) : null
-          );
-        }
-        function routeRow(form, row, routes, disabled, l, t) {
-          const v = form.view(row.id, "route");
-          const current = v.value;
-          let body;
-          if (!v.editable || routes === null) body = h("span", { key: "value", style: S2.value }, shown("route", current, t));
-          else {
-            const list = routes;
-            const listed = list.findIndex((r) => r.provider === current?.provider && r.model === current?.model);
-            const options = list.map((r, i) => h("option", { key: String(i), value: String(i), style: S2.option }, routeText(r)));
-            if (listed < 0 && current) options.unshift(h("option", { key: "current", value: "-1", style: S2.option }, routeText(current) + t.routeOutside));
-            body = h("select", {
-              key: "control",
-              "aria-label": t.route,
-              style: S2.select,
-              value: String(listed),
-              disabled,
-              onChange: (e) => {
-                const pick = list[Number(e.target.value)];
-                if (pick) form.edit(row.id, "route", pick);
-              }
-            }, ...options);
-          }
-          return h(
-            "div",
-            { key: "route", style: S2.row, "data-profile-field": "route" },
-            h("span", { key: "name", style: S2.name }, t.route),
-            body,
-            badge(v, l, t),
-            // A route cannot be reset (it is required); a generated profile's route is adopted like any automatic value.
-            !disabled && form.hasDraft(row.id, "route") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "route") }, t.cancel) : null,
-            !disabled && !v.editable && routes !== null ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "route", onClick: () => form.adopt(row.id, "route") }, t.adopt) : null,
-            routes === null ? h("div", { key: "hint", style: S2.hint }, t.routeReadOnly) : null
-          );
-        }
-        function touEditor(form, row, _l, t) {
-          const id = row.id;
-          const d = form.touDraft(id);
-          const text = (key, label, value, ok, onChange, style = S2.input) => h("input", { key, type: "text", "aria-label": label, title: label, placeholder: label, style, value, spellCheck: false, "aria-invalid": ok ? void 0 : true, onChange: (e) => onChange(e.target.value) });
-          const link = (key, label, onClick) => h("button", { key, type: "button", style: S2.link, onClick }, label);
-          const body = !d.on ? [h("div", { key: "off", style: S2.hint }, t.touOff)] : [
-            h("div", { key: "on", style: S2.hint }, t.touOn),
-            h("div", { key: "base", style: S2.row }, h("span", { key: "name", style: S2.sub }, t.baseLabel), text("base", t.baseLabel, d.label, true, (v) => form.setTouLabel(id, v))),
-            ...d.periods.map((p, i) => {
-              const ok = periodOk(p);
-              return h(
-                "div",
-                { key: `period-${i}`, style: S2.row, "data-profile-period": String(i) },
-                h("span", { key: "name", style: S2.sub }, `${t.period} ${i + 1}`),
-                text("label", t.periodLabel, p.label, true, (v) => form.setPeriod(id, i, "label", v), S2.wide),
-                ...PRICE_KEYS.flatMap((k) => [h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]), text(k, `${t.period} ${i + 1} ${t.priceKeys[k]}`, p[k], ok[k], (v) => form.setPeriod(id, i, k, v))]),
-                link("remove", t.removePeriod, () => form.removePeriod(id, i)),
-                ...p.windows.map((w, j) => {
-                  const wk = windowOk(w);
-                  return h(
-                    "div",
-                    { key: `window-${j}`, style: S2.row, "data-profile-window": `${i}-${j}` },
-                    h("span", { key: "name", style: S2.indent }, `${t.windows} ${j + 1}`),
-                    text("from", t.from, w.from, wk.from, (v) => form.setWindow(id, i, j, "from", v)),
-                    text("to", t.to, w.to, wk.to, (v) => form.setWindow(id, i, j, "to", v)),
-                    text("days", t.days, w.days, wk.days, (v) => form.setWindow(id, i, j, "days", v)),
-                    text("zone", t.zone, w.timezone, wk.timezone, (v) => form.setWindow(id, i, j, "timezone", v)),
-                    link("remove", t.removeWindow, () => form.removeWindow(id, i, j))
-                  );
-                }),
-                !ok.windows ? h("span", { key: "no-window", style: S2.warn }, t.noWindow) : null,
-                link("add-window", t.addWindow, () => form.addWindow(id, i))
-              );
-            }),
-            h("div", { key: "add", style: S2.row }, link("add-period", t.addPeriod, () => form.addPeriod(id)))
-          ];
-          return h(
-            "div",
-            { key: "tou", style: S2.row, "data-profile-tou": d.on ? "on" : "off" },
-            h(tokens.Switch, { key: "switch", label: t.tou, checked: d.on, disabled: false, onChange: (on) => form.setTou(id, on) }),
-            ...body
-          );
-        }
-        function priceRow(form, row, disabled, l, t) {
-          const views = PRICE_KEYS.map((k) => ({ k, v: form.view(row.id, `price.${k}`) }));
-          const first = views[0].v;
-          const written = row.fields["price.input"]?.written === true;
-          const cells = first.resetting ? [h("span", { key: "value", style: S2.sub }, t.resetting)] : views.flatMap(({ k, v }) => [
-            h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]),
-            first.editable ? control(form, row.id, `price.${k}`, `${t.price} ${t.priceKeys[k]}`, v, disabled, `${k}-control`) : h("span", { key: `${k}-value`, style: S2.value }, shown("number", v.value, t))
-          ]);
-          const invalid = views.find((x) => x.v.invalid);
-          const periods = row.periods.map((p) => `${p.label} ${p.input}/${p.output} · ${p.windows.join("; ")}`);
-          return h(
-            "div",
-            { key: "price", style: S2.row, "data-profile-field": "price" },
-            h("span", { key: "name", style: S2.name }, t.price),
-            ...cells,
-            first.resetting ? null : badge(first, l, t),
-            !disabled && written && !first.resetting ? h("button", { key: "reset", type: "button", style: S2.link, onClick: () => form.reset(row.id, "price") }, t.reset) : null,
-            !disabled && form.hasDraft(row.id, "price") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "price") }, t.cancel) : null,
-            !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, "price.input") ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "price", onClick: () => form.adopt(row.id, "price.input") }, t.adopt) : null,
-            invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.number) : null,
-            periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h("div", { key: "periods", style: S2.hint, "data-profile-periods": "" }, `${t.periods}：${row.baseLabel ?? ""} ${shown("number", row.fields["price.input"]?.value, t)}/${shown("number", row.fields["price.output"]?.value, t)}；${periods.join("；")}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ""}`) : null,
-            !disabled && first.editable && !first.resetting ? touEditor(form, row, l, t) : null,
-            row.priceBlocked ? h("div", { key: "blocked", style: S2.hint }, t.priceBlocked) : null
-          );
-        }
-        function strengthRows(form, row, known, disabled, l, t) {
-          const keys = [...Object.keys(row.fields).filter((k) => k.startsWith("strengths.")), ...form.added(row.id, "strengths.")];
-          const free = known.filter((k) => !keys.includes(`strengths.${k}`));
-          return [
-            h(
-              "div",
-              { key: "strengths", style: S2.row, "data-profile-field": "strengths" },
-              h("span", { key: "name", style: S2.name }, t.strengths),
-              free.length > 0 && !disabled ? h("select", {
-                key: "add",
-                "aria-label": t.addStrength,
-                style: S2.select,
-                value: "",
-                onChange: (e) => {
-                  if (e.target.value) form.edit(row.id, `strengths.${e.target.value}`, "");
-                }
-              }, h("option", { key: "", value: "", style: S2.option }, t.addStrength), ...free.map((k) => h("option", { key: k, value: k, style: S2.option }, k))) : null
-            ),
-            ...keys.map((k) => fieldRow(form, row, k, k.slice("strengths.".length), disabled, l, t, { indent: true }))
-          ];
-        }
-        function watchRow(form, row, disabled, t) {
-          const family = form.view(row.id, "watch.family");
-          const dev = form.view(row.id, "watch.modelsDev");
-          const open = row.watch !== void 0 || form.hasDraft(row.id, "watch");
-          let body;
-          if (!open) body = disabled ? [] : [h("button", { key: "add", type: "button", style: S2.link, onClick: () => form.edit(row.id, "watch.family", "") }, t.addWatch)];
-          else if (family.resetting) body = [h("span", { key: "value", style: S2.sub }, t.removing), disabled ? null : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel)];
-          else {
-            body = [
-              h("span", { key: "family-name", style: S2.sub }, t.watchFamily),
-              control(form, row.id, "watch.family", t.watchFamily, family, disabled, "family"),
-              h("span", { key: "dev-name", style: S2.sub }, t.watchModelsDev),
-              h("input", { key: "dev", type: "text", "aria-label": t.watchModelsDev, style: S2.wide, value: dev.text, disabled, spellCheck: false, onChange: (e) => form.edit(row.id, "watch.modelsDev", e.target.value) }),
-              disabled ? null : row.watch !== void 0 ? h("button", { key: "remove", type: "button", style: S2.link, onClick: () => form.reset(row.id, "watch") }, t.removeWatch) : h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "watch") }, t.cancel),
-              family.invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.text) : null,
-              h("div", { key: "hint", style: S2.hint }, t.watchHint)
-            ];
-          }
-          return h("div", { key: "watch", style: S2.row, "data-profile-field": "watch" }, h("span", { key: "name", style: S2.name }, t.watch), ...body);
-        }
-        function sub(key, title, ...children) {
-          return h("div", { key, style: kit.styles.block5, "data-profile-block": key }, kit.heading(5, title), ...children);
-        }
-        function card(form, row, routes, known, disabled, l, t) {
-          const enabled = form.view(row.id, "enabled").value !== false;
-          return h(
-            "div",
-            { key: row.id, style: S2.card, "data-profile": row.id },
-            h(
-              "div",
-              { key: "head", style: S2.head },
-              kit.heading(4, row.label, { key: "title" }),
-              row.label !== row.id ? h("span", { key: "id", style: S2.sub }, row.id) : null,
-              enabled ? null : h("span", { key: "off", style: S2.badge }, t.disabled),
-              row.configured ? null : h("span", { key: "auto", style: S2.badge }, t.auto)
-            ),
-            sub(
-              "route",
-              t.blocks.route,
-              fieldRow(form, row, "enabled", t.enabled, disabled, l, t),
-              routeRow(form, row, routes, disabled, l, t),
-              fieldRow(form, row, "tier", t.tier, disabled, l, t),
-              fieldRow(form, row, "cost", t.cost, disabled, l, t),
-              row.effective ? h("div", { key: "effective", style: S2.hint, "data-profile-effective": "" }, t.effective(formatPercent(row.effective.hitRatio), row.effective.tier, row.effective.cost)) : null
-            ),
-            sub("price", t.blocks.price, priceRow(form, row, disabled, l, t)),
-            sub("strengths", t.blocks.strengths, ...strengthRows(form, row, known, disabled, l, t)),
-            sub("cache", t.blocks.cache, fieldRow(form, row, "cacheHitRatio", t.cacheHitRatio, disabled, l, t)),
-            sub(
-              "limits",
-              t.blocks.limits,
-              fieldRow(form, row, "efforts", t.efforts, disabled, l, t, { hint: t.effortsHint }),
-              fieldRow(form, row, "maxConcurrent", t.maxConcurrent, disabled, l, t, { hint: t.maxHint })
-            ),
-            sub("watch", t.blocks.watch, watchRow(form, row, disabled, t))
-          );
-        }
-        function legend(l, t) {
-          const i = l === "zh" ? 0 : 1;
-          return kit.fold({
-            key: "legend",
-            level: 2,
-            title: t.legend.title,
-            attrs: { "data-source-legend-section": "" },
-            children: [
-              h("p", { key: "intro", style: S2.intro }, t.legend.intro),
-              ...LEGEND_GROUPS.map((g) => h(
-                "div",
-                { key: g.id, style: kit.styles.block3, "data-legend-group": g.id },
-                kit.heading(3, i === 0 ? g.zh : g.en),
-                h(
-                  "dl",
-                  { key: "list", style: kit.styles.facts },
-                  ...g.ids.flatMap((id) => [
-                    h("dt", { key: id + "-tag", style: S2.legendTag, "data-source-legend": id }, h("span", { style: S2.badge }, SOURCE_LABELS[id][i])),
-                    h(
-                      "dd",
-                      { key: id + "-text", style: S2.legendText },
-                      h("div", { key: "meaning" }, `${t.legend.meaning}：${SOURCE_LEGEND[id].meaning[i]}`),
-                      h("div", { key: "edit" }, `${t.legend.edit}：${SOURCE_LEGEND[id].edit[i]}`)
-                    )
-                  ])
-                )
-              ))
-            ]
-          });
-        }
-        function profilesSection(form, l, blocked) {
-          const t = PROFILE_COPY[l];
-          const shell = form.shell();
-          const data = form.snapshot();
-          const attrs = { "data-anchor": PROFILES_ANCHOR, "data-swarm-section": "profiles" };
-          const note = h("p", { key: "routing", style: S2.intro, "data-profile-routing-note": "" }, t.routing);
-          if (shell.status !== "ready" || !data) {
-            return kit.fold({ key: "profiles", level: 1, title: t.title, attrs, children: [
-              h("p", { key: "state", style: S2.intro, "data-profile-state": shell.status }, shell.status === "loading" ? t.loading : t.unavailable),
-              note
-            ] });
-          }
-          const disabled = shell.saving;
-          const written = data.profiles.reduce((n, row) => n + Object.values(row.fields).filter((x) => x.written).length, 0);
-          const configured = data.profiles.filter((r) => r.configured);
-          const generated = data.profiles.filter((r) => !r.configured);
-          const listing = (key, title, rows, extra) => h(
-            "div",
-            { key, style: kit.styles.block3, "data-profile-group": key },
-            kit.heading(3, title),
-            extra ?? null,
-            ...rows.map((row) => card(form, row, data.routes, data.strengthKeys, disabled, l, t))
-          );
-          return kit.fold({
-            key: "profiles",
-            level: 1,
-            title: t.title,
-            count: written > 0 ? t.changed(written) : void 0,
-            pending: shell.dirty ? t.unsaved : void 0,
-            attrs,
-            children: [
-              h("p", { key: "intro", style: S2.intro }, t.intro),
-              legend(l, t),
-              kit.fold({ key: "cards", level: 2, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
-                data.profiles.length === 0 ? h("p", { key: "none", style: S2.intro }, t.none) : null,
-                configured.length > 0 ? listing("configured", t.configuredGroup, configured) : null,
-                generated.length > 0 ? listing("generated", t.generatedGroup, generated, h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, t.generated)) : null
-              ] }),
-              h(
-                "div",
-                { key: "actions", style: S2.actions, "data-profile-actions": "" },
-                h("button", { key: "save", type: "button", className: SAVE_CLASS, disabled: !shell.dirty || shell.invalid || shell.saving || blocked, onClick: () => {
-                  void form.save();
-                } }, shell.saving ? t.saving : t.save),
-                shell.staged || shell.error !== void 0 ? h("button", { key: "discard", type: "button", style: S2.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
-                shell.invalid ? h("span", { key: "invalid", style: S2.warn }, t.hasInvalid) : null,
-                blocked && shell.dirty ? h("span", { key: "blocked", style: S2.warn }, t.blocked) : null
-              ),
-              shell.error !== void 0 ? h("div", { key: "error", style: S2.warn, role: "alert", "data-profile-error": "" }, t.failed + shell.error) : null,
-              note
-            ]
-          });
-        }
-        function logSection(form, l) {
-          const t = PROFILE_COPY[l];
-          const lt = t.log;
-          const log = form.snapshot()?.log;
-          if (!log) return null;
-          const shell = form.shell();
-          const filter = form.logFilter();
-          const warnings = log.entries.filter((e) => e.level === "warn").length;
-          const shown2 = filter === "warn" ? log.entries.filter((e) => e.level === "warn") : log.entries;
-          const tab = (id, label) => h("button", {
-            key: id,
-            type: "button",
-            style: filter === id ? S2.tabOn : S2.link,
-            "aria-pressed": String(filter === id),
-            "data-log-filter": id,
-            onClick: () => form.setLogFilter(id)
-          }, label);
-          const entry = (e, i) => {
-            const warn = e.level === "warn";
-            return h(
-              "li",
-              { key: i, style: warn ? S2.logRowWarn : S2.logRow, "data-log-entry": "", "data-level": e.level },
-              h("span", { key: "time", style: S2.logTime }, formatLogTime(e.at)),
-              h("span", { key: "level", style: warn ? S2.logTagWarn : S2.badge, "data-log-level": e.level }, warn ? lt.warn : lt.info),
-              h("span", { key: "text", style: S2.logText }, e.text)
-            );
-          };
-          return kit.fold({
-            key: "log",
-            level: 1,
-            title: lt.title,
-            count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
-            attrs: { "data-anchor": LOG_ANCHOR, "data-swarm-section": "log" },
-            children: [
-              h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
-              h(
-                "div",
-                { key: "bar", style: S2.actions, "data-log-bar": "" },
-                tab("all", lt.all),
-                tab("warn", lt.warnOnly),
-                h("span", { key: "count", style: S2.sub, "data-log-count": "" }, lt.count(log.entries.length, warnings))
-              ),
-              shown2.length === 0 ? h("p", { key: "none", style: S2.intro, "data-log-empty": "" }, filter === "warn" && log.entries.length > 0 ? lt.noWarn : lt.none) : h("ol", { key: "list", style: S2.logList, "data-log-list": "" }, ...shown2.map(entry))
-            ]
-          });
-        }
-        function fileRow(form, row, index, l, t) {
-          const key = `${row.id}:${index}`;
-          const notice = form.notice(key);
-          const path = row.path;
-          return h(
-            "div",
-            { key, style: S2.row, "data-file": row.id },
-            h("span", { key: "name", style: S2.name }, t.fileNames[row.id]),
-            path === void 0 ? null : h("span", { key: "state", style: row.exists ? S2.badge : { ...S2.badge, color: C2.warn }, "data-file-exists": String(row.exists === true) }, row.exists ? t.exists : t.missing),
-            path === void 0 ? null : h("button", { key: "copy", type: "button", style: S2.link, onClick: () => {
-              void form.copy(key, path);
-            } }, t.copy),
-            path !== void 0 && row.exists && form.canOpen() ? h("button", { key: "open", type: "button", style: S2.link, onClick: () => {
-              void form.reveal(key, path);
-            } }, t.open) : null,
-            notice ? h("span", { key: "notice", style: S2.sub, role: "status" }, t.notices[notice]) : null,
-            path === void 0 ? null : h("div", { key: "path", style: { ...S2.path, flexBasis: "100%" } }, path),
-            h("div", { key: "purpose", style: S2.hint, "data-file-note": row.id }, FILE_NOTES[row.id][l === "zh" ? 0 : 1]),
-            row.note ? h("div", { key: "note", style: S2.hint }, t.notes[row.note]) : null,
-            row.configured !== "" && row.configured !== path ? h("div", { key: "written", style: S2.hint }, t.written + row.configured) : null
-          );
-        }
-        function filesSection(form, l) {
-          const t = PROFILE_COPY[l];
-          const data = form.snapshot();
-          if (!data) return null;
-          const indexed = data.files.map((row, i) => ({ row, i }));
-          const known = new Set(FILE_GROUPS.flatMap((g) => g.ids));
-          const groups = [
-            ...FILE_GROUPS.map((g) => ({ id: g.id, title: l === "zh" ? g.zh : g.en, items: indexed.filter((x) => g.ids.includes(x.row.id)) })),
-            { id: "other", title: t.otherFiles, items: indexed.filter((x) => !known.has(x.row.id)) }
-          ].filter((g) => g.items.length > 0);
-          return kit.fold({
-            key: "files",
-            level: 1,
-            title: t.files,
-            attrs: { "data-anchor": FILES_ANCHOR, "data-swarm-section": "files" },
-            children: [
-              h("p", { key: "intro", style: S2.intro }, t.filesIntro),
-              ...groups.map((g) => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { "data-file-group": g.id }, children: g.items.map((x) => fileRow(form, x.row, x.i, l, t)) }))
-            ]
-          });
-        }
-        return { profilesSection, logSection, filesSection };
-      }
     
       // client-src/settings.ts
       var SETTINGS_NAMESPACE = "dsh-swarm";
@@ -4909,14 +5142,14 @@ window.__ModuleLoader__.load({
         const kit = createKit(h);
         const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit });
         const byKey = new Map(SETTING_FIELDS.map((f) => [f.path.join("."), f]));
-        function jump(anchor, label) {
+        function jump(anchor, label2) {
           const go = (e) => {
             const target = e.currentTarget?.closest?.("[data-swarm-settings]")?.querySelector?.(`[data-anchor="${anchor}"]`);
             if (!target) return;
             target.open = true;
             target.scrollIntoView?.({ block: "start" });
           };
-          return h("button", { key: anchor, type: "button", style: S.link, onClick: go }, label);
+          return h("button", { key: anchor, type: "button", style: S.link, onClick: go }, label2);
         }
         function factsList(id, facts, l) {
           const i = l === "zh" ? 0 : 1;
@@ -4933,7 +5166,7 @@ window.__ModuleLoader__.load({
           const t = SETTINGS_COPY[l];
           const key = f.path.join(".");
           const v = form.view(key);
-          const label = f[l][0];
+          const label2 = f[l][0];
           const hint = valueHint(f, v.value, cap, l);
           const id = `${ns}dsh-swarm-setting-${key.replace(/\./g, "-")}`;
           const help = FIELD_HELP[key]?.[l];
@@ -4952,14 +5185,14 @@ window.__ModuleLoader__.load({
             input = h(
               "span",
               { style: S.head },
-              h(P.Switch, { label, checked: v.value === true, disabled, describedBy: id + "-hint", onChange: (value) => form.edit(key, value) }),
-              h("span", { style: S.label }, label)
+              h(P.Switch, { label: label2, checked: v.value === true, disabled, describedBy: id + "-hint", onChange: (value) => form.edit(key, value) }),
+              h("span", { style: S.label }, label2)
             );
           } else if (f.kind === "enum") {
             input = h(
               "label",
               { style: { ...S.head, ...S.label }, htmlFor: id },
-              label,
+              label2,
               h(
                 "select",
                 { id, style: S.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(key, e.target.value) },
@@ -4970,7 +5203,7 @@ window.__ModuleLoader__.load({
             input = h(
               "label",
               { style: { ...S.head, ...S.label }, htmlFor: id },
-              label,
+              label2,
               h("input", {
                 id,
                 type: "text",
@@ -4984,7 +5217,7 @@ window.__ModuleLoader__.load({
               })
             );
           } else {
-            input = h("label", { style: S.label, htmlFor: id }, label);
+            input = h("label", { style: S.label, htmlFor: id }, label2);
           }
           return h(
             "div",

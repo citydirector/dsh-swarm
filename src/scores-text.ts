@@ -8,6 +8,8 @@ import { SOURCE_LABELS, fieldSource } from './profile-fields.ts'
 import type { FieldOrigin } from './profile-fields.ts'
 import { userWrittenCost } from './profiles.ts'
 import type { Profile } from './types.ts'
+import { tr } from './i18n.ts'
+import type { Lang } from './i18n.ts'
 
 export interface ScoresInput {
   profiles: readonly Profile[]
@@ -16,66 +18,71 @@ export interface ScoresInput {
   /** Per profile, the external row each field came from (Swarm.boardOrigins). */
   origins: Readonly<Record<string, Record<string, FieldOrigin>>>
   warnings: readonly string[]
+  /** Output language (config.language); defaults to zh. */
+  language?: Lang
 }
 
 /** A load note that asks for a look: a failed or skipped source, a missing cache or version, an ignored entry. */
 const ATTENTION = /失败|未启用|没有本地缓存|还没有|不套用|无法|过期|不存在|已忽略|未核实|没有采用|不可用/
 
 const num = (n: number): string => String(Math.round(n * 1000) / 1000)
-const pair = (x: { input: number; output: number }): string => `输入 ${num(x.input)} / 输出 ${num(x.output)}`
+const pair = (x: { input: number; output: number }, lang: Lang): string => tr(lang)(`输入 ${num(x.input)} / 输出 ${num(x.output)}`, `input ${num(x.input)} / output ${num(x.output)}`)
 
 /** Page name of where a field came from, plus the matched external row when there is one. */
-function sourceOf(p: Profile, key: string, origin: FieldOrigin | undefined): string {
+function sourceOf(p: Profile, key: string, origin: FieldOrigin | undefined, lang: Lang): string {
   const provenance = p.provenance[key]
   // A cost computed from a hand-written price is recorded as `user` but is not written: it is derived.
   const written = key === 'cost' ? userWrittenCost(p) : provenance === 'user'
   const id = fieldSource({ written, provenance, origin: origin?.source })
-  const label = SOURCE_LABELS[id][0]
-  return origin?.model && id !== 'user' && id !== 'derived' ? `${label}：${origin.model}` : label
+  const label = SOURCE_LABELS[id][lang === 'en' ? 1 : 0]
+  return origin?.model && id !== 'user' && id !== 'derived' ? `${label}${tr(lang)('：', ': ')}${origin.model}` : label
 }
 
-function profileBlock(p: Profile, folded: Profile | undefined, origins: Record<string, FieldOrigin>): string[] {
+function profileBlock(p: Profile, folded: Profile | undefined, origins: Record<string, FieldOrigin>, lang: Lang): string[] {
+  const t = tr(lang)
   const lines = [`### ${p.id}`, '']
-  const priceSource = sourceOf(p, 'price', origins.price)
-  lines.push(`- 档位与成本：${p.tier} · 相对成本 ${num(p.cost)}（${sourceOf(p, 'cost', origins.price)}）`)
+  const priceSource = sourceOf(p, 'price', origins.price, lang)
+  lines.push(t(`- 档位与成本：${p.tier} · 相对成本 ${num(p.cost)}（${sourceOf(p, 'cost', origins.price, lang)}）`, `- Tier and cost: ${p.tier} · relative cost ${num(p.cost)} (${sourceOf(p, 'cost', origins.price, lang)})`))
   if (folded && (folded.tier !== p.tier || folded.cost !== p.cost)) {
-    const hit = folded.cacheHit ? `按缓存命中率 ${Math.round(folded.cacheHit.ratio * 1000) / 10}% 折算` : '按缓存命中率折算'
-    lines.push(`- 选路用：${folded.tier} · 相对成本 ${num(folded.cost)}（${hit}）`)
+    const hit = folded.cacheHit ? t(`按缓存命中率 ${Math.round(folded.cacheHit.ratio * 1000) / 10}% 折算`, `adjusted by cache hit ratio ${Math.round(folded.cacheHit.ratio * 1000) / 10}%`) : t('按缓存命中率折算', 'adjusted by cache hit ratio')
+    lines.push(t(`- 选路用：${folded.tier} · 相对成本 ${num(folded.cost)}（${hit}）`, `- Used for routing: ${folded.tier} · relative cost ${num(folded.cost)} (${hit})`))
   }
   if (p.schedule?.periods.length) {
     const now = p.priceNow
-    lines.push(`- 价格：${p.price ? pair(p.price) : '未知'} 美元/百万 token，现为${now?.label ?? p.schedule.baseLabel}（${priceSource}）`)
-    if (now?.nextChangeAt && now.nextPrice) lines.push(`- 下次切换：${new Date(now.nextChangeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC 起${now.nextLabel ?? ''} ${pair(now.nextPrice)}`)
+    lines.push(t(`- 价格：${p.price ? pair(p.price, lang) : '未知'} 美元/百万 token，现为${now?.label ?? p.schedule.baseLabel}（${priceSource}）`, `- Price: ${p.price ? pair(p.price, lang) : 'unknown'} USD per million tokens, now ${now?.label ?? p.schedule.baseLabel} (${priceSource})`))
+    if (now?.nextChangeAt && now.nextPrice) lines.push(t(`- 下次切换：${new Date(now.nextChangeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC 起${now.nextLabel ?? ''} ${pair(now.nextPrice, lang)}`, `- Next switch: from ${new Date(now.nextChangeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC ${now.nextLabel ?? ''} ${pair(now.nextPrice, lang)}`))
   } else if (p.price) {
-    lines.push(`- 价格：${pair(p.price)} 美元/百万 token（${priceSource}）`)
+    lines.push(t(`- 价格：${pair(p.price, lang)} 美元/百万 token（${priceSource}）`, `- Price: ${pair(p.price, lang)} USD per million tokens (${priceSource})`))
   } else {
-    lines.push('- 价格：未知')
+    lines.push(t('- 价格：未知', '- Price: unknown'))
   }
-  lines.push(`- 上下文：${p.contextWindow ?? '未知'}`)
+  lines.push(t(`- 上下文：${p.contextWindow ?? '未知'}`, `- Context: ${p.contextWindow ?? 'unknown'}`))
   const groups = new Map<string, string[]>()
   for (const [k, v] of Object.entries(p.strengths)) {
-    const source = sourceOf(p, `strengths.${k}`, origins[`strengths.${k}`])
-    const label = source.split('：')[0]!
+    const source = sourceOf(p, `strengths.${k}`, origins[`strengths.${k}`], lang)
+    const label = source.split(t('：', ': '))[0]!
     groups.set(label, [...groups.get(label) ?? [], `${k} ${num(v)}`])
   }
-  if (groups.size === 0) lines.push('- 能力分：无')
+  if (groups.size === 0) lines.push(t('- 能力分：无', '- Capability scores: none'))
   else {
-    lines.push('- 能力分：')
-    for (const [label, items] of groups) lines.push(`  - ${label}：${items.join(' · ')}`)
+    lines.push(t('- 能力分：', '- Capability scores:'))
+    for (const [label, items] of groups) lines.push(`  - ${label}${t('：', ': ')}${items.join(' · ')}`)
   }
   return lines
 }
 
 export function formatScores(input: ScoresInput): string {
-  const lines = [`## 模型档案（${input.profiles.length} 个）`, '']
-  if (input.profiles.length === 0) lines.push('- 没有模型档案。', '')
+  const lang = input.language ?? 'zh'
+  const t = tr(lang)
+  const lines = [t(`## 模型档案（${input.profiles.length} 个）`, `## Model profiles (${input.profiles.length})`), '']
+  if (input.profiles.length === 0) lines.push(t('- 没有模型档案。', '- No model profiles.'), '')
   for (const p of input.profiles) {
-    lines.push(...profileBlock(p, input.folded?.find(f => f.id === p.id), input.origins[p.id] ?? {}), '')
+    lines.push(...profileBlock(p, input.folded?.find(f => f.id === p.id), input.origins[p.id] ?? {}, lang), '')
   }
   const notes = [...new Set(input.warnings.map(w => w.trim()).filter(Boolean))]
   const attention = notes.filter(w => ATTENTION.test(w))
   const record = notes.filter(w => !ATTENTION.test(w))
-  if (attention.length) lines.push(`## 需要注意（${attention.length} 条）`, '', ...attention.map(w => `- ${w}`), '')
-  if (record.length) lines.push(`## 加载记录（${record.length} 条）`, '', ...record.map(w => `- ${w}`), '')
+  if (attention.length) lines.push(t(`## 需要注意（${attention.length} 条）`, `## Needs attention (${attention.length})`), '', ...attention.map(w => `- ${w}`), '')
+  if (record.length) lines.push(t(`## 加载记录（${record.length} 条）`, `## Load record (${record.length})`), '', ...record.map(w => `- ${w}`), '')
   return lines.join('\n').trimEnd()
 }

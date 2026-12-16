@@ -57,11 +57,14 @@ export interface ConfigEditorLike {
     edit(entry: unknown, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>): Promise<void>;
     readonly documentPath?: string;
 }
+/** A refusal carries a code and parameters so the page can word it in its own language; `error` is the Chinese fallback. */
 export type SaveResult = {
     ok: true;
 } | {
     ok: false;
     error: string;
+    code?: string;
+    params?: Record<string, string | number>;
 };
 /**
  * One save: every edit is applied to the row's raw config inside a single `configEditor.edit`, so the patch

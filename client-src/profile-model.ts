@@ -10,7 +10,8 @@ import { PRICE_KEYS, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, WATCH_PATH, fieldKind,
 import type { FieldState, LogFilter, PriceKey, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from '../src/profile-fields.ts'
 import type { ProfilePriceInput } from '../src/types.ts'
 
-export type SaveReply = { ok: true } | { ok: false; error: string }
+/** A refusal: `error` is the server's own text; `code` and `params` (when the plugin sent them) let the page word it. */
+export type SaveReply = { ok: true } | { ok: false; error: string; code?: string; params?: Record<string, string | number> }
 
 export interface ProfileTransport {
   load(): Promise<ProfileSettingsData>
@@ -54,6 +55,9 @@ export interface ProfileShell {
   staged: boolean
   /** The Host's reason for refusing the last save. */
   error?: string
+  /** Machine-readable form of `error`, when the plugin gave one: the page words it in its own language. */
+  errorCode?: string
+  errorParams?: Record<string, string | number>
 }
 
 export type Notice = 'copied' | 'copy-failed' | 'opened' | 'open-failed'
@@ -215,6 +219,7 @@ export class ProfileForm {
   private openable = false
   private saving = false
   private error: string | undefined
+  private errorWhy: { code: string; params: Record<string, string | number> } | undefined
   /** Which log entries the page lists. Local to the page: switching it reads nothing. */
   private logShown: LogFilter = 'all'
   private version = 0
@@ -325,7 +330,7 @@ export class ProfileForm {
 
   private stage(id: string, key: string, s: Staged): void {
     this.drafts(id).set(key, s)
-    this.error = undefined
+    this.error = undefined; this.errorWhy = undefined
     this.bump()
   }
 
@@ -393,7 +398,7 @@ export class ProfileForm {
     if (key.startsWith('price.')) { this.stagePrice(row); return }
     const kind = fieldKind(key)
     if (kind !== undefined && kind !== 'route') this.drafts(id).set(key, { clear: false, text: formatField(kind, this.state(row, key).value) })
-    this.error = undefined
+    this.error = undefined; this.errorWhy = undefined
     this.bump()
   }
 
@@ -404,7 +409,7 @@ export class ProfileForm {
     for (const k of PRICE_KEYS) drafts.set(`price.${k}`, { clear: false, text: formatField('number', this.state(row, `price.${k}`).value) })
     // The mode starts as the automatic price has it: periods in the price put the switch on, with the periods in the editor.
     drafts.set(TOU, { clear: false, text: '', tou: touDraftOf(row.priceInput) })
-    this.error = undefined
+    this.error = undefined; this.errorWhy = undefined
     this.bump()
   }
 
@@ -507,7 +512,7 @@ export class ProfileForm {
   discard(): void {
     if (this.staged.size === 0 && this.error === undefined) return
     this.staged.clear()
-    this.error = undefined
+    this.error = undefined; this.errorWhy = undefined
     this.bump()
   }
 
@@ -694,6 +699,7 @@ export class ProfileForm {
       saving: this.saving,
       staged: this.staged.size > 0,
       ...this.error !== undefined ? { error: this.error } : {},
+      ...this.errorWhy ? { errorCode: this.errorWhy.code, errorParams: this.errorWhy.params } : {},
     }
   }
 
@@ -702,7 +708,7 @@ export class ProfileForm {
     const plan = this.plan()
     if (plan.length === 0 || this.saving || plan.some(p => p === undefined)) return false
     this.saving = true
-    this.error = undefined
+    this.error = undefined; this.errorWhy = undefined
     this.bump()
     let reply: SaveReply
     try { reply = await this.transport.save(plan as ProfileOp[]) } catch (error) {
@@ -710,7 +716,10 @@ export class ProfileForm {
     }
     this.saving = false
     if (reply.ok) this.staged.clear()
-    else this.error = reply.error
+    else {
+      this.error = reply.error
+      this.errorWhy = reply.code !== undefined ? { code: reply.code, params: reply.params ?? {} } : undefined
+    }
     this.bump()
     if (reply.ok) await this.refresh(RELOAD_DELAYS)
     return reply.ok
@@ -799,9 +808,11 @@ export function fetchTransport(fetchImpl?: FetchLike): ProfileTransport {
       const r = await call(SETTINGS_SAVE_ROUTE, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops }) })
       let body: unknown
       try { body = await r.json() } catch { body = undefined }
-      const reply = body as { ok?: unknown; error?: unknown } | null | undefined
+      const reply = body as { ok?: unknown; error?: unknown; code?: unknown; params?: unknown } | null | undefined
       if (reply && reply.ok === true) return { ok: true }
-      return { ok: false, error: reply && typeof reply.error === 'string' && reply.error !== '' ? reply.error : `HTTP ${r.status}` }
+      const code = reply && typeof reply.code === 'string' && reply.code !== '' ? reply.code : undefined
+      const params = reply && reply.params !== null && typeof reply.params === 'object' && !Array.isArray(reply.params) ? reply.params as Record<string, string | number> : undefined
+      return { ok: false, error: reply && typeof reply.error === 'string' && reply.error !== '' ? reply.error : `HTTP ${r.status}`, ...code !== undefined ? { code, ...params ? { params } : {} } : {} }
     },
   }
 }

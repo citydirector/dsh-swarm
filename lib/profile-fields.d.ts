@@ -175,6 +175,15 @@ export type ProfileOp = {
     op: 'unset';
     path: readonly string[];
 };
+/**
+ * A refusal of the settings page's edits. `code` and `params` let the page word the reason in its own
+ * language; `message` stays the Chinese text for hosts and logs that only show a string.
+ */
+export declare class ProfileOpError extends Error {
+    readonly code: string;
+    readonly params: Record<string, string | number>;
+    constructor(code: string, params: Record<string, string | number>, message: string);
+}
 export declare const WATCH_PATH: readonly ["leaderboards", "versions", "watch"];
 /** Profile keys the page may write. Everything else in a profile stays in the config file. */
 export declare const PROFILE_KEYS: readonly string[];
@@ -182,7 +191,7 @@ export declare const WATCH_KEYS: readonly string[];
 /**
  * Apply the page's edits to the row's raw config and return the next raw config. Only the addressed keys
  * change: nothing is resolved against the schema, so defaults and values filled by price sources or boards
- * are never copied in. Throws (in the plugin's prompt language, Chinese) on any path outside the profile
+ * are never copied in. Throws a ProfileOpError (message in Chinese, plus a code and params for the page) on any path outside the profile
  * keys and the version watch; value ranges are left to the Host, which validates the result against Config.
  */
 export declare function applyProfileOps(config: Record<string, unknown>, ops: readonly ProfileOp[]): Record<string, unknown>;

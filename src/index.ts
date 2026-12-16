@@ -23,6 +23,7 @@ import type { Appender } from './panel.ts'
 import type { SessionLike, SessionLog } from './usage.ts'
 import type { Profile } from './types.ts'
 import { formatScores } from './scores-text.ts'
+import { tr as trFor } from './i18n.ts'
 import { ESCALATE_TOOL, NOTICE_MAX_ITEMS } from './escalation.ts'
 import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE } from './profile-fields.ts'
 import { SETTINGS_WAIT_MS, saveProfileOps, settingsData } from './settings-data.ts'
@@ -72,8 +73,7 @@ export function delegateDefinition(swarm: Swarm): ToolDefinition {
   // configured adapter-specific ids; the per-profile lists live in the description (refreshed on re-register).
   const configured = offeredEfforts(swarm.profiles)
   const effortEnum = [...EFFORT_LEVELS, ...configured.filter(id => !(EFFORT_LEVELS as readonly string[]).includes(id))]
-  const en = cfg.language === 'en'
-  const tr = (zh: string, english: string): string => en ? english : zh
+  const tr = trFor(cfg.language)
   const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `${tr('固定', 'pinned')} ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? tr('不支持', 'unsupported') : tr('见系统提示', 'see system prompt')}`).join(tr('；', '; '))
   return {
     name: cfg.toolName,
@@ -136,8 +136,7 @@ function renderDelegateEn(v: DelegateView, notes: string): string {
 }
 
 export function mergeDefinition(swarm: Swarm): ToolDefinition {
-  const en = swarm.config.language === 'en'
-  const tr = (zh: string, english: string): string => en ? english : zh
+  const tr = trFor(swarm.config.language)
   return {
     name: 'swarm_merge',
     host: 'independent',
@@ -163,8 +162,7 @@ export function mergeDefinition(swarm: Swarm): ToolDefinition {
 }
 
 export function escalateDefinition(swarm: Swarm): ToolDefinition {
-  const en = swarm.config.language === 'en'
-  const tr = (zh: string, english: string): string => en ? english : zh
+  const tr = trFor(swarm.config.language)
   const item = {
     type: 'object',
     additionalProperties: false,
@@ -266,8 +264,8 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     if (reason === undefined) return downstream
     const notice = {
       id: randomUUID(), role: 'user' as const,
-      content: [{ type: 'text' as const, text: `[dsh-swarm 提醒] 这次原生 subagent 调用已放行（nativeSubagent=warn，只提醒不拦截）。${reason.replace(/^dsh-swarm：/, '')}` }],
-      source: { kind: 'dsh-swarm', form: 'notice', summary: 'dsh-swarm 提醒' },
+      content: [{ type: 'text' as const, text: trFor(config.language)(`[dsh-swarm 提醒] 这次原生 subagent 调用已放行（nativeSubagent=warn，只提醒不拦截）。${reason.replace(/^dsh-swarm：/, '')}`, `[dsh-swarm reminder] This native subagent call was allowed (nativeSubagent=warn: remind only, do not block). ${reason.replace(/^dsh-swarm: ?/, '')}`) }],
+      source: { kind: 'dsh-swarm', form: 'notice', summary: trFor(config.language)('dsh-swarm 提醒', 'dsh-swarm reminder') },
     }
     return { ...downstream, additionalContexts: [...downstream.additionalContexts ?? [], notice as never] }
   })
@@ -315,7 +313,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
           path: SETTINGS_SAVE_ROUTE, methods: ['POST'], requestBody: 'buffered',
           fetch: async (request: Request) => {
             let body: unknown
-            try { body = await request.json() } catch { return reply({ ok: false, error: '请求体不是 JSON。' }, 400) }
+            try { body = await request.json() } catch { return reply({ ok: false, error: '请求体不是 JSON。', code: 'bad-json' }, 400) }
             return reply(await saveProfileOps(editor(), host.fiber?.entry, (body as { ops?: unknown } | null)?.ops))
           },
         }),
@@ -328,18 +326,18 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     const commands = (child as unknown as { commands: { register(def: unknown): () => void } }).commands
     child.effect(() => commands.register({
       name: 'swarm-scores',
-      description: 'dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、能力榜单和上游版本并重新校准',
+      description: trFor(config.language)('dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、能力榜单和上游版本并重新校准', 'dsh-swarm: show the model profiles (tier sources, current prices and the next peak/off-peak switch); refresh fetches price tables, capability leaderboards and upstream versions, then recalibrates'),
       input: { hint: '[refresh]' },
       handler: async (invocation: { rawInput?: string; agent?: Agent }) => {
         const refresh = /refresh/.test(invocation.rawInput ?? '')
         const warnings = refresh ? await swarm.refresh() : await swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
         const folded = invocation.agent ? swarm.profilesFor(swarm.rootId(invocation.agent)) : undefined
-        return { kind: 'success', text: formatScores({ profiles: swarm.profiles, folded, origins: swarm.boardOrigins, warnings }) }
+        return { kind: 'success', text: formatScores({ profiles: swarm.profiles, folded, origins: swarm.boardOrigins, warnings, language: swarm.config.language }) }
       },
     }), 'dsh-swarm swarm-scores')
     child.effect(() => commands.register({
       name: 'swarm-status',
-      description: 'dsh-swarm：本会话子代理树的状态（子代理、档位占用与排队、原生守卫提醒、最近分派台账）；json 输出原始数据',
+      description: trFor(config.language)('dsh-swarm：本会话子代理树的状态（子代理、档位占用与排队、原生守卫提醒、最近分派台账）；json 输出原始数据', 'dsh-swarm: state of this session\'s subagent tree (subagents, tier occupancy and queue, native guard reminders, recent dispatch ledger); json prints the raw data'),
       input: { hint: '[json]' },
       handler: (invocation: { rawInput?: string; agent?: Agent }) => statusCommand(swarm, invocation),
     }), 'dsh-swarm swarm-status')
@@ -349,14 +347,14 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
 
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */
 export function statusCommand(swarm: Swarm, invocation: { rawInput?: string; agent?: Agent }): { kind: 'success' | 'error'; text: string } {
+  const language = swarm.config.language
   const agent = invocation.agent
-  if (!agent) return { kind: 'error', text: 'dsh-swarm：这个命令需要在会话里执行。' }
+  if (!agent) return { kind: 'error', text: trFor(language)('dsh-swarm：这个命令需要在会话里执行。', 'dsh-swarm: this command must run inside a session.') }
   const root = swarm.rootId(agent)
   const status = swarm.status(root)
   const arg = (invocation.rawInput ?? '').trim()
   if (arg === 'json') return { kind: 'success', text: JSON.stringify(status, null, 1) }
-  if (arg && arg !== 'text') return { kind: 'error', text: '用法：/swarm-status [json]' }
-  const language = swarm.config.language
+  if (arg && arg !== 'text') return { kind: 'error', text: trFor(language)('用法：/swarm-status [json]', 'Usage: /swarm-status [json]') }
   const lines = [formatStatus(status, { language })]
   if (root !== agent.id) lines.push('', language === 'zh' ? `（当前是子代理会话，显示的是整棵树，树根 ${root}。）` : `(This is a subagent session; showing the whole tree rooted at ${root}.)`)
   const p = swarm.publisher

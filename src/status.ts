@@ -199,7 +199,7 @@ export function formatStatus(status: SwarmStatus, options: { language?: 'zh' | '
   lines.push(zh ? `dsh-swarm 状态（树根 ${status.root}）` : `dsh-swarm status (tree root ${status.root})`)
   lines.push(`${zh ? '档位' : 'tiers'}: ${tierText}`)
   const tree = `${status.tree.running}/${status.tree.limit}${status.tree.maxDepth !== undefined ? (zh ? `，最大深度 ${status.tree.maxDepth}` : `, max depth ${status.tree.maxDepth}`) : ''}`
-  lines.push(`${zh ? '子代理树' : 'tree'}: ${tree} · ${zh ? '高强度' : 'high effort'} ${status.high.running}/${status.high.max}（≥${status.high.threshold}）`)
+  lines.push(`${zh ? '子代理树' : 'tree'}: ${tree} · ${zh ? '高强度' : 'high effort'} ${status.high.running}/${status.high.max}${zh ? `（≥${status.high.threshold}）` : ` (≥${status.high.threshold})`}`)
   lines.push('')
   if (status.runs.length === 0) lines.push(zh ? '子代理：无' : 'subagents: none')
   else {
@@ -208,7 +208,7 @@ export function formatStatus(status: SwarmStatus, options: { language?: 'zh' | '
       const tier = r.tier ?? r.requestedTier ?? '-'
       const tierShown = r.downgraded && r.requestedTier && r.tier ? `${r.requestedTier}→${r.tier}` : tier
       const label = r.name ?? r.id
-      const what = r.description ? ` 「${r.description}」` : ''
+      const what = r.description ? (zh ? ` 「${r.description}」` : ` "${r.description}"`) : ''
       lines.push(`- ${label}${what} · ${stateLabel(r, zh ? 'zh' : 'en')} · ${r.profile ?? '-'} (${r.model ?? '-'}) · ${zh ? '强度' : 'effort'} ${r.effort ?? '-'} · ${tierShown} · ${duration(elapsed(r, now))}${r.source === 'native' ? (zh ? ' · 原生' : ' · native') : ''}${r.stopReason && r.state !== 'running' ? ` · ${r.stopReason}` : ''}`)
     }
   }

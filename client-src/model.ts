@@ -4,6 +4,7 @@
  */
 import type { RunRow, SwarmStatus, UsageRow, UsageStatus } from '../src/status.ts'
 import { duration, elapsed, stateLabel } from '../src/status.ts'
+import { formatLogTime } from './profiles.ts'
 
 export type Lang = 'zh' | 'en'
 
@@ -18,6 +19,15 @@ export const COPY = {
     updated: (s: string) => `更新于 ${s} 前`,
     usage: '子代理用量', usageCols: ['名称', 'profile', '调用', '输入', '缓存读/写', '输出', '命中率', '花费'],
     usageTotal: '合计', unknown: '用量未知', unpriced: (r: string) => `未计价：${r}`,
+    depthN: (n: number) => `深度 ${n}`,
+    outcomes: {
+      'started': '已启动', 'queued': '排队中', 'rejected': '已拒绝', 'retried': '重试启动', 'queue-started': '排队后启动',
+      'queue-dropped': '排队取消', 'native-allowed': '原生放行', 'native-warned': '原生提醒', 'native-denied': '原生拒绝',
+    } as Record<string, string>,
+    stops: {
+      'error': '出错', 'aborted': '已中止', 'parent-gone': '父会话已结束', 'queue-timeout': '排队超时', 'start-failed': '启动失败',
+    } as Record<string, string>,
+    guard: { 'native-warned': '原生提醒', 'native-denied': '原生拒绝' } as Record<string, string>,
   },
   en: {
     tab: 'swarm',
@@ -29,6 +39,15 @@ export const COPY = {
     updated: (s: string) => `updated ${s} ago`,
     usage: 'Subagent usage', usageCols: ['Name', 'Profile', 'Calls', 'Input', 'Cache r/w', 'Output', 'Hit', 'Cost'],
     usageTotal: 'Total', unknown: 'usage unknown', unpriced: (r: string) => `unpriced: ${r}`,
+    depthN: (n: number) => `depth ${n}`,
+    outcomes: {
+      'started': 'started', 'queued': 'queued', 'rejected': 'rejected', 'retried': 'restarted', 'queue-started': 'started from queue',
+      'queue-dropped': 'dropped from queue', 'native-allowed': 'native allowed', 'native-warned': 'native warned', 'native-denied': 'native denied',
+    } as Record<string, string>,
+    stops: {
+      'error': 'error', 'aborted': 'aborted', 'parent-gone': 'parent gone', 'queue-timeout': 'queue timeout', 'start-failed': 'start failed',
+    } as Record<string, string>,
+    guard: { 'native-warned': 'Native warning', 'native-denied': 'Native denial' } as Record<string, string>,
   },
 } as const
 
@@ -81,21 +100,36 @@ export interface PanelView {
   live: boolean
 }
 
+/**
+ * Elapsed time in the page language. English keeps the compact `3m12s` of /swarm-status; Chinese spells the units
+ * (`3 分 12 秒`, `1 小时 5 分`).
+ */
+export function durationText(ms: number | undefined, lang: Lang): string {
+  if (lang !== 'zh' || ms === undefined || !Number.isFinite(ms)) return duration(ms)
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60)
+  return h > 0 ? `${h} 小时 ${m} 分` : m > 0 ? `${m} 分 ${s % 60} 秒` : `${s} 秒`
+}
+
+/** Label of an enumerated code; a code the table does not know is shown as it is. */
+const label = (table: Record<string, string>, code: string): string => Object.hasOwn(table, code) ? table[code]! : code
+
 function runView(r: RunRow, now: number, lang: Lang): RunView {
+  const t = COPY[lang]
   const tone: RunView['tone'] = r.state === 'running' ? (r.downgraded ? 'warn' : 'active') : r.state === 'queued' ? 'queued' : r.state === 'dropped' ? 'warn' : 'done'
   const tier = r.downgraded && r.requestedTier && r.tier ? `${r.requestedTier}→${r.tier}` : (r.tier ?? r.requestedTier ?? '-')
-  const stop = r.stopReason && r.state !== 'running' && r.stopReason !== 'completed' ? ` · ${r.stopReason}` : ''
+  const stop = r.stopReason && r.state !== 'running' && r.stopReason !== 'completed' ? ` · ${label(t.stops, r.stopReason)}` : ''
   return {
     key: r.id,
     name: r.name ?? r.id,
-    title: [r.description, r.taskType && `${r.taskType}/${r.difficulty ?? '-'}`, r.depth !== undefined && `depth ${r.depth}`].filter(Boolean).join(' · '),
+    title: [r.description, r.taskType && `${r.taskType}/${r.difficulty ?? '-'}`, r.depth !== undefined && t.depthN(r.depth)].filter(Boolean).join(' · '),
     profile: r.profile ?? '-',
     model: r.model ?? '-',
     effort: r.effort ?? '-',
     tier,
     state: stateLabel(r, lang) + stop,
     tone,
-    time: duration(elapsed(r, now)),
+    time: durationText(elapsed(r, now), lang),
     native: r.source === 'native',
   }
 }
@@ -138,9 +172,9 @@ export function panelView(status: SwarmStatus | null | undefined, now: number, l
     `${t.high} ${status.high.running}/${status.high.max} (≥${status.high.threshold})`,
   ]
   const ledger = status.ledger.slice().reverse().map((l) => {
-    const time = l.at.length >= 19 ? l.at.slice(11, 19) : l.at
+    const time = formatLogTime(l.at)
     const tier = l.tier && l.tier !== l.requestedTier ? `${l.requestedTier}→${l.tier}` : (l.tier ?? l.requestedTier)
-    return `${time} ${l.outcome} · ${l.taskType}/${l.difficulty} · ${tier}${l.profile ? ` · ${l.profile}` : ''}${l.effort ? ` · ${l.effort}` : ''}${l.child ? ` → ${l.child}` : ''}`
+    return `${time} ${label(t.outcomes, l.outcome)} · ${l.taskType}/${l.difficulty} · ${tier}${l.profile ? ` · ${l.profile}` : ''}${l.effort ? ` · ${l.effort}` : ''}${l.child ? ` → ${l.child}` : ''}`
   })
   const usage = usageView(status.usage, lang)
   return {
@@ -149,11 +183,11 @@ export function panelView(status: SwarmStatus | null | undefined, now: number, l
     summary,
     tiers,
     runs: status.runs.map(r => runView(r, now, lang)),
-    warnings: status.warnings.filter(w => w.outcome !== 'version').reverse().map(w => `${w.at.length >= 19 ? w.at.slice(11, 19) : w.at} ${w.outcome}: ${w.text}`),
+    warnings: status.warnings.filter(w => w.outcome !== 'version').reverse().map(w => `${formatLogTime(w.at)} ${label(t.guard, w.outcome)}: ${w.text}`),
     versions: status.warnings.filter(w => w.outcome === 'version').map(w => w.text),
     ledger,
     ledgerTitle: t.ledger(ledger.length),
-    updated: t.updated(duration(now - status.at)),
+    updated: t.updated(durationText(now - status.at, lang)),
     live: status.runs.some(r => r.state === 'running' || r.state === 'queued'),
   }
 }

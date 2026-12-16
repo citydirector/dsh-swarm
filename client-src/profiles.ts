@@ -50,6 +50,10 @@ export interface SectionTokens {
   kit: Kit
 }
 
+/** Parameters of a refused save, as the plugin sends them next to the error code. */
+type SaveParams = Record<string, string | number | undefined>
+const keyList = (keys: string | number | undefined, sep: string): string => String(keys ?? '').split(',').filter(Boolean).join(sep)
+
 export const PROFILE_COPY = {
   zh: {
     title: '模型档案',
@@ -92,6 +96,34 @@ export const PROFILE_COPY = {
     invalid: { number: '请填不小于 0 的数', ratio: '请填 0 到 1 之间的数', natural: '请填非负整数', score: '请填 0 到 5 之间的数', text: '必填', other: '填写不对' },
     save: '保存模型档案', saving: '保存中…', discard: '放弃', hasInvalid: '有填写不对的项，改好才能保存。',
     blocked: '「开关与数值」有未保存的改动，请先保存那一块。', failed: '保存被拒绝：',
+    punct: { colon: '：', semi: '；', stop: '。' },
+    reason: (code: string, p: SaveParams): string | undefined => {
+      switch (code) {
+        case 'bad-json': return '请求内容不是有效的 JSON。'
+        case 'bad-op': return '无效的修改项。'
+        case 'bad-key': return `无效的配置键：${p.key}。`
+        case 'replace-profiles': return '不能整体替换 profiles。'
+        case 'profiles-not-list': return '配置里的 profiles 不是列表（可能是表达式），请直接在配置文件里改。'
+        case 'no-delete-profile': return '设置页不删除档案；要停用请关掉它的「启用」。'
+        case 'profile-exists': return `档案 ${p.id} 已在配置里，不能整体覆盖。`
+        case 'new-profile-needs-route': return `新档案 ${p.id} 需要 id 和 route（provider、model）。`
+        case 'profile-extra-key': return `设置页不写档案的 ${p.key}。`
+        case 'profile-missing': return `档案 ${p.id} 不在配置里。`
+        case 'profile-id-locked': return '档案 id 不能在设置页改。'
+        case 'profile-key-forbidden': return `设置页不改档案的 ${p.key}。`
+        case 'route-required': return 'route 是必填项，不能清除。'
+        case 'watch-keys': return `版本监测在设置页只改 ${keyList(p.keys, '、')}。`
+        case 'watch-needs-family': return '版本监测需要 family（型号基名）。'
+        case 'watch-keys-write': return `版本监测在设置页只写 ${keyList(p.keys, '、')}。`
+        case 'watch-exists': return `档案 ${p.id} 已有版本监测设置，不能整体覆盖。`
+        case 'watch-value-text': return `版本监测的 ${p.key} 要填非空文字。`
+        case 'bad-path': return `档案设置只改 profiles 和 ${p.allowed}，不改 ${p.path === '' || p.path === undefined ? '（空路径）' : p.path}。`
+        case 'no-editor': return '这个 profile 不能保存配置：宿主没有提供 configEditor，或 dsh-swarm 不是 profile 里的条目。'
+        case 'no-ops': return '没有可保存的修改。'
+        case 'too-many-ops': return `一次保存最多 ${p.max} 项修改。`
+        default: return undefined
+      }
+    },
     log: {
       title: '插件日志',
     on: (path: string, size: string, total: string) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
@@ -151,6 +183,34 @@ export const PROFILE_COPY = {
     invalid: { number: 'Enter a number ≥ 0', ratio: 'Enter a number from 0 to 1', natural: 'Enter a whole number ≥ 0', score: 'Enter a number from 0 to 5', text: 'Required', other: 'Not valid' },
     save: 'Save model profiles', saving: 'Saving…', discard: 'Discard', hasInvalid: 'Some values are not valid; fix them to save.',
     blocked: 'Switches and numbers has unsaved changes; save that block first.', failed: 'The save was refused: ',
+    punct: { colon: ': ', semi: '; ', stop: '. ' },
+    reason: (code: string, p: SaveParams): string | undefined => {
+      switch (code) {
+        case 'bad-json': return 'The request body is not valid JSON.'
+        case 'bad-op': return 'Invalid edit.'
+        case 'bad-key': return `Invalid config key: ${p.key}.`
+        case 'replace-profiles': return 'The whole profiles list cannot be replaced.'
+        case 'profiles-not-list': return 'profiles in the config is not a list (it may be an expression); edit the config file directly.'
+        case 'no-delete-profile': return 'The settings page does not delete profiles; turn Enabled off to disable one.'
+        case 'profile-exists': return `Profile ${p.id} is already in the config and cannot be replaced as a whole.`
+        case 'new-profile-needs-route': return `New profile ${p.id} needs an id and a route (provider, model).`
+        case 'profile-extra-key': return `The settings page does not write ${p.key} of a profile.`
+        case 'profile-missing': return `Profile ${p.id} is not in the config.`
+        case 'profile-id-locked': return 'A profile id cannot be changed on the settings page.'
+        case 'profile-key-forbidden': return `The settings page does not change ${p.key} of a profile.`
+        case 'route-required': return 'route is required and cannot be cleared.'
+        case 'watch-keys': return `The settings page only changes ${keyList(p.keys, ', ')} of a version watch.`
+        case 'watch-needs-family': return 'A version watch needs family (the model base name).'
+        case 'watch-keys-write': return `The settings page only writes ${keyList(p.keys, ', ')} of a version watch.`
+        case 'watch-exists': return `Profile ${p.id} already has a version watch and it cannot be replaced as a whole.`
+        case 'watch-value-text': return `${p.key} of a version watch must be non-empty text.`
+        case 'bad-path': return `Profile settings only change profiles and ${p.allowed}, not ${p.path === '' || p.path === undefined ? '(empty path)' : p.path}.`
+        case 'no-editor': return 'This profile cannot save its config: the Host provides no configEditor, or dsh-swarm is not an entry of the profile.'
+        case 'no-ops': return 'There is nothing to save.'
+        case 'too-many-ops': return `A save takes at most ${p.max} edits.`
+        default: return undefined
+      }
+    },
     log: {
       title: 'Plugin log',
     on: (path: string, size: string, total: string) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
@@ -383,7 +443,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       !disabled && form.hasDraft(row.id, 'price') ? h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'price') }, t.cancel) : null,
       !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, 'price.input') ? h('button', { key: 'adopt', type: 'button', style: S.link, 'data-adopt': 'price', onClick: () => form.adopt(row.id, 'price.input') }, t.adopt) : null,
       invalid ? h('span', { key: 'invalid', style: S.warn }, t.invalid.number) : null,
-      periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h('div', { key: 'periods', style: S.hint, 'data-profile-periods': '' }, `${t.periods}：${row.baseLabel ?? ''} ${shown('number', row.fields['price.input']?.value, t)}/${shown('number', row.fields['price.output']?.value, t)}；${periods.join('；')}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ''}`) : null,
+      periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h('div', { key: 'periods', style: S.hint, 'data-profile-periods': '' }, `${t.periods}${t.punct.colon}${row.baseLabel ?? ''} ${shown('number', row.fields['price.input']?.value, t)}/${shown('number', row.fields['price.output']?.value, t)}${t.punct.semi}${periods.join(t.punct.semi)}${row.now ? `${t.punct.stop}${t.now}${t.punct.colon}${row.now.label} ${row.now.input}/${row.now.output}` : ''}`) : null,
       !disabled && first.editable && !first.resetting ? touEditor(form, row, l, t) : null,
       row.priceBlocked ? h('div', { key: 'blocked', style: S.hint }, t.priceBlocked) : null)
   }
@@ -466,8 +526,8 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
             ...g.ids.flatMap(id => [
               h('dt', { key: id + '-tag', style: S.legendTag, 'data-source-legend': id }, h('span', { style: S.badge }, SOURCE_LABELS[id][i])),
               h('dd', { key: id + '-text', style: S.legendText },
-                h('div', { key: 'meaning' }, `${t.legend.meaning}：${SOURCE_LEGEND[id].meaning[i]}`),
-                h('div', { key: 'edit' }, `${t.legend.edit}：${SOURCE_LEGEND[id].edit[i]}`)),
+                h('div', { key: 'meaning' }, `${t.legend.meaning}${t.punct.colon}${SOURCE_LEGEND[id].meaning[i]}`),
+                h('div', { key: 'edit' }, `${t.legend.edit}${t.punct.colon}${SOURCE_LEGEND[id].edit[i]}`)),
             ])))),
       ],
     })
@@ -508,7 +568,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
           shell.staged || shell.error !== undefined ? h('button', { key: 'discard', type: 'button', style: S.link, disabled: shell.saving, onClick: () => form.discard() }, t.discard) : null,
           shell.invalid ? h('span', { key: 'invalid', style: S.warn }, t.hasInvalid) : null,
           blocked && shell.dirty ? h('span', { key: 'blocked', style: S.warn }, t.blocked) : null),
-        shell.error !== undefined ? h('div', { key: 'error', style: S.warn, role: 'alert', 'data-profile-error': '' }, t.failed + shell.error) : null,
+        shell.error !== undefined ? h('div', { key: 'error', style: S.warn, role: 'alert', 'data-profile-error': '' }, t.failed + ((shell.errorCode !== undefined ? t.reason(shell.errorCode, shell.errorParams ?? {}) : undefined) ?? shell.error)) : null,
         note,
       ],
     })

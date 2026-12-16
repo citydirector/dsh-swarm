@@ -34,6 +34,7 @@ import { HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
 import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
+import { tr } from './i18n.ts'
 import { createWorktree, mergeSerial } from './isolation.ts'
 import type { WorktreeEntry } from './isolation.ts'
 import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
@@ -615,7 +616,7 @@ export class Swarm {
     const records = this.ledger.records.filter(r => r.root === root)
     const recent = this.config.panel?.recent ?? 10
     const warnings: WarningRow[] = records.filter(r => r.outcome === 'native-warned' || r.outcome === 'native-denied').slice(-5)
-      .map(r => ({ at: r.at, outcome: r.outcome as WarningRow['outcome'], text: (r.notes[0] ?? '').replace(/^dsh-swarm：/, '').slice(0, 300) }))
+      .map(r => ({ at: r.at, outcome: r.outcome as WarningRow['outcome'], text: (r.notes[0] ?? '').replace(/^dsh-swarm[：:] ?/, '').slice(0, 300) }))
     const ledger: LedgerRow[] = records.slice(-recent).map(r => compact({
       at: r.at, outcome: r.outcome, taskType: r.taskType, difficulty: r.difficulty, requestedTier: r.requestedTier, depth: r.depth,
       tier: r.tier, profile: r.profile, effort: r.effort, child: r.child, note: r.notes[0]?.slice(0, 100),
@@ -1078,9 +1079,9 @@ export class Swarm {
         if (decision.kind === 'start') {
           void this.act(decision, { ...started.args, name: started.args.name ?? started.name.split('/').pop() }, started.parent, started.root, new AbortController().signal, started.attempt + 1, started.tried)
             .then((r) => {
-              if (r.kind === 'activation') this.notify(started.parent, `[dsh-swarm] 子代理 ${started.name} 在 ${failed.id} 上因供应商不可用或额度问题失败，已自动改派到 ${r.profile}（${r.tier}），新名字 ${r.name}。不要重复派发，等它的结果。`, false)
+              if (r.kind === 'activation') this.notify(started.parent, tr(this.config.language)(`[dsh-swarm] 子代理 ${started.name} 在 ${failed.id} 上因供应商不可用或额度问题失败，已自动改派到 ${r.profile}（${r.tier}），新名字 ${r.name}。不要重复派发，等它的结果。`, `[dsh-swarm] Subagent ${started.name} failed on ${failed.id} because the provider was unavailable or out of quota, and was reassigned to ${r.profile} (${r.tier}) as ${r.name}. Do not dispatch it again; wait for its result.`), false)
             })
-            .catch((error: unknown) => this.notify(started.parent, `[dsh-swarm] 子代理 ${started.name} 失败后自动改派也失败：${String(error)}`, true))
+            .catch((error: unknown) => this.notify(started.parent, tr(this.config.language)(`[dsh-swarm] 子代理 ${started.name} 失败后自动改派也失败：${String(error)}`, `[dsh-swarm] Subagent ${started.name} failed, and the automatic reassignment failed too: ${String(error)}`), true))
         }
       }
     }
@@ -1209,7 +1210,7 @@ export class Swarm {
         this.pending.splice(this.pending.indexOf(item), 1)
         this.patchRun(root, item.ticket, { state: 'dropped', endedAt: now, stopReason: 'queue-timeout' })
         this.record(item.parent, root, item.args, { outcome: 'queue-dropped', requestedTier: '-', notes: ['排队超时'] })
-        this.notify(item.parent, `[dsh-swarm] 排队的任务「${item.args.description}」（${item.ticket}）等待超时，已取消。需要的话重新派发或自己做。`, true)
+        this.notify(item.parent, tr(this.config.language)(`[dsh-swarm] 排队的任务「${item.args.description}」（${item.ticket}）等待超时，已取消。需要的话重新派发或自己做。`, `[dsh-swarm] The queued task "${item.args.description}" (${item.ticket}) timed out while waiting and was cancelled. Dispatch it again or do it yourself if still needed.`), true)
         continue
       }
       const waited = now - item.enqueuedAt
@@ -1245,7 +1246,8 @@ export class Swarm {
   guardNative(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined {
     if (this.config.nativeSubagent === 'allow' || !agent || !this.config.nativeToolNames.includes(name)) return undefined
     const t = this.config.toolName
-    if (this.config.nativeSubagent === 'takeover') return `dsh-swarm：子代理已由 dsh-swarm 接管（nativeSubagent=takeover），原生 ${name} 调用一律拒绝。请改用 \`${t}\`：填 task_type、difficulty、reason，由插件选模型和思考强度。`
+    const L = tr(this.config.language)
+    if (this.config.nativeSubagent === 'takeover') return L(`dsh-swarm：子代理已由 dsh-swarm 接管（nativeSubagent=takeover），原生 ${name} 调用一律拒绝。请改用 \`${t}\`：填 task_type、difficulty、reason，由插件选模型和思考强度。`, `dsh-swarm: subagents are taken over by dsh-swarm (nativeSubagent=takeover); every native ${name} call is denied. Use \`${t}\` instead: pass task_type, difficulty and reason, and the plugin picks the model and reasoning effort.`)
     const args = (typeof rawArgs === 'string' ? (() => { try { return JSON.parse(rawArgs) } catch { return {} } })() : rawArgs ?? {}) as { provider?: string; model?: string; reasoning_effort?: string }
     const root = this.rootId(agent)
     const ep = this.effort
@@ -1257,14 +1259,14 @@ export class Swarm {
     if (args.provider && args.model) {
       if (this.profiles.length > 0) {
         profile = this.profileByRoute({ provider: args.provider, model: args.model })
-        if (!profile) return `dsh-swarm：路由 ${args.provider}/${args.model} 不在模型档案里。请改用 \`${t}\`（填 task_type、difficulty、reason，由插件选模型），或把这个模型加进档案。`
-        if (profile.tier === 'strong') return `dsh-swarm：${profile.id} 属于 strong 档（≈Pro），需要写理由。请改用 \`${t}\` 并在 reason 里说明为什么便宜档做不好。`
+        if (!profile) return L(`dsh-swarm：路由 ${args.provider}/${args.model} 不在模型档案里。请改用 \`${t}\`（填 task_type、difficulty、reason，由插件选模型），或把这个模型加进档案。`, `dsh-swarm: route ${args.provider}/${args.model} is not in the model profiles. Use \`${t}\` (pass task_type, difficulty and reason, and the plugin picks the model), or add this model to the profiles.`)
+        if (profile.tier === 'strong') return L(`dsh-swarm：${profile.id} 属于 strong 档（≈Pro），需要写理由。请改用 \`${t}\` 并在 reason 里说明为什么便宜档做不好。`, `dsh-swarm: ${profile.id} is in the strong tier (≈Pro) and needs a stated reason. Use \`${t}\` and explain in reason why a cheaper tier will not do.`)
       }
       // rc.1: an explicit route without reasoning_effort clears the parent's effort; the model default applies.
       effort = args.reasoning_effort ?? profile?.defaultEffort
       if (args.reasoning_effort && ceiling) {
         const r = canonicalRank(args.reasoning_effort); const cr = canonicalRank(ceiling.id)
-        if (r !== undefined && cr !== undefined && r > cr) return `dsh-swarm：思考强度 ${args.reasoning_effort} 超过上限 ${ceiling.id}（${ceiling.why}）。降低 reasoning_effort，或改用 \`${t}\`（会自动限到上限）。`
+        if (r !== undefined && cr !== undefined && r > cr) return L(`dsh-swarm：思考强度 ${args.reasoning_effort} 超过上限 ${ceiling.id}（${ceiling.why}）。降低 reasoning_effort，或改用 \`${t}\`（会自动限到上限）。`, `dsh-swarm: reasoning effort ${args.reasoning_effort} exceeds the ceiling ${ceiling.id} (${ceiling.why}). Lower reasoning_effort, or use \`${t}\` (it caps to the ceiling automatically).`)
       }
     } else {
       const settingsDefault = (() => { try { return (this.ctx.get('subagentModelSelection') as { defaultRoute(): Route | undefined } | undefined)?.defaultRoute() } catch { return undefined } })()
@@ -1273,18 +1275,18 @@ export class Swarm {
       profile = route && this.profileByRoute(route)
       effort = settingsDefault ? profile?.defaultEffort : (currentRoute(agent)?.reasoningEffort ?? profile?.defaultEffort)
       inherited = !settingsDefault
-      if (this.profiles.length > 0 && this.config.denyInheritedStrong && profile?.tier === 'strong') return `dsh-swarm：不指定模型时，子代理会继承你当前的模型 ${profile.id}（strong 档，≈Pro）。请改用 \`${t}\` 按任务类型选档；确实需要 strong 时在 reason 里写明理由。`
+      if (this.profiles.length > 0 && this.config.denyInheritedStrong && profile?.tier === 'strong') return L(`dsh-swarm：不指定模型时，子代理会继承你当前的模型 ${profile.id}（strong 档，≈Pro）。请改用 \`${t}\` 按任务类型选档；确实需要 strong 时在 reason 里写明理由。`, `dsh-swarm: without a model, the subagent inherits your current model ${profile.id} (strong tier, ≈Pro). Use \`${t}\` to pick a tier by task type; if you really need strong, state the reason in reason.`)
     }
     const high = this.isHigh(effort, profile)
     if (high && inherited && !args.reasoning_effort) {
-      if (ep.nativeInheritedHigh === 'deny') return `dsh-swarm：不指定强度时，子代理会继承你当前的思考强度 ${effort}（≥${ep.highThreshold}）。请改用 \`${t}\`（按任务类型给默认强度），或在 subagent 里写明 provider/model/reasoning_effort。`
-      if (ep.nativeInheritedHigh === 'deny-when-full' && highCapFull) return `dsh-swarm：高强度子代理已满（上限 ${ep.highConcurrency}），而这次会继承你的强度 ${effort}。请改用 \`${t}\`（会自动降强度）。`
+      if (ep.nativeInheritedHigh === 'deny') return L(`dsh-swarm：不指定强度时，子代理会继承你当前的思考强度 ${effort}（≥${ep.highThreshold}）。请改用 \`${t}\`（按任务类型给默认强度），或在 subagent 里写明 provider/model/reasoning_effort。`, `dsh-swarm: without an effort, the subagent inherits your current reasoning effort ${effort} (≥${ep.highThreshold}). Use \`${t}\` (it sets a default effort by task type), or state provider/model/reasoning_effort in the subagent call.`)
+      if (ep.nativeInheritedHigh === 'deny-when-full' && highCapFull) return L(`dsh-swarm：高强度子代理已满（上限 ${ep.highConcurrency}），而这次会继承你的强度 ${effort}。请改用 \`${t}\`（会自动降强度）。`, `dsh-swarm: high-effort subagents are full (limit ${ep.highConcurrency}) and this call would inherit your effort ${effort}. Use \`${t}\` (it lowers the effort automatically).`)
     } else if (high && args.reasoning_effort && highCapFull) {
-      return `dsh-swarm：高强度子代理已满（≥${ep.highThreshold}，上限 ${ep.highConcurrency}）。降低 reasoning_effort，或改用 \`${t}\`（会自动降强度）。`
+      return L(`dsh-swarm：高强度子代理已满（≥${ep.highThreshold}，上限 ${ep.highConcurrency}）。降低 reasoning_effort，或改用 \`${t}\`（会自动降强度）。`, `dsh-swarm: high-effort subagents are full (≥${ep.highThreshold}, limit ${ep.highConcurrency}). Lower reasoning_effort, or use \`${t}\` (it lowers the effort automatically).`)
     }
     if (profile) {
       const cap = this.config.tiers[profile.tier].maxConcurrent
-      if (this.tracker.tierLoad(root, profile.tier) >= cap) return `dsh-swarm：${profile.tier} 档已满（上限 ${cap}）。等已有子代理完成，或改用 \`${t}\`（会自动降档或排队）。`
+      if (this.tracker.tierLoad(root, profile.tier) >= cap) return L(`dsh-swarm：${profile.tier} 档已满（上限 ${cap}）。等已有子代理完成，或改用 \`${t}\`（会自动降档或排队）。`, `dsh-swarm: the ${profile.tier} tier is full (limit ${cap}). Wait for running subagents to finish, or use \`${t}\` (it downgrades or queues automatically).`)
     }
     return undefined
   }

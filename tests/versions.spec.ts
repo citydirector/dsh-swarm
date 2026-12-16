@@ -546,7 +546,7 @@ describe('config, settings and wiring', () => {
     expect(formatStatus(SAMPLE, { now: 1_000_000 })).not.toContain('上游版本提醒')
     const view = panelView(status, 1_000_000, 'zh')
     expect(view.warnings).toHaveLength(1)
-    expect(view.warnings[0]).toContain('native-warned')
+    expect(view.warnings[0]).toContain('原生提醒')
     expect(view.versions).toEqual([text])
     expect(panelView(SAMPLE, 1_000_000, 'zh').versions).toEqual([])
     // Version notices alone make the panel non-empty.

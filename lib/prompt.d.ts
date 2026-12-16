@@ -20,7 +20,7 @@ export interface PolicyInput {
     /** escalation.relay: children batch escalation requests into their report; the lead handles them. */
     escalation?: boolean;
 }
-export declare function profileLine(profile: Profile, effort?: EffortPolicy): string;
+export declare function profileLine(profile: Profile, effort?: EffortPolicy, language?: 'zh' | 'en'): string;
 /** Effort guidance for the root policy (zh). */
 export declare function effortSection(input: PolicyInput): string[];
 export declare function rootPolicy(input: PolicyInput): string;

@@ -36,7 +36,7 @@ export declare const name = "dsh-swarm";
 export declare const inject: string[];
 /** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
 export declare function delegateDefinition(swarm: Swarm): ToolDefinition;
-export declare function renderDelegate(value: unknown): string;
+export declare function renderDelegate(value: unknown, language?: 'zh' | 'en'): string;
 export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
 export declare function escalateDefinition(swarm: Swarm): ToolDefinition;
 export declare function apply(ctx: Context, input: Config, options?: {

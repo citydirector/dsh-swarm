@@ -145,7 +145,7 @@ describe('client view model', () => {
     expect(v.empty).toBe(false)
     expect(v.tiers.find(t => t.tier === 'strong')).toMatchObject({ full: true, text: '2/2 · 排队 1' })
     expect(v.live).toBe(true)
-    expect(v.ledger[0]).toContain('queued')
+    expect(v.ledger[0]).toContain('排队中')
     expect(v.runs.map(r => r.tone)).toEqual(['active', 'warn', 'queued', 'done'])
     expect(panelView(null, 0, 'zh').empty).toBe(true)
   })

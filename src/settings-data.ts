@@ -15,7 +15,7 @@ import type { PriceSchedule, PriceWindow } from './pricing.ts'
 import { priceOf } from './pricing.ts'
 import { withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
-import { BOARD_SOURCES, PRICE_KEYS, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
+import { BOARD_SOURCES, PRICE_KEYS, ProfileOpError, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, logView } from './plugin-log.ts'
 import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 
@@ -245,7 +245,8 @@ export interface ConfigEditorLike {
   readonly documentPath?: string
 }
 
-export type SaveResult = { ok: true } | { ok: false; error: string }
+/** A refusal carries a code and parameters so the page can word it in its own language; `error` is the Chinese fallback. */
+export type SaveResult = { ok: true } | { ok: false; error: string; code?: string; params?: Record<string, string | number> }
 
 /**
  * One save: every edit is applied to the row's raw config inside a single `configEditor.edit`, so the patch
@@ -254,14 +255,15 @@ export type SaveResult = { ok: true } | { ok: false; error: string }
  */
 export async function saveProfileOps(editor: ConfigEditorLike | undefined, entry: unknown, ops: unknown): Promise<SaveResult> {
   if (!editor || typeof editor.edit !== 'function' || entry === undefined || entry === null) {
-    return { ok: false, error: '这个 profile 不能保存配置：宿主没有提供 configEditor，或 dsh-swarm 不是 profile 里的条目。' }
+    return { ok: false, error: '这个 profile 不能保存配置：宿主没有提供 configEditor，或 dsh-swarm 不是 profile 里的条目。', code: 'no-editor', params: {} }
   }
-  if (!Array.isArray(ops) || ops.length === 0) return { ok: false, error: '没有可保存的修改。' }
-  if (ops.length > MAX_OPS) return { ok: false, error: `一次保存最多 ${MAX_OPS} 项修改。` }
+  if (!Array.isArray(ops) || ops.length === 0) return { ok: false, error: '没有可保存的修改。', code: 'no-ops', params: {} }
+  if (ops.length > MAX_OPS) return { ok: false, error: `一次保存最多 ${MAX_OPS} 项修改。`, code: 'too-many-ops', params: { max: MAX_OPS } }
   try {
     await editor.edit(entry, current => applyProfileOps(current, ops as ProfileOp[]))
     return { ok: true }
   } catch (error) {
-    return { ok: false, error: String((error as Error | undefined)?.message ?? error) }
+    const message = String((error as Error | undefined)?.message ?? error)
+    return error instanceof ProfileOpError ? { ok: false, error: message, code: error.code, params: error.params } : { ok: false, error: message }
   }
 }

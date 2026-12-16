@@ -164,6 +164,10 @@ export interface Config {
         keepEnded: number;
         debounceMs: number;
     };
+    /** Child agent naming. */
+    naming: {
+        suffix: boolean;
+    };
     catalogAutofill: boolean;
     leaderboards: {
         epoch: EpochConfig;
