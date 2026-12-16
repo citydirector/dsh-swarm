@@ -4754,6 +4754,8 @@ window.__ModuleLoader__.load({
         intro: { fontSize: F.small, color: C.secondary, margin: "0 0 8px", lineHeight: 1.6 },
         note: { fontSize: F.small, color: C.secondary, margin: ".35em 0 .5em", lineHeight: 1.6 },
         toc: { fontSize: F.small, color: C.secondary, margin: "0 0 .4em", lineHeight: 1.6 },
+        /** The intro and the contents line, set apart from the first block's rule. */
+        top: { marginBottom: "1.2em" },
         count: { fontSize: F.tiny, color: C.secondary, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: "nowrap" },
         pending: { fontSize: F.tiny, color: C.warn, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: "nowrap" },
         summary: { cursor: "pointer" },
@@ -4791,6 +4793,20 @@ window.__ModuleLoader__.load({
         `.${SAVE_CLASS}:disabled{opacity:.4;cursor:default}`,
         `.${SAVE_CLASS}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`
       ].join("");
+      function reserveGutter(el) {
+        const computed = globalThis.getComputedStyle;
+        if (!el || !computed) return void 0;
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (!/^(auto|scroll)$/.test(computed(p).overflowY)) continue;
+          const host = p;
+          const before = host.style.scrollbarGutter ?? "";
+          host.style.scrollbarGutter = "stable";
+          return () => {
+            host.style.scrollbarGutter = before;
+          };
+        }
+        return void 0;
+      }
       function optionLabel(f, option, l) {
         const name = OPTION_LABELS[f.path.join(".")]?.[option]?.[l === "zh" ? 0 : 1];
         return name ? l === "zh" ? `${name}（${option}）` : `${name} (${option})` : option;
@@ -4821,7 +4837,7 @@ window.__ModuleLoader__.load({
           const shared = { ...props, style, "data-heading": level };
           return s.tag === "div" ? h("div", { ...shared, role: "heading", "aria-level": s.ariaLevel }, children) : h(s.tag, shared, children);
         };
-        const fold1 = { borderTop: RULE.l1, margin: "1.8em 0 0", padding: ".7em 0 .3em" };
+        const fold1 = { borderTop: RULE.l1, margin: 0, padding: ".7em 0" };
         const fold2 = { borderTop: RULE.l2, margin: ".8em 0 0", padding: ".55em 0 .3em" };
         const fold = (o) => h(
           "details",
@@ -4978,6 +4994,8 @@ window.__ModuleLoader__.load({
           const hasLog = Boolean(profiles?.snapshot()?.log);
           React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION);
           const ns = React.useId();
+          const root = React.useRef(null);
+          React.useEffect(() => reserveGutter(root.current), []);
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
           const disabled = !shell.writable || shell.saving;
@@ -4985,8 +5003,12 @@ window.__ModuleLoader__.load({
           const changed = groups.reduce((n, x) => n + x.changed, 0);
           const head = [
             h("style", { key: "tree-css" }, TREE_CSS),
-            h("p", { key: "intro", style: S.intro }, t.intro),
-            profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [" · ", jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null
+            h(
+              "div",
+              { key: "head", style: S.top },
+              h("p", { key: "intro", style: S.intro }, t.intro),
+              profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [" · ", jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null
+            )
           ];
           const switches = kit.fold({
             key: "switches",
@@ -5001,7 +5023,7 @@ window.__ModuleLoader__.load({
           });
           return h(
             "div",
-            { "data-swarm-settings": "" },
+            { "data-swarm-settings": "", ref: root },
             ...head,
             switches,
             ...profiles ? [sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l)] : []

@@ -975,6 +975,8 @@ describe('settings page with profiles', () => {
       createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
       useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
       useId: () => ':r0:',
+      useRef: <T,>(current: T) => ({ current }),
+      useEffect: () => {},
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
     const { form: profiles } = await formOf()
@@ -1182,6 +1184,8 @@ describe('settings page with profiles', () => {
       createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
       useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
       useId: () => ':r0:',
+      useRef: <T,>(current: T) => ({ current }),
+      useEffect: () => {},
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
     const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []

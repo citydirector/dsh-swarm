@@ -34,6 +34,8 @@ export interface SettingsReact {
   createElement(type: unknown, props?: Record<string, unknown> | null, ...children: Child[]): unknown
   useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, get: () => T, server?: () => T): T
   useId(): string
+  useRef<T>(initial: T): { current: T }
+  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
 }
 /** The controls the page uses from the Host's UI primitives. Text inputs are drawn here so their type follows the content font size. */
 export interface Primitives {
@@ -143,6 +145,8 @@ const S = {
   intro: { fontSize: F.small, color: C.secondary, margin: '0 0 8px', lineHeight: 1.6 },
   note: { fontSize: F.small, color: C.secondary, margin: '.35em 0 .5em', lineHeight: 1.6 },
   toc: { fontSize: F.small, color: C.secondary, margin: '0 0 .4em', lineHeight: 1.6 },
+  /** The intro and the contents line, set apart from the first block's rule. */
+  top: { marginBottom: '1.2em' },
   count: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: 'nowrap' },
   pending: { fontSize: F.tiny, color: C.warn, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: 'nowrap' },
   summary: { cursor: 'pointer' },
@@ -187,6 +191,27 @@ const TREE_CSS = [
   `.${SAVE_CLASS}:disabled{opacity:.4;cursor:default}`,
   `.${SAVE_CLASS}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`,
 ].join('')
+
+/** The part of a DOM element `reserveGutter` reads and writes. */
+export interface GutterHost { parentElement: GutterHost | null; style: { scrollbarGutter?: string } }
+
+/**
+ * Keep the scrollbar's room in the nearest scrolling ancestor (the Settings dialog or the plugin page), so
+ * the page keeps one width whether or not an unfolded block makes it scroll. Returns the undo, which puts
+ * the ancestor's own value back when the page goes away.
+ */
+export function reserveGutter(el: GutterHost | null): (() => void) | undefined {
+  const computed = (globalThis as { getComputedStyle?(e: unknown): { overflowY: string } }).getComputedStyle
+  if (!el || !computed) return undefined
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (!/^(auto|scroll)$/.test(computed(p).overflowY)) continue
+    const host = p
+    const before = host.style.scrollbarGutter ?? ''
+    host.style.scrollbarGutter = 'stable'
+    return () => { host.style.scrollbarGutter = before }
+  }
+  return undefined
+}
 
 /** The visible name of a choice: its label with the stored value beside it, so the profile patch stays recognisable. */
 export function optionLabel(f: SettingField, option: string, l: Lang): string {
@@ -233,7 +258,9 @@ export function createKit(h: H): Kit {
     const shared = { ...props, style, 'data-heading': level }
     return s.tag === 'div' ? h('div', { ...shared, role: 'heading', 'aria-level': s.ariaLevel }, children) : h(s.tag, shared, children)
   }
-  const fold1 = { borderTop: RULE.l1, margin: '1.8em 0 0', padding: '.7em 0 .3em' }
+  // Level-1 blocks follow one another with no gap: the rule above a title and the next rule below it
+  // are the same distance away when the block is folded.
+  const fold1 = { borderTop: RULE.l1, margin: 0, padding: '.7em 0' }
   const fold2 = { borderTop: RULE.l2, margin: '.8em 0 0', padding: '.55em 0 .3em' }
   const fold = (o: FoldOptions): unknown => h('details', { key: o.key, 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
     h('summary', { key: 'summary', style: S.summary }, heading(o.level, o.title, {}, true),
@@ -366,6 +393,8 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const hasLog = Boolean(profiles?.snapshot()?.log)
     React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION)
     const ns = React.useId()
+    const root = React.useRef<GutterHost | null>(null)
+    React.useEffect(() => reserveGutter(root.current), [])
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
@@ -373,8 +402,9 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const changed = groups.reduce((n, x) => n + x.changed, 0)
     const head = [
       h('style', { key: 'tree-css' }, TREE_CSS),
-      h('p', { key: 'intro', style: S.intro }, t.intro),
-      profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [' · ', jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
+      h('div', { key: 'head', style: S.top },
+        h('p', { key: 'intro', style: S.intro }, t.intro),
+        profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [' · ', jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null),
     ]
     // The Host form draws its save after its children and nowhere else, so the form goes inside the fold:
     // the save then sits at the bottom of the block it saves and folds away with it.
@@ -385,7 +415,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     })
     // The profile sections sit beside the Host form, not inside it: they have their own save, and a key
     // press in one of their inputs must not submit the switches.
-    return h('div', { 'data-swarm-settings': '' }, ...head, switches,
+    return h('div', { 'data-swarm-settings': '', ref: root }, ...head, switches,
       ...profiles ? [sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l)] : [])
   }
 

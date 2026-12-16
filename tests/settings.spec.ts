@@ -18,7 +18,7 @@ import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { HEADING_LEVELS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
+import { HEADING_LEVELS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint, reserveGutter } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -521,4 +521,47 @@ describe('settings page layout', () => {
     // Five sizes: the two larger heading levels, body (also level 3), secondary (level 4) and tiny (level 5).
     expect(new Set(sizes).size).toBeGreaterThanOrEqual(5)
   })
+
+  it('spaces a folded first-level title evenly between its rule and the next one', () => {
+    const html = page()
+    const level1 = html.match(/<details[^>]*data-fold="1"[^>]*>/g) ?? []
+    expect(level1.length).toBeGreaterThan(0)
+    for (const tag of level1) expect(tag).toMatch(/style="[^"]*margin:0;padding:.7em 0"/)
+  })
+})
+
+describe('page width and spacing', () => {
+  type Node = { parentElement: Node | null; style: { scrollbarGutter?: string }; overflowY: string }
+  const chain = (...overflow: string[]): Node[] => {
+    const nodes: Node[] = []
+    for (const o of overflow) nodes.push({ parentElement: nodes.at(-1) ?? null, style: {}, overflowY: o })
+    return nodes
+  }
+  function withComputed<T>(run: () => T): T {
+    const g = globalThis as { getComputedStyle?: unknown }
+    const saved = g.getComputedStyle
+    g.getComputedStyle = (e: Node) => ({ overflowY: e.overflowY })
+    try { return run() } finally { g.getComputedStyle = saved }
+  }
+
+  it('keeps the scrollbar room in the nearest scrolling ancestor only, and gives back its own value', () => {
+    // outer scrolls too, but the nearest one wins.
+    const [outer, scroller, wrapper, page] = chain('auto', 'scroll', 'visible', 'visible')
+    scroller!.style.scrollbarGutter = 'auto'
+    const undo = withComputed(() => reserveGutter(page!))
+    expect([scroller!.style.scrollbarGutter, outer!.style.scrollbarGutter, wrapper!.style.scrollbarGutter]).toEqual(['stable', undefined, undefined])
+    undo!()
+    expect(scroller!.style.scrollbarGutter).toBe('auto')
+  })
+
+  it('does nothing without a scrolling ancestor, an element or a style reader', () => {
+    const [top, page] = chain('visible', 'hidden')
+    expect(withComputed(() => reserveGutter(page!))).toBeUndefined()
+    expect(top!.style.scrollbarGutter).toBeUndefined()
+    expect(withComputed(() => reserveGutter(null))).toBeUndefined()
+    const [scroller, inner] = chain('auto', 'visible')
+    expect(reserveGutter(inner!)).toBeUndefined()
+    expect(scroller!.style.scrollbarGutter).toBeUndefined()
+  })
+
 })
