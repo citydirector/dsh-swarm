@@ -154,8 +154,8 @@ describe('settings page', () => {
     expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
     expect(html).toContain('在线价格（LiteLLM 价格表）')
     // The switch's name is visible text, not only its aria-label, and its hint is linked.
-    expect(html).toMatch(/aria-label="在线价格（LiteLLM 价格表）"[^>]*aria-describedby="dsh-swarm-setting-prices-litellm-enabled-hint"[^>]*><\/button><span[^>]*>在线价格（LiteLLM 价格表）<\/span>/)
-    expect(html).toContain('id="dsh-swarm-setting-prices-litellm-enabled-hint"')
+    expect(html).toMatch(/aria-label="在线价格（LiteLLM 价格表）"[^>]*aria-describedby="[^"]*dsh-swarm-setting-prices-litellm-enabled-hint"[^>]*><\/button><span[^>]*>在线价格（LiteLLM 价格表）<\/span>/)
+    expect(html).toMatch(/id="[^"]*dsh-swarm-setting-prices-litellm-enabled-hint"/)
     expect(html).toContain('<option value="queue-then-downgrade"')
     expect(html).toMatch(/data-setting="prices\.litellm\.enabled"[\s\S]*?已改/)
     expect(summary).toContain('委派策略')
@@ -219,9 +219,9 @@ describe('settings page', () => {
     g.document = { documentElement: { lang: 'zh-CN' } }
     const render = () => renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form }))
     try {
-      const id = 'dsh-swarm-setting-tiers-cheap-maxConcurrent'
-      const tag = (html: string) => html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] ?? ''
+      const tag = (html: string) => html.match(/<input id="[^"]*dsh-swarm-setting-tiers-cheap-maxConcurrent"[^>]*>/)?.[0] ?? ''
       const first = tag(render())
+      const id = first.match(/id="([^"]+)"/)![1]!
       for (const a of ['type="text"', 'inputMode="numeric"', 'value="6"', `aria-describedby="${id}-hint"`]) expect(first).toContain(a)
       form.edit('tiers.cheap.maxConcurrent', 'x')
       const bad = render()

@@ -33,6 +33,7 @@ type Child = unknown
 export interface SettingsReact {
   createElement(type: unknown, props?: Record<string, unknown> | null, ...children: Child[]): unknown
   useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, get: () => T, server?: () => T): T
+  useId(): string
 }
 /** The controls the page uses from the Host's UI primitives. Text inputs are drawn here so their type follows the content font size. */
 export interface Primitives {
@@ -248,11 +249,16 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
   const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit })
   const byKey = new Map<string, SettingField>(SETTING_FIELDS.map((f): [string, SettingField] => [f.path.join('.'), f]))
 
-  /** A link that scrolls to a section of this page and unfolds it; a hash link would be taken by the Host's router. */
+  /**
+   * A link that scrolls to a section of this page and unfolds it; a hash link would be taken by the Host's router.
+   * The target is looked up inside the link's own page: the plugin page and the Settings dialog can both be
+   * open, and a document-wide lookup would reach the other copy.
+   */
   function jump(anchor: string, label: string): unknown {
-    const go = (): void => {
-      const doc = (globalThis as { document?: { getElementById?(id: string): { open?: boolean; scrollIntoView?(options?: unknown): void } | null } }).document
-      const target = doc?.getElementById?.(anchor)
+    type Section = { open?: boolean; scrollIntoView?(options?: unknown): void }
+    type Page = { querySelector?(selector: string): Section | null }
+    const go = (e: { currentTarget?: { closest?(selector: string): Page | null } }): void => {
+      const target = e.currentTarget?.closest?.('[data-swarm-settings]')?.querySelector?.(`[data-anchor="${anchor}"]`)
       if (!target) return
       target.open = true
       target.scrollIntoView?.({ block: 'start' })
@@ -270,13 +276,14 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       ]))
   }
 
-  function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean, cap: number | undefined): unknown {
+  /** `ns` is this page's own prefix, so two open copies of the page never share an element id. */
+  function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean, cap: number | undefined, ns: string): unknown {
     const t = SETTINGS_COPY[l]
     const key = f.path.join('.')
     const v = form.view(key)
     const label = f[l][0]
     const hint = valueHint(f, v.value, cap, l)
-    const id = 'dsh-swarm-setting-' + key.replace(/\./g, '-')
+    const id = `${ns}dsh-swarm-setting-${key.replace(/\./g, '-')}`
     const help = FIELD_HELP[key]?.[l]
     // Collapsed by default: the one-line hint stays the scan line, the structured details are on demand.
     const more = help && help.length > 0 ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
@@ -320,17 +327,17 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
   }
 
   /** A third-level block: its heading, paragraphs, facts and fields. */
-  function block(form: LeafForm, b: SettingBlock, l: Lang, disabled: boolean, cap: number | undefined): unknown {
+  function block(form: LeafForm, b: SettingBlock, l: Lang, disabled: boolean, cap: number | undefined, ns: string): unknown {
     const i = l === 'zh' ? 0 : 1
     return h('div', { key: b.id, style: S.block3, 'data-settings-block': b.id },
       kit.heading(3, i === 0 ? b.zh : b.en),
       ...(b.note ?? []).map((n, j) => h('p', { key: 'note-' + j, style: S.note }, n[i])),
       b.facts ? factsList(b.id, b.facts, l) : null,
-      ...b.keys.map(k => byKey.get(k)).filter((f): f is SettingField => f !== undefined).map(f => control(form, f, l, disabled, cap)))
+      ...b.keys.map(k => byKey.get(k)).filter((f): f is SettingField => f !== undefined).map(f => control(form, f, l, disabled, cap, ns)))
   }
 
   /** A second-level group: foldable, with its purpose, the fields no block holds, then its blocks. */
-  function group(form: LeafForm, g: SettingGroup, l: Lang, disabled: boolean, cap: number | undefined): { node: unknown; changed: number } {
+  function group(form: LeafForm, g: SettingGroup, l: Lang, disabled: boolean, cap: number | undefined, ns: string): { node: unknown; changed: number } {
     const t = SETTINGS_COPY[l]
     const blocks = GROUP_BLOCKS[g.id] ?? []
     const listed = new Set(blocks.flatMap(b => b.keys))
@@ -340,8 +347,8 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
       attrs: { 'data-settings-group': g.id },
       children: [
         ...(GROUP_NOTES[g.id] ?? []).map((n, i) => h('p', { key: 'note-' + i, style: S.note, 'data-group-note': g.id }, n[l === 'zh' ? 0 : 1])),
-        ...g.fields.filter(f => !listed.has(f.path.join('.'))).map(f => control(form, f, l, disabled, cap)),
-        ...blocks.map(b => block(form, b, l, disabled, cap)),
+        ...g.fields.filter(f => !listed.has(f.path.join('.'))).map(f => control(form, f, l, disabled, cap, ns)),
+        ...blocks.map(b => block(form, b, l, disabled, cap, ns)),
       ],
     })
     return { node, changed }
@@ -358,10 +365,11 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const profiles = props.getProfiles?.()
     const hasLog = Boolean(profiles?.snapshot()?.log)
     React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION)
+    const ns = React.useId()
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
-    const groups = SETTING_GROUPS.map(g => group(form, g, l, disabled, cap))
+    const groups = SETTING_GROUPS.map(g => group(form, g, l, disabled, cap, ns))
     const changed = groups.reduce((n, x) => n + x.changed, 0)
     const head = [
       h('style', { key: 'tree-css' }, TREE_CSS),
@@ -372,7 +380,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     // the save then sits at the bottom of the block it saves and folds away with it.
     const switches = kit.fold({
       key: 'switches', level: 1, title: t.switches, count: changed > 0 ? t.changed(changed) : undefined, pending: shell.dirty ? t.unsaved : undefined,
-      attrs: { id: SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' },
+      attrs: { 'data-anchor': SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' },
       children: [h(P.SettingsForm, { key: 'form', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...groups.map(x => x.node))],
     })
     // The profile sections sit beside the Host form, not inside it: they have their own save, and a key

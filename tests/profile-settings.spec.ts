@@ -902,6 +902,24 @@ describe('settings page with profiles', () => {
     expect(summary(render(leafForm(), profiles), 'data-swarm-section="profiles"')).toContain('未保存')
   })
 
+  it('two copies of the page open at once share no element id, so each label reaches its own field', async () => {
+    const { form: profiles } = await formOf()
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang: 'zh-CN' } }
+    let html = ''
+    const page = () => h(SwarmSettingsPage as never, { getSwarmSettings: () => leafForm(), getProfiles: () => profiles })
+    try { html = renderToStaticMarkup(h('div', null, page(), page())) } finally { g.document = saved }
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]!)
+    expect(ids.length).toBeGreaterThan(2 * SETTING_FIELDS.length)
+    expect(ids.length - new Set(ids).size).toBe(0)
+    // Every label and description points at an id of its own page.
+    const refs = [...html.matchAll(/\s(?:for|aria-describedby)="([^"]+)"/g)].map(m => m[1]!)
+    expect(refs.length).toBeGreaterThan(0)
+    expect(refs.filter(r => !ids.includes(r))).toEqual([])
+    expect(html.match(/data-anchor="dsh-swarm-switches"/g)).toHaveLength(2)
+  })
+
   it('the legend explains every source tag a card can show, in both languages, and says whether it can be edited', async () => {
     const { form: profiles } = await formOf()
     const ids = Object.keys(SOURCE_LABELS)
@@ -956,24 +974,33 @@ describe('settings page with profiles', () => {
     const fake = {
       createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
       useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
+      useId: () => ':r0:',
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
     const { form: profiles } = await formOf()
     const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []
+    // The link looks its target up inside its own page, not in the whole document.
+    const event = { currentTarget: { closest: (selector: string) => selector !== '[data-swarm-settings]' ? null : { querySelector: (s: string) => {
+      const id = /^\[data-anchor="([^"]+)"\]$/.exec(s)?.[1]
+      if (!id) return null
+      const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }
+      return el
+    } } } }
     const g = globalThis as { document?: unknown }
     const saved = g.document
-    g.document = {
-      documentElement: { lang: 'zh-CN' },
-      getElementById: (id: string) => { const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }; return el },
-    }
+    g.document = { documentElement: { lang: 'zh-CN' } }
     try {
       const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => profiles })
+      expect(tree.props['data-swarm-settings']).toBe('')
       const walk = (n: unknown): El[] => (n && typeof n === 'object' ? [n as El, ...(n as El).children.flatMap(walk)] : [])
       const toc = walk(tree).find(e => e.props['data-toc'] === '')!
       const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
       expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '文件位置'])
-      for (const b of links) (b.props.onClick as () => void)()
+      for (const b of links) (b.props.onClick as (e: unknown) => void)(event)
       expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, FILES_ANCHOR].map(id => ({ id, openWhenScrolled: true })))
+      // A link outside any page finds nothing and does nothing.
+      for (const b of links) (b.props.onClick as (e: unknown) => void)({ currentTarget: { closest: () => null } })
+      expect(hits).toHaveLength(3)
     } finally { g.document = saved }
   })
 
@@ -1154,23 +1181,28 @@ describe('settings page with profiles', () => {
     const fake = {
       createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
       useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
+      useId: () => ':r0:',
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
-    const hits: string[] = []
+    const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []
+    // The link looks its target up inside its own page, not in the whole document.
+    const event = { currentTarget: { closest: (selector: string) => selector !== '[data-swarm-settings]' ? null : { querySelector: (s: string) => {
+      const id = /^\[data-anchor="([^"]+)"\]$/.exec(s)?.[1]
+      if (!id) return null
+      const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }
+      return el
+    } } } }
     const g = globalThis as { document?: unknown }
     const saved = g.document
-    g.document = {
-      documentElement: { lang: 'zh-CN' },
-      getElementById: (id: string) => ({ open: false, scrollIntoView: () => { hits.push(id) } }),
-    }
+    g.document = { documentElement: { lang: 'zh-CN' } }
     try {
       const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => form })
       const walk = (n: unknown): El[] => (n && typeof n === 'object' ? [n as El, ...(n as El).children.flatMap(walk)] : [])
       const toc = walk(tree).find(e => e.props['data-toc'] === '')!
       const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
       expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '插件日志', '文件位置'])
-      for (const b of links) (b.props.onClick as () => void)()
-      expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, LOG_ANCHOR, FILES_ANCHOR])
+      for (const b of links) (b.props.onClick as (e: unknown) => void)(event)
+      expect(hits.map(x => x.id)).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, LOG_ANCHOR, FILES_ANCHOR])
     } finally { g.document = saved }
   })
 })

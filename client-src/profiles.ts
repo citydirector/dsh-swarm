@@ -256,14 +256,13 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
   /** The control of one typed field: a select for the tier, a text input otherwise (switches are drawn by `fieldRow`). */
   function control(form: ProfileForm, id: string, key: string, label: string, v: ProfileFieldView, disabled: boolean, reactKey = 'control'): unknown {
     const kind = fieldKind(key)
-    const dom = `dsh-swarm-profile-${id}-${key}`.replace(/[^A-Za-z0-9_-]+/g, '-')
     if (kind === 'tier') {
-      return h('select', { key: reactKey, id: dom, 'aria-label': label, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: TextEvent) => form.edit(id, key, e.target.value) },
+      return h('select', { key: reactKey, 'aria-label': label, style: S.select, value: String(v.value ?? ''), disabled, onChange: (e: TextEvent) => form.edit(id, key, e.target.value) },
         ...TIERS.map(o => h('option', { key: o, value: o, style: S.option }, o)))
     }
     const numeric = kind === 'number' || kind === 'ratio' || kind === 'natural' || kind === 'score'
     return h('input', {
-      key: reactKey, id: dom, type: 'text', inputMode: numeric ? 'decimal' : 'text', 'aria-label': label, style: numeric ? S.input : S.wide, value: v.text, disabled,
+      key: reactKey, type: 'text', inputMode: numeric ? 'decimal' : 'text', 'aria-label': label, style: numeric ? S.input : S.wide, value: v.text, disabled,
       spellCheck: false, 'aria-invalid': v.invalid || undefined, onChange: (e: TextEvent) => form.edit(id, key, e.target.value),
     })
   }
@@ -334,9 +333,8 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
   function touEditor(form: ProfileForm, row: ProfileRow, _l: Lang, t: Copy): unknown {
     const id = row.id
     const d = form.touDraft(id)
-    const dom = (...parts: Array<string | number>): string => ['dsh-swarm-profile', id, 'tou', ...parts].join('-').replace(/[^A-Za-z0-9_-]+/g, '-')
     const text = (key: string, label: string, value: string, ok: boolean, onChange: (v: string) => void, style: unknown = S.input): unknown =>
-      h('input', { key, id: dom(key), type: 'text', 'aria-label': label, title: label, placeholder: label, style, value, spellCheck: false, 'aria-invalid': ok ? undefined : true, onChange: (e: TextEvent) => onChange(e.target.value) })
+      h('input', { key, type: 'text', 'aria-label': label, title: label, placeholder: label, style, value, spellCheck: false, 'aria-invalid': ok ? undefined : true, onChange: (e: TextEvent) => onChange(e.target.value) })
     const link = (key: string, label: string, onClick: () => void): unknown => h('button', { key, type: 'button', style: S.link, onClick }, label)
     const body = !d.on ? [h('div', { key: 'off', style: S.hint }, t.touOff)] : [
       h('div', { key: 'on', style: S.hint }, t.touOn),
@@ -485,7 +483,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const t = PROFILE_COPY[l]
     const shell = form.shell()
     const data = form.snapshot()
-    const attrs = { id: PROFILES_ANCHOR, 'data-swarm-section': 'profiles' }
+    const attrs = { 'data-anchor': PROFILES_ANCHOR, 'data-swarm-section': 'profiles' }
     const refresh = h('div', { key: 'refresh', style: S.actions }, h('button', { type: 'button', style: S.link, disabled: shell.saving, onClick: () => { void form.refresh() } }, t.refresh))
     const note = h('p', { key: 'routing', style: S.intro, 'data-profile-routing-note': '' }, t.routing)
     if (shell.status !== 'ready' || !data) {
@@ -545,7 +543,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     }
     return kit.fold({
       key: 'log', level: 1, title: lt.title, count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : undefined,
-      attrs: { id: LOG_ANCHOR, 'data-swarm-section': 'log' },
+      attrs: { 'data-anchor': LOG_ANCHOR, 'data-swarm-section': 'log' },
       children: [
     h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
         h('div', { key: 'bar', style: S.actions, 'data-log-bar': '' },
@@ -586,7 +584,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       { id: 'other', title: t.otherFiles, items: indexed.filter(x => !known.has(x.row.id)) },
     ].filter(g => g.items.length > 0)
     return kit.fold({
-      key: 'files', level: 1, title: t.files, attrs: { id: FILES_ANCHOR, 'data-swarm-section': 'files' },
+      key: 'files', level: 1, title: t.files, attrs: { 'data-anchor': FILES_ANCHOR, 'data-swarm-section': 'files' },
       children: [
         h('p', { key: 'intro', style: S.intro }, t.filesIntro),
         ...groups.map(g => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { 'data-file-group': g.id }, children: g.items.map(x => fileRow(form, x.row, x.i, l, t)) })),

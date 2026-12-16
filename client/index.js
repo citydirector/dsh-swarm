@@ -4262,18 +4262,16 @@ window.__ModuleLoader__.load({
         }
         function control(form, id, key, label, v, disabled, reactKey = "control") {
           const kind = fieldKind(key);
-          const dom = `dsh-swarm-profile-${id}-${key}`.replace(/[^A-Za-z0-9_-]+/g, "-");
           if (kind === "tier") {
             return h(
               "select",
-              { key: reactKey, id: dom, "aria-label": label, style: S2.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(id, key, e.target.value) },
+              { key: reactKey, "aria-label": label, style: S2.select, value: String(v.value ?? ""), disabled, onChange: (e) => form.edit(id, key, e.target.value) },
               ...TIERS.map((o) => h("option", { key: o, value: o, style: S2.option }, o))
             );
           }
           const numeric = kind === "number" || kind === "ratio" || kind === "natural" || kind === "score";
           return h("input", {
             key: reactKey,
-            id: dom,
             type: "text",
             inputMode: numeric ? "decimal" : "text",
             "aria-label": label,
@@ -4353,8 +4351,7 @@ window.__ModuleLoader__.load({
         function touEditor(form, row, _l, t) {
           const id = row.id;
           const d = form.touDraft(id);
-          const dom = (...parts) => ["dsh-swarm-profile", id, "tou", ...parts].join("-").replace(/[^A-Za-z0-9_-]+/g, "-");
-          const text = (key, label, value, ok, onChange, style = S2.input) => h("input", { key, id: dom(key), type: "text", "aria-label": label, title: label, placeholder: label, style, value, spellCheck: false, "aria-invalid": ok ? void 0 : true, onChange: (e) => onChange(e.target.value) });
+          const text = (key, label, value, ok, onChange, style = S2.input) => h("input", { key, type: "text", "aria-label": label, title: label, placeholder: label, style, value, spellCheck: false, "aria-invalid": ok ? void 0 : true, onChange: (e) => onChange(e.target.value) });
           const link = (key, label, onClick) => h("button", { key, type: "button", style: S2.link, onClick }, label);
           const body = !d.on ? [h("div", { key: "off", style: S2.hint }, t.touOff)] : [
             h("div", { key: "on", style: S2.hint }, t.touOn),
@@ -4531,7 +4528,7 @@ window.__ModuleLoader__.load({
           const t = PROFILE_COPY[l];
           const shell = form.shell();
           const data = form.snapshot();
-          const attrs = { id: PROFILES_ANCHOR, "data-swarm-section": "profiles" };
+          const attrs = { "data-anchor": PROFILES_ANCHOR, "data-swarm-section": "profiles" };
           const refresh = h("div", { key: "refresh", style: S2.actions }, h("button", { type: "button", style: S2.link, disabled: shell.saving, onClick: () => {
             void form.refresh();
           } }, t.refresh));
@@ -4617,7 +4614,7 @@ window.__ModuleLoader__.load({
             level: 1,
             title: lt.title,
             count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
-            attrs: { id: LOG_ANCHOR, "data-swarm-section": "log" },
+            attrs: { "data-anchor": LOG_ANCHOR, "data-swarm-section": "log" },
             children: [
               h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
               h(
@@ -4670,7 +4667,7 @@ window.__ModuleLoader__.load({
             key: "files",
             level: 1,
             title: t.files,
-            attrs: { id: FILES_ANCHOR, "data-swarm-section": "files" },
+            attrs: { "data-anchor": FILES_ANCHOR, "data-swarm-section": "files" },
             children: [
               h("p", { key: "intro", style: S2.intro }, t.filesIntro),
               ...groups.map((g) => kit.fold({ key: g.id, level: 2, title: g.title, attrs: { "data-file-group": g.id }, children: g.items.map((x) => fileRow(form, x.row, x.i, l, t)) }))
@@ -4846,9 +4843,8 @@ window.__ModuleLoader__.load({
         const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit });
         const byKey = new Map(SETTING_FIELDS.map((f) => [f.path.join("."), f]));
         function jump(anchor, label) {
-          const go = () => {
-            const doc = globalThis.document;
-            const target = doc?.getElementById?.(anchor);
+          const go = (e) => {
+            const target = e.currentTarget?.closest?.("[data-swarm-settings]")?.querySelector?.(`[data-anchor="${anchor}"]`);
             if (!target) return;
             target.open = true;
             target.scrollIntoView?.({ block: "start" });
@@ -4866,13 +4862,13 @@ window.__ModuleLoader__.load({
             ])
           );
         }
-        function control(form, f, l, disabled, cap) {
+        function control(form, f, l, disabled, cap, ns) {
           const t = SETTINGS_COPY[l];
           const key = f.path.join(".");
           const v = form.view(key);
           const label = f[l][0];
           const hint = valueHint(f, v.value, cap, l);
-          const id = "dsh-swarm-setting-" + key.replace(/\./g, "-");
+          const id = `${ns}dsh-swarm-setting-${key.replace(/\./g, "-")}`;
           const help = FIELD_HELP[key]?.[l];
           const more = help && help.length > 0 ? h(
             "details",
@@ -4941,7 +4937,7 @@ window.__ModuleLoader__.load({
             ...nodes.map((n, i) => typeof n === "string" ? h("li", { key: `${key}-${i}` }, n) : h("li", { key: `${key}-${i}` }, h("span", { "data-branch": "" }, n[0]), helpTree(n[1], `${key}-${i}`)))
           );
         }
-        function block(form, b, l, disabled, cap) {
+        function block(form, b, l, disabled, cap, ns) {
           const i = l === "zh" ? 0 : 1;
           return h(
             "div",
@@ -4949,10 +4945,10 @@ window.__ModuleLoader__.load({
             kit.heading(3, i === 0 ? b.zh : b.en),
             ...(b.note ?? []).map((n, j) => h("p", { key: "note-" + j, style: S.note }, n[i])),
             b.facts ? factsList(b.id, b.facts, l) : null,
-            ...b.keys.map((k) => byKey.get(k)).filter((f) => f !== void 0).map((f) => control(form, f, l, disabled, cap))
+            ...b.keys.map((k) => byKey.get(k)).filter((f) => f !== void 0).map((f) => control(form, f, l, disabled, cap, ns))
           );
         }
-        function group(form, g, l, disabled, cap) {
+        function group(form, g, l, disabled, cap, ns) {
           const t = SETTINGS_COPY[l];
           const blocks = GROUP_BLOCKS[g.id] ?? [];
           const listed = new Set(blocks.flatMap((b) => b.keys));
@@ -4965,8 +4961,8 @@ window.__ModuleLoader__.load({
             attrs: { "data-settings-group": g.id },
             children: [
               ...(GROUP_NOTES[g.id] ?? []).map((n, i) => h("p", { key: "note-" + i, style: S.note, "data-group-note": g.id }, n[l === "zh" ? 0 : 1])),
-              ...g.fields.filter((f) => !listed.has(f.path.join("."))).map((f) => control(form, f, l, disabled, cap)),
-              ...blocks.map((b) => block(form, b, l, disabled, cap))
+              ...g.fields.filter((f) => !listed.has(f.path.join("."))).map((f) => control(form, f, l, disabled, cap, ns)),
+              ...blocks.map((b) => block(form, b, l, disabled, cap, ns))
             ]
           });
           return { node, changed };
@@ -4981,10 +4977,11 @@ window.__ModuleLoader__.load({
           const profiles = props.getProfiles?.();
           const hasLog = Boolean(profiles?.snapshot()?.log);
           React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION);
+          const ns = React.useId();
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
           const disabled = !shell.writable || shell.saving;
-          const groups = SETTING_GROUPS.map((g) => group(form, g, l, disabled, cap));
+          const groups = SETTING_GROUPS.map((g) => group(form, g, l, disabled, cap, ns));
           const changed = groups.reduce((n, x) => n + x.changed, 0);
           const head = [
             h("style", { key: "tree-css" }, TREE_CSS),
@@ -4997,7 +4994,7 @@ window.__ModuleLoader__.load({
             title: t.switches,
             count: changed > 0 ? t.changed(changed) : void 0,
             pending: shell.dirty ? t.unsaved : void 0,
-            attrs: { id: SWITCHES_ANCHOR, "data-swarm-fold": "switches" },
+            attrs: { "data-anchor": SWITCHES_ANCHOR, "data-swarm-fold": "switches" },
             children: [h(P.SettingsForm, { key: "form", labels: t.form, state: shell, onSave: () => {
               void form.save();
             }, onDiscard: () => form.discard() }, ...groups.map((x) => x.node))]
