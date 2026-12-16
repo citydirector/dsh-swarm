@@ -130,6 +130,10 @@ export const MUTANTS = [
   // Startup: caches first, network after; the policy waits for the first load.
   { id: 'start-cache-first', file: 'src/swarm.ts', find: 'this.firstLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })', replace: "this.firstLoad = this.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: this.priceStartupRefresh() })", spec: 'tests/startup.spec.ts', rule: 'the first load reads caches only, so nothing waits on the network' },
   { id: 'policy-hold', file: 'src/swarm.ts', find: 'profiles: this.loaded ? this.profilesFor(this.rootId(agent)) : []', replace: 'profiles: this.profilesFor(this.rootId(agent))', spec: 'tests/startup.spec.ts', rule: 'the policy lists no profile before the first load' },
+  // /swarm-scores text.
+  { id: 'scores-block-gap', file: 'src/scores-text.ts', find: "lines.push(...profileBlock(p, input.folded?.find(f => f.id === p.id), input.origins[p.id] ?? {}), '')", replace: 'lines.push(...profileBlock(p, input.folded?.find(f => f.id === p.id), input.origins[p.id] ?? {}))', spec: 'tests/scores-text.spec.ts', rule: 'profile blocks are separated by a blank line' },
+  { id: 'scores-group-source', file: 'src/scores-text.ts', find: "const label = source.split('：')[0]!", replace: 'const label = k', spec: 'tests/scores-text.spec.ts', rule: 'strengths are grouped by source' },
+  { id: 'scores-attention', file: 'src/scores-text.ts', find: 'const attention = notes.filter(w => ATTENTION.test(w))', replace: 'const attention = notes.filter(() => false)', spec: 'tests/scores-text.spec.ts', rule: 'notes that need a look are listed apart' },
 ]
 
 function runSpec(spec) {

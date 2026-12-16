@@ -13,7 +13,7 @@ import type { PriceSchedule } from '../src/pricing.ts'
 import { matchProfiles } from '../src/leaderboard/calibrate.ts'
 import { normalizeProfiles, profilesFromRoutes } from '../src/profiles.ts'
 import { effortSection, profileLine } from '../src/prompt.ts'
-import { scoreLine } from '../src/index.ts'
+import { formatScores } from '../src/scores-text.ts'
 import { DEFAULT_TASK_TYPES, DEFAULT_TIERS, effectivePolicy } from '../src/config.ts'
 import type { FetchLike } from '../src/leaderboard/types.ts'
 import { Config } from '../src/config.ts'
@@ -250,11 +250,18 @@ describe('review follow-ups', () => {
     expect(changes[0]!.to.price).toEqual({ input: 0.5, output: 1 })
   })
 
-  it('scoreLine shows tier and cost sources, the price now and the next switch', () => {
+  it('/swarm-scores shows tier and cost sources, the price now and the next switch', () => {
     const ps = normalizeProfiles([{ id: 'ds', route: { provider: 'p', model: 'm' } }], policy).profiles
     applyOnlinePrices(ps, snapshot(), { ds: ['deepseek/deepseek-flash'] }, { segment: true })
     applyClock(ps, T(14, 2), policy.tierThresholds)
-    expect(scoreLine(ps[0]!)).toBe('ds: cheap(online), cost 0.5(online), 价格 0.3/1.2（高峰，online：deepseek/deepseek-flash（https://api-docs.deepseek.com/quick_start/pricing）），2026-12-14 04:00 UTC 起低谷 0.15/0.6, ctx ?')
+    const text = formatScores({ profiles: ps, origins: { ds: { price: { source: 'litellm', model: 'deepseek/deepseek-flash' } } }, warnings: [] })
+    expect(text.split('\n')).toEqual(expect.arrayContaining([
+      '### ds',
+      '- 档位与成本：cheap · 相对成本 0.5（LiteLLM 价格：deepseek/deepseek-flash）',
+      '- 价格：输入 0.3 / 输出 1.2 美元/百万 token，现为高峰（LiteLLM 价格：deepseek/deepseek-flash）',
+      '- 下次切换：2026-12-14 04:00 UTC 起低谷 输入 0.15 / 输出 0.6',
+      '- 上下文：未知',
+    ]))
   })
 
   it('the effort example leaves time-of-use profiles out, so the policy section does not move at a switch', () => {

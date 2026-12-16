@@ -22,6 +22,7 @@ import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
 import type { Appender } from './panel.ts'
 import type { SessionLike, SessionLog } from './usage.ts'
 import type { Profile } from './types.ts'
+import { formatScores } from './scores-text.ts'
 import { ESCALATE_TOOL, NOTICE_MAX_ITEMS } from './escalation.ts'
 import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE } from './profile-fields.ts'
 import { SETTINGS_WAIT_MS, saveProfileOps, settingsData } from './settings-data.ts'
@@ -52,6 +53,7 @@ export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, esc
 export type { EscalationItem } from './escalation.ts'
 export type { UsageRow, UsageStatus } from './status.ts'
 export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
+export { formatScores } from './scores-text.ts'
 export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts'
 
@@ -307,11 +309,11 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       name: 'swarm-scores',
       description: 'dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、能力榜单和上游版本并重新校准',
       input: { hint: '[refresh]' },
-      handler: async (invocation: { rawInput?: string }) => {
+      handler: async (invocation: { rawInput?: string; agent?: Agent }) => {
         const refresh = /refresh/.test(invocation.rawInput ?? '')
         const warnings = refresh ? await swarm.refresh() : await swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
-        const lines = swarm.profiles.map(p => scoreLine(p))
-        return { kind: 'success', text: [...lines, '', ...warnings].join('\n') }
+        const folded = invocation.agent ? swarm.profilesFor(swarm.rootId(invocation.agent)) : undefined
+        return { kind: 'success', text: formatScores({ profiles: swarm.profiles, folded, origins: swarm.boardOrigins, warnings }) }
       },
     }), 'dsh-swarm swarm-scores')
     child.effect(() => commands.register({
@@ -322,19 +324,6 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     }), 'dsh-swarm swarm-status')
   })
   return swarm
-}
-
-/** One `/swarm-scores` row: tier and cost with their sources, the price now and the next switch, strengths. */
-export function scoreLine(p: Profile): string {
-  const pr = (x: { input: number; output: number }) => `${x.input}/${x.output}`
-  let price = '价格未知'
-  if (p.schedule) {
-    const n = p.priceNow
-    price = `价格 ${p.price ? pr(p.price) : '?'}（${n?.label ?? p.schedule.baseLabel}，${p.provenance.price}${p.schedule.origin ? `：${p.schedule.origin}` : ''}）`
-    if (n?.nextChangeAt && n.nextPrice) price += `，${new Date(n.nextChangeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC 起${n.nextLabel} ${pr(n.nextPrice)}`
-  } else if (p.price) price = `价格 ${pr(p.price)}（${p.provenance.price ?? '?'}）`
-  const strengths = Object.entries(p.strengths).map(([k, v]) => `${k}=${v}(${p.provenance[`strengths.${k}`]})`).join(' ')
-  return `${p.id}: ${p.tier}(${p.provenance.tier}), cost ${p.cost}(${p.provenance.cost}), ${price}, ctx ${p.contextWindow ?? '?'}${strengths ? `, ${strengths}` : ''}`
 }
 
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */

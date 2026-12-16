@@ -5,7 +5,6 @@ import { Config, HostConfig } from './config.ts';
 import { Swarm } from './swarm.ts';
 import type { Appender } from './panel.ts';
 import type { SessionLike, SessionLog } from './usage.ts';
-import type { Profile } from './types.ts';
 export { HostConfig as Config };
 export { Swarm } from './swarm.ts';
 export * from './types.ts';
@@ -29,6 +28,7 @@ export { ESCALATE_TOOL, EscalationBook, escalationKey, escalationListNotice, esc
 export type { EscalationItem } from './escalation.ts';
 export type { UsageRow, UsageStatus } from './status.ts';
 export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts';
+export { formatScores } from './scores-text.ts';
 export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts';
 export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts';
 export declare const name = "dsh-swarm";
@@ -43,8 +43,6 @@ export declare function apply(ctx: Context, input: Config, options?: {
     sessionOf?: (childId: string) => SessionLike | undefined;
     readLog?: (childId: string) => Promise<SessionLog | undefined>;
 }): Swarm | undefined;
-/** One `/swarm-scores` row: tier and cost with their sources, the price now and the next switch, strengths. */
-export declare function scoreLine(p: Profile): string;
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */
 export declare function statusCommand(swarm: Swarm, invocation: {
     rawInput?: string;
