@@ -139,6 +139,11 @@ export const GROUP_BLOCKS: Record<string, SettingBlock[]> = {
       keys: ['isolation.enabled', 'isolation.commitDirty'],
     },
     { id: 'panel', zh: '会话面板', en: 'Session panel', keys: ['panel.enabled'] },
+    {
+      id: 'naming', zh: '子代理命名', en: 'Child naming',
+      note: [['在子代理名字后加模型缩写和思考强度，方便在卡片上区分。', 'Appends the model abbreviation and effort to child names so cards tell them apart.']],
+      keys: ['naming.suffix'],
+    },
   ],
 }
 

@@ -25,6 +25,7 @@ import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
 import { autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
 import type { CatalogReader } from './profiles.ts'
+import { composeName } from './naming.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
 import type { EffortPolicy } from './effort.ts'
@@ -984,11 +985,14 @@ export class Swarm {
       const agentOptions = profile
         ? { provider: profile.route.provider, model: profile.route.model, ...effortId ? { reasoningEffort: effortId as never } : {} }
         : effortId ? { reasoningEffort: effortId as never } : undefined
+      const childName = this.config.naming.suffix
+        ? composeName({ ...args.name ? { name: args.name } : {}, taskType: args.task_type, ...profile ? { profileId: profile.id } : {}, allProfileIds: this.profiles.map(p => p.id), ...effortId ? { effort: effortId } : {}, attempt })
+        : args.name ? (attempt > 0 ? `${args.name}-r${attempt}`.slice(0, 32) : args.name) : undefined
       const activation: SubagentActivation = await this.ctx.subagents.startActivation({
         ...childId ? { childId: childId as never } : {},
         provider: this.config.provider,
         label: args.description,
-        ...args.name ? { name: attempt > 0 ? `${args.name}-r${attempt}`.slice(0, 32) : args.name } : {},
+        ...childName ? { name: childName } : {},
         prompt: [{ type: 'text', text: prompt }],
         parent,
         ...agentOptions ? { agentOptions } : {},

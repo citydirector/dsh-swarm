@@ -157,6 +157,8 @@ export interface Config {
   ledger: { file: string; keep: number }
   /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
+  /** Child agent naming. */
+  naming: { suffix: boolean }
   catalogAutofill: boolean
   leaderboards: { epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; lechmazur: LechmazurConfig; opencompass: OpenCompassConfig; versions: VersionsConfig }
   prices: PricesConfig
@@ -336,6 +338,9 @@ export const Config: z<Config> = z.object({
     recent: z.natural().default(10).description('面板和 /swarm-status 显示的最近分派台账条数（取内存台账，不读文件）。'),
     keepEnded: z.natural().default(10).description('每棵子代理树在面板上保留的已结束子代理行数。'),
     debounceMs: z.natural().default(500).description('合并更新的间隔（毫秒）：一阵变化只写一条面板记录，内容没变不写。'),
+  }).default({} as never),
+  naming: z.object({
+    suffix: z.boolean().default(false).description('子代理名字自动加「模型缩写-思考强度」后缀，如 search-sonnet-55-med。开启后没给名字时用 task_type 当工作名；重试时在工作名后加 -r1。名字最长 32 字符，超长只截短工作名。关闭时名字保持原样。'),
   }).default({} as never),
   catalogAutofill: z.boolean().default(true),
   leaderboards: z.object({

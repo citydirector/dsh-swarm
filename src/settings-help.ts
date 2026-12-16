@@ -1405,6 +1405,42 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
     ],
   },
+  'naming.suffix': {
+    zh: [
+      ['作用', [
+        '在子代理名字后面自动加上实际用的模型缩写和思考强度，名字形如 search-sonnet-55-med，悬停卡片时能直接看到。',
+      ]],
+      ['取值', [
+        '开：名字拼成「工作名-模型缩写-强度」。工作名取 swarm_delegate 的 name，没给就用 task_type；重试改派时写成「工作名-r1-模型-强度」。',
+        '关：名字保持原样，没给名字由宿主起 agent-N。',
+      ]],
+      ['缩写规则', [
+        '模型：去掉所有档案共有的前缀段（只有一个档案时不去），再删掉点号，如 group-sonnet-5.5 变成 sonnet-55。继承父级模型时不加模型段。',
+        '强度：minimal→min，medium→med，high→hi，xhigh→xhi，其余原样；用模型默认强度时不加强度段。',
+        '最长 32 字符，超长只截短工作名。',
+      ]],
+      ['建议', [
+        '想在界面上区分子代理用的模型和强度时再开。worktree 的分支和目录名不受影响。',
+      ]],
+    ],
+    en: [
+      ['What it does', [
+        'Appends the model abbreviation and reasoning effort actually used to the child name, e.g. search-sonnet-55-med, so the hover card shows them.',
+      ]],
+      ['Values', [
+        'On: the name becomes work-model-effort. The work name is name from swarm_delegate, or task_type when none was given; a retry reads work-r1-model-effort.',
+        'Off: names stay as given, and the host picks agent-N when none was given.',
+      ]],
+      ['Abbreviations', [
+        'Model: the leading segments shared by every profile id are dropped (not with a single profile), then dots are removed, so group-sonnet-5.5 becomes sonnet-55. No model part when the child inherits the parent model.',
+        'Effort: minimal→min, medium→med, high→hi, xhigh→xhi, others as they are; no effort part when the model default applies.',
+        'At most 32 characters; only the work name is shortened.',
+      ]],
+      ['Advice', [
+        'Turn it on when you want to tell children apart by model and effort. Worktree branch and directory names are not affected.',
+      ]],
+    ],
+  },
   ...Object.assign({}, ...BOARD_DOCS.map(boardHelp)),
 }
 

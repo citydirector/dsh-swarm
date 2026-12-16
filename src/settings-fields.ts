@@ -712,6 +712,22 @@ export const SETTING_GROUPS: SettingGroup[] = [
           "swarm tab in conversations",
           "Off hides the tab; /swarm-status keeps working."
         ]
+      },
+      {
+        path: [
+          "naming",
+          "suffix"
+        ],
+        kind: "boolean",
+        default: false,
+        zh: [
+          "子代理名字加模型和强度后缀",
+          "开启后名字变成「工作名-模型缩写-强度」，如 search-sonnet-55-med，在子代理卡片上能直接看到模型和强度。"
+        ],
+        en: [
+          "Model and effort suffix on child names",
+          "On: names become work-model-effort, e.g. search-sonnet-55-med, so the subagent card shows the model and effort."
+        ]
       }
     ]
   }
@@ -1027,6 +1043,16 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "false": [
       "隐藏 swarm 标签页；/swarm-status 不受影响。",
       "Tab hidden; /swarm-status still works."
+    ]
+  },
+  "naming.suffix": {
+    "true": [
+      "子代理名字拼成「工作名-模型缩写-强度」，最长 32 字符，超长只截短工作名。",
+      "Child names become work-model-effort, at most 32 characters; only the work name is shortened."
+    ],
+    "false": [
+      "子代理名字保持原样；没给名字时由宿主起 agent-N。",
+      "Child names stay as given; without a name the host picks agent-N."
     ]
   },
   ...Object.assign({}, ...BOARD_DOCS.map(boardValueHints)),

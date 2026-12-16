@@ -47,8 +47,8 @@ function fakeScope(user: Record<string, unknown>, opts: { accept?: boolean } = {
 }
 
 describe('settings field table', () => {
-  it('covers 22 switches and 18 choices, and every default equals Config\'s', () => {
-    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(22)
+  it('covers 23 switches and 18 choices, and every default equals Config\'s', () => {
+    expect(SETTING_FIELDS.filter(f => f.kind === 'boolean')).toHaveLength(23)
     expect(SETTING_FIELDS.filter(f => f.kind === 'enum')).toHaveLength(18)
     const cfg = resolved()
     for (const f of SETTING_FIELDS) expect([f.path.join('.'), getPath(cfg, f.path)]).toEqual([f.path.join('.'), f.default])
