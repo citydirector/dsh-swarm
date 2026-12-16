@@ -129,7 +129,8 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
 }): CalibrationReport;
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
- * wrote for the same key (never user-written ones), so the last listed wins.
+ * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench and ARC Prize
+ * come after Epoch: each is the dedicated board for one key (agentic, reasoning) that Epoch also fills.
  */
 export declare const LEADERBOARD_ORDER: readonly string[];
 export interface CalibrationSource {
@@ -148,6 +149,10 @@ export interface CachedSnapshot {
     snapshot: BoardSnapshot;
 }
 export declare function readCache(file: string): Promise<CachedSnapshot | undefined>;
+/**
+ * Atomic: a unique temporary file next to the target, then a rename over it, so a reader (another DSH
+ * process sharing the data directory) never sees a half-written cache. A failed write leaves the old cache.
+ */
 export declare function writeCache(file: string, snapshot: BoardSnapshot): Promise<void>;
 export interface LoadSnapshotResult {
     snapshot?: BoardSnapshot;
@@ -172,5 +177,5 @@ export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCo
     maxAgeDays?: number;
     now?: number;
 }): Promise<LoadSnapshotResult>;
-/** Adapter registry. LiveBench and Epoch are implemented. */
+/** Adapter registry. LiveBench, Epoch, Terminal-Bench and ARC Prize are implemented. */
 export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

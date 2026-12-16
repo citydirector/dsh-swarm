@@ -1,0 +1,58 @@
+{
+  "leaderboard": "4-1-0",
+  "source_jobs": [
+    "fbe95b83-08c5-52c4-914a-ce3961fe3bf6"
+  ],
+  "source_filter": {
+    "agent": "claude-code",
+    "agent_version": "2.1.321",
+    "model_name": "anthropic/claude-fable-5-2",
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "url": "https://claude.com/product/claude-code",
+      "label": "Claude Code"
+    },
+    "agent_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "model_display": {
+      "url": "https://www.anthropic.com/claude-fable-and-mythos-5-2",
+      "label": "Fable 5.2"
+    },
+    "model_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "date": "2026-11-09",
+    "display_date": "Nov 9, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 65.76,
+    "accuracy_ci95_half_width": 2.85,
+    "display_accuracy": "**65.8%** ± 2.8%",
+    "n_trials": 330,
+    "successes": 217,
+    "pass_at_2": 0.7273,
+    "pass_at_3": 0.7545,
+    "pass_at_4": 0.7727,
+    "pass_at_5": 0.7879,
+    "uncached_input_tokens": 15564257872,
+    "cached_input_tokens": 14858870781,
+    "output_tokens": 162146230,
+    "total_tokens": 15726404102,
+    "display_total_tokens": "15.7B",
+    "total_cost_usd": 16492.76,
+    "display_cost": "$16.5k",
+    "display_total_cost_usd": "$16,492.76",
+    "avg_trial_duration_sec": 7333
+  },
+  "disqualified_trials": [],
+  "trials": [
+    "00107c1f-f74a-5896-ae1e-c52a24d3b0d0",
+    "044cea85-390e-54cf-b5f6-f9bec2169457"
+  ]
+}

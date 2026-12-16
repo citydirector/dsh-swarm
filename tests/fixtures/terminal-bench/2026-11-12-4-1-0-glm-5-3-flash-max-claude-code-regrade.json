@@ -1,0 +1,58 @@
+{
+  "leaderboard": "4-1-0",
+  "source_jobs": [
+    "43df2fa6-534c-5142-ae63-3a05a7ffe13d"
+  ],
+  "source_filter": {
+    "agent": "claude-code",
+    "agent_version": "2.1.311",
+    "model_name": "z-ai/glm-5.3-flash",
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "url": "https://claude.com/product/claude-code",
+      "label": "Claude Code"
+    },
+    "agent_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "model_display": {
+      "url": "https://openrouter.ai/z-ai/glm-5.3-flash",
+      "label": "GLM-5.3-Flash"
+    },
+    "model_org": {
+      "url": "https://z.ai",
+      "label": "Z.ai"
+    },
+    "date": "2026-08-26",
+    "display_date": "Aug 26, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 36.97,
+    "accuracy_ci95_half_width": 3.64,
+    "display_accuracy": "**37.0%** ± 3.6%",
+    "n_trials": 330,
+    "successes": 122,
+    "pass_at_2": 0.4833,
+    "pass_at_3": 0.5424,
+    "pass_at_4": 0.5879,
+    "pass_at_5": 0.6212,
+    "uncached_input_tokens": 8028802772,
+    "cached_input_tokens": 7545387261,
+    "output_tokens": 151701696,
+    "total_tokens": 8180504468,
+    "display_total_tokens": "8.2B",
+    "total_cost_usd": 374.72,
+    "display_cost": "$374.72",
+    "display_total_cost_usd": "$374.72",
+    "avg_trial_duration_sec": 120.4
+  },
+  "disqualified_trials": [],
+  "trials": [
+    "004092a5-2828-5a51-a7cf-2a9a5b82a769",
+    "03126210-782b-5296-a9d8-e4d7c4253678"
+  ]
+}

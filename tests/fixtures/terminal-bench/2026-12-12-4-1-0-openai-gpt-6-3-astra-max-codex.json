@@ -1,0 +1,58 @@
+{
+  "leaderboard": "4-1-0",
+  "source_jobs": [
+    "4b30c4e8-e97e-5c34-9e4f-05dfc27246f6"
+  ],
+  "source_filter": {
+    "agent": "codex",
+    "agent_version": "0.177.1",
+    "model_name": "openai/gpt-6.3-astra",
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "label": "Codex",
+      "url": "https://openai.com/codex/"
+    },
+    "agent_org": {
+      "label": "OpenAI",
+      "url": "https://openai.com"
+    },
+    "model_display": {
+      "label": "GPT-6.3 Astra",
+      "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+    },
+    "model_org": {
+      "label": "OpenAI",
+      "url": "https://openai.com"
+    },
+    "date": "2026-12-11",
+    "display_date": "Dec 11, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 68.18,
+    "accuracy_ci95_half_width": 2.1,
+    "display_accuracy": "**68.2%** ± 2.1%",
+    "n_trials": 330,
+    "successes": 225,
+    "pass_at_2": 0.7197,
+    "pass_at_3": 0.7333,
+    "pass_at_4": 0.7394,
+    "pass_at_5": 0.7424,
+    "uncached_input_tokens": 1457192300,
+    "cached_input_tokens": 1414927256,
+    "output_tokens": 16340286,
+    "total_tokens": 1473532586,
+    "display_total_tokens": "1.5B",
+    "total_cost_usd": 1653.02,
+    "display_cost": "$1.7k",
+    "display_total_cost_usd": "$1,653.02",
+    "avg_trial_duration_sec": 1516.2
+  },
+  "disqualified_trials": [],
+  "trials": [
+    "00c62d78-127e-5fdf-9138-ca6563d91c3b",
+    "012a08ff-e1cc-55ab-b12e-654144473533"
+  ]
+}

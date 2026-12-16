@@ -2,9 +2,10 @@
  * Shared leaderboard plumbing: name matching through an alias table (exact
  * normalized names only), percentile scaling to 0–5, calibration that never
  * overwrites user values, a timestamped disk cache with offline fallback, and
- * the adapter registry (LiveBench and Epoch implemented; others are interface stubs).
+ * the adapter registry (LiveBench, Epoch, Terminal-Bench and ARC Prize implemented; others are interface stubs).
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Profile } from '../types.ts'
 import { costFromPrice, tierFromPrice } from '../price-tier.ts'
@@ -12,6 +13,8 @@ import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from
 import { NotImplementedAdapterError } from './types.ts'
 import { liveBenchAdapter } from './livebench.ts'
 import { epochAdapter } from './epoch.ts'
+import { terminalBenchAdapter } from './terminal-bench.ts'
+import { arcPrizeAdapter } from './arc-prize.ts'
 import { Ledger } from '../state.ts'
 
 /** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
@@ -401,9 +404,10 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
 
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
- * wrote for the same key (never user-written ones), so the last listed wins.
+ * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench and ARC Prize
+ * come after Epoch: each is the dedicated board for one key (agentic, reasoning) that Epoch also fills.
  */
-export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch']
+export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch', 'terminalbench', 'arcprize']
 
 export interface CalibrationSource {
   id: string
@@ -425,10 +429,21 @@ export async function readCache(file: string): Promise<CachedSnapshot | undefine
   try { return JSON.parse(await readFile(Ledger.expand(file), 'utf8')) as CachedSnapshot } catch { return undefined }
 }
 
+/**
+ * Atomic: a unique temporary file next to the target, then a rename over it, so a reader (another DSH
+ * process sharing the data directory) never sees a half-written cache. A failed write leaves the old cache.
+ */
 export async function writeCache(file: string, snapshot: BoardSnapshot): Promise<void> {
   const path = Ledger.expand(file)
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, JSON.stringify({ savedAt: new Date().toISOString(), snapshot } satisfies CachedSnapshot, null, 1), 'utf8')
+  const tmp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+  try {
+    await writeFile(tmp, JSON.stringify({ savedAt: new Date().toISOString(), snapshot } satisfies CachedSnapshot, null, 1), 'utf8')
+    await rename(tmp, path)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 export interface LoadSnapshotResult {
@@ -496,10 +511,12 @@ function stub(id: string, title: string, homepage: string): LeaderboardAdapter {
   return { id, title, homepage, license: 'unknown — check before use', implemented: false, fetchSnapshot: () => Promise.reject(new NotImplementedAdapterError(id)) }
 }
 
-/** Adapter registry. LiveBench and Epoch are implemented. */
+/** Adapter registry. LiveBench, Epoch, Terminal-Bench and ARC Prize are implemented. */
 export const ADAPTERS: Record<string, LeaderboardAdapter> = {
   livebench: liveBenchAdapter,
   epoch: epochAdapter,
+  terminalbench: terminalBenchAdapter,
+  arcprize: arcPrizeAdapter,
   'aider-polyglot': stub('aider-polyglot', 'Aider polyglot', 'https://aider.chat/docs/leaderboards/'),
   lmarena: stub('lmarena', 'LMArena', 'https://lmarena.ai/leaderboard'),
   'swe-bench': stub('swe-bench', 'SWE-bench', 'https://www.swebench.com/'),

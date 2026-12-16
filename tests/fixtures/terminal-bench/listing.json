@@ -1,0 +1,65 @@
+[
+  {
+    "name": "2026-10-31-deepseek-v4-1-flash-1017-max-claude-code.json",
+    "path": "leaderboard/submissions/2026-10-31-deepseek-v4-1-flash-1017-max-claude-code.json",
+    "size": 16298,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-10-31-deepseek-v4-1-flash-1017-max-claude-code.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-10-anthropic-claude-fable-5-2-max-claude-code.json",
+    "path": "leaderboard/submissions/2026-11-10-anthropic-claude-fable-5-2-max-claude-code.json",
+    "size": 15970,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-10-anthropic-claude-fable-5-2-max-claude-code.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-12-4-0-0-openrouter-tencent-hy4-preview-max-claude-code.json",
+    "path": "leaderboard/submissions/2026-11-12-4-0-0-openrouter-tencent-hy4-preview-max-claude-code.json",
+    "size": 15953,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-12-4-0-0-openrouter-tencent-hy4-preview-max-claude-code.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-12-4-1-0-deepseek-v4-1-flash-1017-max-claude-code-regrade.json",
+    "path": "leaderboard/submissions/2026-11-12-4-1-0-deepseek-v4-1-flash-1017-max-claude-code-regrade.json",
+    "size": 16156,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-12-4-1-0-deepseek-v4-1-flash-1017-max-claude-code-regrade.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-12-4-1-0-deepseek-v4-pro-0813-max-claude-code-regrade.json",
+    "path": "leaderboard/submissions/2026-11-12-4-1-0-deepseek-v4-pro-0813-max-claude-code-regrade.json",
+    "size": 16388,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-12-4-1-0-deepseek-v4-pro-0813-max-claude-code-regrade.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-12-4-1-0-glm-5-3-flash-max-claude-code-regrade.json",
+    "path": "leaderboard/submissions/2026-11-12-4-1-0-glm-5-3-flash-max-claude-code-regrade.json",
+    "size": 15927,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-12-4-1-0-glm-5-3-flash-max-claude-code-regrade.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-11-15-4-1-0-hy4-preview-regrade.json",
+    "path": "leaderboard/submissions/2026-11-15-4-1-0-hy4-preview-regrade.json",
+    "size": 15953,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-11-15-4-1-0-hy4-preview-regrade.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-12-03-4-1-0-bedrock-global-amazon-ergo-1-0-max-mini-swe-agent.json",
+    "path": "leaderboard/submissions/2026-12-03-4-1-0-bedrock-global-amazon-ergo-1-0-max-mini-swe-agent.json",
+    "size": 16610,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-12-03-4-1-0-bedrock-global-amazon-ergo-1-0-max-mini-swe-agent.json",
+    "type": "file"
+  },
+  {
+    "name": "2026-12-12-4-1-0-openai-gpt-6-3-astra-max-codex.json",
+    "path": "leaderboard/submissions/2026-12-12-4-1-0-openai-gpt-6-3-astra-max-codex.json",
+    "size": 15921,
+    "download_url": "https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/2026-12-12-4-1-0-openai-gpt-6-3-astra-max-codex.json",
+    "type": "file"
+  }
+]

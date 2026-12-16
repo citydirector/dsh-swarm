@@ -37,6 +37,8 @@ import type { WorktreeEntry } from './isolation.ts'
 import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
 import type { CalibrationSource } from './leaderboard/calibrate.ts'
 import { EPOCH_MAPPING, mappingOption } from './leaderboard/epoch.ts'
+import { TB_MAPPING } from './leaderboard/terminal-bench.ts'
+import { ARC_MAPPING } from './leaderboard/arc-prize.ts'
 import { loadVersions } from './versions.ts'
 import type { VersionsResult } from './versions.ts'
 import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
@@ -52,6 +54,20 @@ import type { UsageStatus } from './status.ts'
 import type { FieldOrigin } from './profile-fields.ts'
 import { RESULT_SCHEMA, structuredPromptSuffix } from './structured.ts'
 import { EscalationBook, countEscalations, escalationListNotice, escalationMergedNotice, escalationNotice, normalizeRequests } from './escalation.ts'
+
+/**
+ * Score boards configured like `leaderboards.epoch`: the config key is the adapter id. Calibration order is
+ * LEADERBOARD_ORDER, not the order here.
+ */
+const SCORE_BOARDS = [
+  { id: 'epoch', label: 'Epoch', mapping: EPOCH_MAPPING, skipped: (n: number) => `Epoch 数据包里 ${n} 个基准不可用，对应能力键这次不校准` },
+  { id: 'terminalbench', label: 'Terminal-Bench', mapping: TB_MAPPING, skipped: (n: number) => `Terminal-Bench 有 ${n} 条提交没有采用` },
+  { id: 'arcprize', label: 'ARC Prize', mapping: ARC_MAPPING, skipped: (n: number) => `ARC Prize 榜单有 ${n} 行没有采用` },
+] as const
+export type ScoreBoardId = typeof SCORE_BOARDS[number]['id']
+
+/** Name of a calibration source in the per-profile result lines. */
+const BOARD_LABELS: Record<string, string> = { livebench: 'LiveBench', ...Object.fromEntries(SCORE_BOARDS.map(b => [b.id, b.label])) }
 
 export interface DelegateArgs {
   description: string
@@ -211,7 +227,7 @@ export class Swarm {
   // ── profiles ────────────────────────────────────────────────────────────
 
   /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
-  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale'; refreshVersions?: boolean | 'if-stale' } = {}): Promise<string[]> {
+  async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshEpoch?: boolean | 'if-stale'; refreshBoards?: Partial<Record<ScoreBoardId, boolean | 'if-stale'>>; refreshVersions?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const warnings: string[] = [...this.routingWarnings]
     const origins: Record<string, Record<string, FieldOrigin>> = {}
     let inputs = this.config.profiles
@@ -233,24 +249,29 @@ export class Swarm {
     const pc = this.config.prices?.litellm
     const wantPrices = options.refreshPrices ?? options.refreshLeaderboard
     const lb = this.config.leaderboards.livebench
-    const ep = this.config.leaderboards.epoch
     // All sources start together: offline, each waits up to its own timeout, and in series they would add up.
     const priceRefresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
     const pricesLoad = pc?.enabled ? loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs }, { url: pc.url }, pc.cacheFile, priceRefresh, { maxAgeDays: pc.maxAgeDays }) : undefined
     const lbRefresh = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' ? 'if-stale' as const : false
     const lbLoad = lb.enabled ? loadSnapshot(ADAPTERS.livebench!, { fetch: this.fetchImpl, timeoutMs: lb.timeoutMs },
       { generation: lb.generation, release: lb.release }, lb.cacheFile, lbRefresh, { maxAgeDays: lb.maxAgeDays }) : undefined
-    // Epoch has its own refresh setting; /swarm-scores refresh passes only refreshLeaderboard and refreshes it too.
-    const wantEpoch = options.refreshEpoch ?? options.refreshLeaderboard
-    const epRefresh = wantEpoch === true ? true : wantEpoch === 'if-stale' ? 'if-stale' as const : false
-    const epMapping = mappingOption(ep?.mapping)
-    const epLoad = ep?.enabled ? loadSnapshot(ADAPTERS.epoch!, { fetch: this.fetchImpl, timeoutMs: ep.timeoutMs },
-      epMapping ? { mapping: epMapping } : {}, ep.cacheFile, epRefresh, { maxAgeDays: ep.maxAgeDays }) : undefined
+    // Score boards (Epoch, Terminal-Bench, ARC Prize) share one config shape. Each has its own startup refresh
+    // setting; /swarm-scores refresh passes only refreshLeaderboard and refreshes them too.
+    const boards = SCORE_BOARDS.map((board) => {
+      const cfg = this.config.leaderboards[board.id]
+      const want = options.refreshBoards?.[board.id] ?? (board.id === 'epoch' ? options.refreshEpoch : undefined) ?? options.refreshLeaderboard
+      const refresh = want === true ? true : want === 'if-stale' ? 'if-stale' as const : false
+      const mapping = mappingOption(cfg?.mapping)
+      const load = cfg?.enabled ? loadSnapshot(ADAPTERS[board.id]!, { fetch: this.fetchImpl, timeoutMs: cfg.timeoutMs },
+        mapping ? { mapping } : {}, cfg.cacheFile, refresh, { maxAgeDays: cfg.maxAgeDays }) : undefined
+      return { board, cfg, mapping, load }
+    })
+    const boardOn = (except?: ScoreBoardId): boolean => boards.some(b => b.board.id !== except && Boolean(b.cfg?.enabled))
     // Version watch only decides which board row applies, so it is not queried without a board.
     const vc = this.config.leaderboards.versions
     const wantVersions = options.refreshVersions ?? options.refreshLeaderboard
     const watching = Boolean(vc?.enabled) && Object.keys(vc?.watch ?? {}).length > 0
-    const versionsLoad: Promise<VersionsResult> | undefined = watching && (lb.enabled || ep?.enabled)
+    const versionsLoad: Promise<VersionsResult> | undefined = watching && (lb.enabled || boardOn())
       ? loadVersions({ fetch: this.fetchImpl, timeoutMs: vc.timeoutMs }, { sources: vc.sources ?? [], watch: vc.watch, cacheFile: vc.cacheFile, maxAgeDays: vc.maxAgeDays },
         wantVersions === true ? true : wantVersions === 'if-stale' ? 'if-stale' : false, this.now())
         .catch((error: unknown): VersionsResult => ({ served: {}, dates: {}, unverified: {}, notices: [`上游版本监测出错（${String((error as Error)?.message ?? error)}），这次按原有的版本守卫处理。`], info: [], fetched: false }))
@@ -272,8 +293,9 @@ export class Swarm {
     applyClock(normalized.profiles, this.now(), thresholds)
     const unknownTasks = Object.keys(this.config.effort?.byTask ?? {}).filter(k => !this.taskTypes.some(t => t.id === k))
     if (unknownTasks.length) warnings.push(`effort.byTask 里的任务类型 ${unknownTasks.join(', ')} 不存在，已忽略。`)
-    // Both boards load independently; calibration then runs LiveBench first and Epoch last, so Epoch wins
-    // a strength key both provide (user-written values are never touched).
+    // All boards load independently; calibration then runs in LEADERBOARD_ORDER (LiveBench, Epoch, Terminal-Bench,
+    // ARC Prize), so a later board wins a strength key an earlier one also provides (user-written values are
+    // never touched).
     const sources: CalibrationSource[] = []
     const versionNotices: string[] = []
     let watchOpts: Pick<CalibrationSource['opts'], 'served' | 'versionDates'> = {}
@@ -285,7 +307,7 @@ export class Swarm {
       versionNotices.push(...res.notices)
       watchOpts = { served: res.served, versionDates: res.dates }
     } else if (watching) {
-      warnings.push('上游版本监测已启用，但没有启用任何榜单（leaderboards.livebench / leaderboards.epoch），这次不查询。')
+      warnings.push('上游版本监测已启用，但没有启用任何榜单（leaderboards 下的 livebench、epoch、terminalbench、arcprize），这次不查询。')
     }
     if (lb.enabled) {
       const res = await lbLoad!
@@ -293,24 +315,26 @@ export class Swarm {
       // A stale cache that could not be refreshed is worth a warning in the Host log, not just an info line.
       if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiveBench 缓存已过期且重新拉取失败'}`)
       if (res.snapshot) sources.push({ id: 'livebench', snapshot: res.snapshot, aliases: lb.aliases, opts: { fillPrice: lb.fillPrice, thresholds, segment: lb.match !== 'exact', pinned: lb.pinned ?? [], configKey: 'leaderboards.livebench', ...watchOpts } })
-    } else if (options.refreshLeaderboard === true && !ep?.enabled) {
+    } else if (options.refreshLeaderboard === true && !boardOn()) {
       warnings.push('LiveBench 未启用（leaderboards.livebench.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { livebench: { enabled: true } }。')
     }
-    if (ep?.enabled) {
-      const res = await epLoad!
-      warnings.push(...res.warnings)
-      if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'Epoch 缓存已过期且重新拉取失败'}`)
-      if (res.snapshot) {
-        const skipped = res.snapshot.skipped ?? []
-        if (skipped.length) warnings.push(`Epoch 数据包里 ${skipped.length} 个基准不可用，对应能力键这次不校准：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`)
-        // The configured mapping applies to a cached snapshot too (its rows hold per-benchmark scores).
-        sources.push({ id: 'epoch', snapshot: { ...res.snapshot, mapping: epMapping ?? EPOCH_MAPPING }, aliases: ep.aliases, opts: { fillPrice: false, thresholds, segment: ep.match !== 'exact', pinned: ep.pinned ?? [], configKey: 'leaderboards.epoch', ...watchOpts } })
+    for (const { board, cfg, mapping, load } of boards) {
+      if (cfg?.enabled) {
+        const res = await load!
+        warnings.push(...res.warnings)
+        if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? `${board.label} 缓存已过期且重新拉取失败`}`)
+        if (res.snapshot) {
+          const skipped = res.snapshot.skipped ?? []
+          if (skipped.length) warnings.push(`${board.skipped(skipped.length)}：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`)
+          // The configured mapping applies to a cached snapshot too (its rows hold per-category scores).
+          sources.push({ id: board.id, snapshot: { ...res.snapshot, mapping: mapping ?? board.mapping }, aliases: cfg.aliases, opts: { fillPrice: false, thresholds, segment: cfg.match !== 'exact', pinned: cfg.pinned ?? [], configKey: `leaderboards.${board.id}`, ...watchOpts } })
+        }
+      } else if (board.id === 'epoch' && options.refreshLeaderboard === true && !lb.enabled && !boardOn('epoch')) {
+        warnings.push('Epoch 未启用（leaderboards.epoch.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { epoch: { enabled: true } }。')
       }
-    } else if (options.refreshLeaderboard === true && !lb.enabled) {
-      warnings.push('Epoch 未启用（leaderboards.epoch.enabled=false），refresh 没有拉取分数。要启用：在 dsh-swarm 配置里写 leaderboards: { epoch: { enabled: true } }。')
     }
     for (const { source, report } of calibrateInOrder(normalized.profiles, sources)) {
-      const label = source.id === 'epoch' ? 'Epoch' : 'LiveBench'
+      const label = BOARD_LABELS[source.id] ?? source.id
       warnings.push(...report.warnings)
       versionNotices.push(...report.versionNotices)
       // Sources run in calibration order, so a key both boards provide ends up recorded under the one that won.
@@ -354,9 +378,14 @@ export class Swarm {
     return this.config.leaderboards.livebench.refresh === 'startup' ? true : 'if-stale'
   }
 
+  /** Same rule for a score board configured like Epoch (`leaderboards.<id>`). */
+  boardStartupRefresh(id: ScoreBoardId): boolean | 'if-stale' {
+    return this.config.leaderboards[id]?.refresh === 'startup' ? true : 'if-stale'
+  }
+
   /** Same rule for the Epoch data package. */
   epochStartupRefresh(): boolean | 'if-stale' {
-    return this.config.leaderboards.epoch?.refresh === 'startup' ? true : 'if-stale'
+    return this.boardStartupRefresh('epoch')
   }
 
   /** Same rule for the price catalog. */
@@ -367,7 +396,7 @@ export class Swarm {
   }
 
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh(), refreshVersions: 'if-stale' })
+    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh(), refreshBoards: { terminalbench: this.boardStartupRefresh('terminalbench'), arcprize: this.boardStartupRefresh('arcprize') }, refreshVersions: 'if-stale' })
       .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
   }
 

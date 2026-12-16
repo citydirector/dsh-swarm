@@ -59,6 +59,19 @@ export interface EpochConfig {
   timeoutMs: number
 }
 
+/**
+ * Terminal-Bench 4.1 leaderboard submissions (repository Apache-2.0): accuracy → agentic. Same fields as
+ * EpochConfig; `aliases` name the submission's model id, `mapping` is keyed by `Terminal-Bench 4.1`, and
+ * `timeoutMs` bounds the whole refresh (one listing plus one request per submission).
+ */
+export type TerminalBenchConfig = EpochConfig
+
+/**
+ * ARC Prize leaderboard page (data license not stated): ARC-AGI-3 Standard → reasoning. Same fields as
+ * EpochConfig; `aliases` name the board's display name and `mapping` is keyed by `ARC-AGI-3 Standard`.
+ */
+export type ArcPrizeConfig = EpochConfig
+
 /** How one profile's upstream version is watched (see versions.ts). */
 export interface VersionWatch {
   /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
@@ -145,7 +158,7 @@ export interface Config {
   /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
-  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; versions: VersionsConfig }
+  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; versions: VersionsConfig }
   prices: PricesConfig
   /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
   usage: UsageConfig
@@ -346,6 +359,28 @@ export const Config: z<Config> = z.object({
       match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
       pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
       mapping: z.dict(z.dict(z.number().min(0))).description('基准名（benchmark_metadata.csv 的 benchmark 列）→ 能力键与权重，整体替换内置映射。不写用内置的五个基准。'),
+      timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    terminalbench: z.object({
+      enabled: z.boolean().default(false).description('从 Terminal-Bench 4.1 榜单的公开提交记录（GitHub 仓库 harbor-framework/terminal-bench，Apache-2.0）读每个模型的最高准确率，换算成 0–5 写进匹配档案的 agentic。会联网。与 Epoch 同时启用时，agentic 以它为准。'),
+      refresh: z.union(['manual', 'startup'] as const).default('manual'),
+      maxAgeDays: z.natural().default(7).description('缓存按天过期：启用后，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/terminalbench.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
+      aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 榜上的模型名：提交里的 API 名去掉提供方前缀（如 claude-opus-5-5、deepseek-v4-pro-0813）；提交没写 API 名时是显示名的小写连字符形式（如 deepseek-v4.1-flash-1017）。'),
+      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
+      pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
+      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（Terminal-Bench 4.1）→ 能力键与权重，整体替换内置映射。不写就是 agentic。'),
+      timeoutMs: z.natural().default(30_000).description('一次刷新的总时限（毫秒）：目录列表和全部提交文件的请求共用这一个期限。'),
+    }).default({} as never),
+    arcprize: z.object({
+      enabled: z.boolean().default(false).description('从 ARC Prize 榜单页（arcprize.org/leaderboard）读 ARC-AGI-3 Standard 一列的成绩，换算成 0–5 写进匹配档案的 reasoning。会联网。与 Epoch 同时启用时，reasoning 以它为准。榜单数据没有写明许可证。'),
+      refresh: z.union(['manual', 'startup'] as const).default('manual'),
+      maxAgeDays: z.natural().default(7).description('缓存按天过期：启用后，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/arcprize.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
+      aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 榜上的显示名（如 DeepSeek V4.1 Flash 1017、Claude Fable 5.2）。名字末尾的 YYYY-MM-DD 写成连在一起的八位数字（GPT-5.6 Luna 20260730）。'),
+      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
+      pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
+      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（ARC-AGI-3 Standard）→ 能力键与权重，整体替换内置映射。不写就是 reasoning。'),
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     versions: z.object({

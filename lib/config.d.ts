@@ -53,6 +53,17 @@ export interface EpochConfig {
     mapping?: Record<string, Record<string, number>>;
     timeoutMs: number;
 }
+/**
+ * Terminal-Bench 4.1 leaderboard submissions (repository Apache-2.0): accuracy → agentic. Same fields as
+ * EpochConfig; `aliases` name the submission's model id, `mapping` is keyed by `Terminal-Bench 4.1`, and
+ * `timeoutMs` bounds the whole refresh (one listing plus one request per submission).
+ */
+export type TerminalBenchConfig = EpochConfig;
+/**
+ * ARC Prize leaderboard page (data license not stated): ARC-AGI-3 Standard → reasoning. Same fields as
+ * EpochConfig; `aliases` name the board's display name and `mapping` is keyed by `ARC-AGI-3 Standard`.
+ */
+export type ArcPrizeConfig = EpochConfig;
 /** How one profile's upstream version is watched (see versions.ts). */
 export interface VersionWatch {
     /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
@@ -159,6 +170,8 @@ export interface Config {
     leaderboards: {
         livebench: LiveBenchConfig;
         epoch: EpochConfig;
+        terminalbench: TerminalBenchConfig;
+        arcprize: ArcPrizeConfig;
         versions: VersionsConfig;
     };
     prices: PricesConfig;

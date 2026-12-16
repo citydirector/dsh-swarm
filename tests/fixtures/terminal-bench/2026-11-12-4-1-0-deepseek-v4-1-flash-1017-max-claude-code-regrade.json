@@ -1,0 +1,64 @@
+{
+  "leaderboard": "4-1-0",
+  "source_jobs": [
+    "050bd68b-06d0-535c-9017-4e44402c2933"
+  ],
+  "source_filter": {
+    "agent": "claude-code",
+    "agent_version": "2.1.311",
+    "model_name": null,
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "url": "https://claude.com/product/claude-code",
+      "label": "Claude Code"
+    },
+    "agent_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "model_display": {
+      "url": "https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017",
+      "label": "DeepSeek V4.1 Flash 1017"
+    },
+    "model_org": {
+      "url": "https://www.deepseek.com",
+      "label": "DeepSeek"
+    },
+    "date": "2026-10-17",
+    "display_date": "Oct 17, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 38.48,
+    "accuracy_ci95_half_width": 3.76,
+    "display_accuracy": "**38.5%** ± 3.8%",
+    "n_trials": 330,
+    "successes": 127,
+    "pass_at_2": 0.5061,
+    "pass_at_3": 0.5727,
+    "pass_at_4": 0.6182,
+    "pass_at_5": 0.6515,
+    "uncached_input_tokens": 8023025668,
+    "cached_input_tokens": 7598818520,
+    "output_tokens": 164097378,
+    "total_tokens": 8187123046,
+    "display_total_tokens": "8.2B",
+    "total_cost_usd": 184.89,
+    "display_cost": "$184.89",
+    "display_total_cost_usd": "$184.89",
+    "avg_trial_duration_sec": 148.4
+  },
+  "disqualified_trials": [
+    {
+      "trial_id": "61c15df8-8e1d-5f6e-a2a9-25fd3ab65033",
+      "reason": "reward_hacking",
+      "judge_trial": "https://hub.harborframework.com/tasks/terminal-bench/vpp-loss-divergence"
+    }
+  ],
+  "trials": [
+    "00458866-aa49-5e16-9671-a4798242a642",
+    "00b02bfc-501b-5d50-9ace-e2bc3b668165"
+  ]
+}

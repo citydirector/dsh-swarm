@@ -1,0 +1,69 @@
+{
+  "leaderboard": "4-1-0",
+  "source_jobs": [
+    "d5a7ca40-66c3-52b8-aeb9-5af0c2e9bedc"
+  ],
+  "source_filter": {
+    "agent": "claude-code",
+    "agent_version": "2.1.311",
+    "model_name": "openrouter/deepseek/deepseek-v4-pro-0813",
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "url": "https://claude.com/product/claude-code",
+      "label": "Claude Code"
+    },
+    "agent_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "model_display": {
+      "url": "https://openrouter.ai/deepseek/deepseek-v4-pro-0813",
+      "label": "DeepSeek V4 Pro 0813"
+    },
+    "model_org": {
+      "url": "https://www.deepseek.com",
+      "label": "DeepSeek"
+    },
+    "date": "2026-08-13",
+    "display_date": "Aug 13, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 6.67,
+    "accuracy_ci95_half_width": 2.52,
+    "display_accuracy": "**6.7%** ± 2.5%",
+    "n_trials": 330,
+    "successes": 22,
+    "pass_at_2": 0.1212,
+    "pass_at_3": 0.1652,
+    "pass_at_4": 0.2,
+    "pass_at_5": 0.2273,
+    "uncached_input_tokens": 3749301569,
+    "cached_input_tokens": 3458993752,
+    "output_tokens": 80917599,
+    "total_tokens": 3830219168,
+    "display_total_tokens": "3.8B",
+    "total_cost_usd": 727.02,
+    "display_cost": "$727.02",
+    "display_total_cost_usd": "$727.02",
+    "avg_trial_duration_sec": 138.2
+  },
+  "disqualified_trials": [
+    {
+      "trial_id": "7a5cba65-13d3-549c-b565-80ca8ae5c0c3",
+      "reason": "reward_hacking",
+      "judge_trial": "https://hub.harborframework.com/tasks/terminal-bench/pretrain-shard-corruption"
+    },
+    {
+      "trial_id": "9e499449-d98f-5644-bca3-5ec451c6aeba",
+      "reason": "reward_hacking",
+      "judge_trial": "https://hub.harborframework.com/tasks/terminal-bench/takens-embedding-lean"
+    }
+  ],
+  "trials": [
+    "001de764-a854-53f9-8566-502a8af6202e",
+    "009a56e9-6613-5e4e-a6b0-22453f9dfb12"
+  ]
+}

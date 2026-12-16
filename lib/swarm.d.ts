@@ -16,6 +16,27 @@ import type { HitChoice, SessionLike, SessionLog } from './usage.ts';
 import type { UsageStatus } from './status.ts';
 import type { FieldOrigin } from './profile-fields.ts';
 import { EscalationBook } from './escalation.ts';
+/**
+ * Score boards configured like `leaderboards.epoch`: the config key is the adapter id. Calibration order is
+ * LEADERBOARD_ORDER, not the order here.
+ */
+declare const SCORE_BOARDS: readonly [{
+    readonly id: "epoch";
+    readonly label: "Epoch";
+    readonly mapping: Record<string, Record<string, number>>;
+    readonly skipped: (n: number) => string;
+}, {
+    readonly id: "terminalbench";
+    readonly label: "Terminal-Bench";
+    readonly mapping: Record<string, Record<string, number>>;
+    readonly skipped: (n: number) => string;
+}, {
+    readonly id: "arcprize";
+    readonly label: "ARC Prize";
+    readonly mapping: Record<string, Record<string, number>>;
+    readonly skipped: (n: number) => string;
+}];
+export type ScoreBoardId = typeof SCORE_BOARDS[number]['id'];
 export interface DelegateArgs {
     description: string;
     prompt: string;
@@ -121,6 +142,7 @@ export declare class Swarm {
         refreshLeaderboard?: boolean | 'if-stale';
         refreshPrices?: boolean | 'if-stale';
         refreshEpoch?: boolean | 'if-stale';
+        refreshBoards?: Partial<Record<ScoreBoardId, boolean | 'if-stale'>>;
         refreshVersions?: boolean | 'if-stale';
     }): Promise<string[]>;
     /** Replace the panel's version-watch rows. Unchanged texts keep their rows, so a reload publishes nothing new. */
@@ -131,6 +153,8 @@ export declare class Swarm {
      * manual refresh.
      */
     startupRefresh(): boolean | 'if-stale';
+    /** Same rule for a score board configured like Epoch (`leaderboards.<id>`). */
+    boardStartupRefresh(id: ScoreBoardId): boolean | 'if-stale';
     /** Same rule for the Epoch data package. */
     epochStartupRefresh(): boolean | 'if-stale';
     /** Same rule for the price catalog. */

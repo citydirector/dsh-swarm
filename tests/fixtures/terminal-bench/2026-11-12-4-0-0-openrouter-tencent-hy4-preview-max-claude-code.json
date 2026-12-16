@@ -1,0 +1,58 @@
+{
+  "leaderboard": "4-0-0",
+  "source_jobs": [
+    "38b5b527-7483-5fd5-9091-c354300b4e0b"
+  ],
+  "source_filter": {
+    "agent": "claude-code",
+    "agent_version": "2.1.311",
+    "model_name": "openrouter/tencent/hy4-preview",
+    "reasoning_effort": "max"
+  },
+  "metadata": {
+    "agent_display": {
+      "url": "https://claude.com/product/claude-code",
+      "label": "Claude Code"
+    },
+    "agent_org": {
+      "url": "https://www.anthropic.com",
+      "label": "Anthropic"
+    },
+    "model_display": {
+      "url": "https://openrouter.ai/tencent/hy4-preview",
+      "label": "Hy4 Preview"
+    },
+    "model_org": {
+      "url": "https://www.tencent.com/",
+      "label": "Tencent"
+    },
+    "date": "2026-08-28",
+    "display_date": "Aug 28, 2026",
+    "reasoning_effort": "max"
+  },
+  "metrics": {
+    "accuracy": 19.39,
+    "accuracy_ci95_half_width": 3.11,
+    "display_accuracy": "**19.4%** ± 3.1%",
+    "n_trials": 330,
+    "successes": 64,
+    "pass_at_2": 0.2773,
+    "pass_at_3": 0.3227,
+    "pass_at_4": 0.3545,
+    "pass_at_5": 0.3788,
+    "uncached_input_tokens": 5933889753,
+    "cached_input_tokens": 5739959488,
+    "output_tokens": 102067572,
+    "total_tokens": 6035957325,
+    "display_total_tokens": "6.0B",
+    "total_cost_usd": 658.09,
+    "display_cost": "$658.09",
+    "display_total_cost_usd": "$658.09",
+    "avg_trial_duration_sec": 6967
+  },
+  "disqualified_trials": [],
+  "trials": [
+    "0099c4e2-d484-5b28-ab21-3adb092aa8c6",
+    "012c8cb1-7f13-51bb-a670-5784686c5169"
+  ]
+}
