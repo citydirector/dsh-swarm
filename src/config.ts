@@ -72,6 +72,20 @@ export type TerminalBenchConfig = EpochConfig
  */
 export type ArcPrizeConfig = EpochConfig
 
+/**
+ * lechmazur creative-writing board (README table, no license stated): comparison score → writing. Same fields as
+ * EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5) and `mapping` is keyed by
+ * `Creative Writing`.
+ */
+export type LechmazurConfig = EpochConfig
+
+/**
+ * OpenCompass 司南 official leaderboard (JSON, data license not stated): the two language sub-scores → chinese. Same
+ * fields as EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5, DeepSeek-V4.1-Flash-1017)
+ * and `mapping` is keyed by `Language Understanding`, `Language Expression and Pragmatics` or `Overall`.
+ */
+export type OpenCompassConfig = EpochConfig
+
 /** How one profile's upstream version is watched (see versions.ts). */
 export interface VersionWatch {
   /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
@@ -158,7 +172,7 @@ export interface Config {
   /** Per-session `swarm` tab (web client) fed by plugin records on the root Session. */
   panel: { enabled: boolean; recent: number; keepEnded: number; debounceMs: number }
   catalogAutofill: boolean
-  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; versions: VersionsConfig }
+  leaderboards: { livebench: LiveBenchConfig; epoch: EpochConfig; terminalbench: TerminalBenchConfig; arcprize: ArcPrizeConfig; lechmazur: LechmazurConfig; opencompass: OpenCompassConfig; versions: VersionsConfig }
   prices: PricesConfig
   /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
   usage: UsageConfig
@@ -381,6 +395,28 @@ export const Config: z<Config> = z.object({
       match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
       pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
       mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（ARC-AGI-3 Standard）→ 能力键与权重，整体替换内置映射。不写就是 reasoning。'),
+      timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    lechmazur: z.object({
+      enabled: z.boolean().default(false).description('从 lechmazur 的创意写作榜（GitHub 仓库 lechmazur/writing 的 README 排行表）读每个模型各思考强度中的最高分，换算成 0–5 写进匹配档案的 writing。会联网。个人研究者维护，仓库没有声明许可证。'),
+      refresh: z.union(['manual', 'startup'] as const).default('manual'),
+      maxAgeDays: z.natural().default(7).description('缓存按天过期：启用后，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/lechmazur.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
+      aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 榜上的模型名，不带括号里的思考强度和脚注符号（如 Claude Opus 5.5、DeepSeek V4.1 Flash）。榜上的名字不带日期版本。'),
+      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
+      pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
+      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（Creative Writing）→ 能力键与权重，整体替换内置映射。不写就是 writing。'),
+      timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    opencompass: z.object({
+      enabled: z.boolean().default(false).description('从司南 OpenCompass 官方榜单的数据文件（cdn.opencompass.org.cn）读语言理解、语言表达与语用两项分数，换算成 0–5 写进匹配档案的 chinese。会联网。榜单没有单列中文维度，这两项是最接近的；数据没有写明许可证。'),
+      refresh: z.union(['manual', 'startup'] as const).default('manual'),
+      maxAgeDays: z.natural().default(7).description('缓存按天过期：启用后，启动发现没有缓存、或缓存超过这么多天，就自动拉取一次，失败则继续用旧缓存并提醒。0 表示缓存永不过期（没有缓存时仍拉一次）。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/opencompass.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
+      aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 榜上的模型名，不带括号里的思考强度（如 Claude Opus 5.5、DeepSeek-V4.1-Flash-1017）。名字里的日期版本要写上。'),
+      match: z.union(['segment', 'exact'] as const).default('segment').description('没写别名、又没有完全同名时，segment 接受名字片段唯一命中的那一行；exact 只认完全同名。不带日期版本的档案名不会命中带日期版本的行。'),
+      pinned: z.array(z.string()).default([]).description('档案 id 列表：榜上出现更新的日期版本时，列在这里的档案照常套用所绑定版本的分数（仍给提示）。'),
+      mapping: z.dict(z.dict(z.number().min(0))).description('榜单类别（Language Understanding、Language Expression and Pragmatics、Overall）→ 能力键与权重，整体替换内置映射。不写就是前两项各占一份写进 chinese；想改用总分写 { "Overall": { "chinese": 1 } }。'),
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     versions: z.object({

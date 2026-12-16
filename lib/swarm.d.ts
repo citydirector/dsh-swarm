@@ -35,6 +35,16 @@ declare const SCORE_BOARDS: readonly [{
     readonly label: "ARC Prize";
     readonly mapping: Record<string, Record<string, number>>;
     readonly skipped: (n: number) => string;
+}, {
+    readonly id: "lechmazur";
+    readonly label: "lechmazur Writing";
+    readonly mapping: Record<string, Record<string, number>>;
+    readonly skipped: (n: number) => string;
+}, {
+    readonly id: "opencompass";
+    readonly label: "OpenCompass";
+    readonly mapping: Record<string, Record<string, number>>;
+    readonly skipped: (n: number) => string;
 }];
 export type ScoreBoardId = typeof SCORE_BOARDS[number]['id'];
 export interface DelegateArgs {

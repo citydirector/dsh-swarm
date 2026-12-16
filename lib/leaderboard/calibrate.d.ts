@@ -129,8 +129,9 @@ export declare function calibrate(profiles: Profile[], snapshot: BoardSnapshot, 
 }): CalibrationReport;
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
- * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench and ARC Prize
- * come after Epoch: each is the dedicated board for one key (agentic, reasoning) that Epoch also fills.
+ * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench, ARC Prize, lechmazur
+ * and OpenCompass come after Epoch: each is the dedicated board for one key (agentic, reasoning, writing, chinese)
+ * that Epoch may also fill.
  */
 export declare const LEADERBOARD_ORDER: readonly string[];
 export interface CalibrationSource {
@@ -177,5 +178,5 @@ export declare function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCo
     maxAgeDays?: number;
     now?: number;
 }): Promise<LoadSnapshotResult>;
-/** Adapter registry. LiveBench, Epoch, Terminal-Bench and ARC Prize are implemented. */
+/** Adapter registry. LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
 export declare const ADAPTERS: Record<string, LeaderboardAdapter>;

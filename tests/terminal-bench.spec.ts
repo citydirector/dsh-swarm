@@ -252,7 +252,7 @@ describe('calibration from Terminal-Bench', () => {
   })
 
   it('calibrates after Epoch, so agentic comes from Terminal-Bench and the rest stays Epoch\'s', () => {
-    expect(LEADERBOARD_ORDER).toEqual(['livebench', 'epoch', 'terminalbench', 'arcprize'])
+    expect(LEADERBOARD_ORDER).toEqual(['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass'])
     const make = () => normalizeProfiles([
       { id: 'm', route: { provider: 'p', model: 'gpt-6.3-astra' } },
       { id: 'u', route: { provider: 'p', model: 'gpt-6.3-astra' }, strengths: { agentic: 1 } },

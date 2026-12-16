@@ -1,0 +1,299 @@
+{
+ "_fixture": "Excerpt of https://cdn.opencompass.org.cn/assets/lm/data-lm-ability_official.json, fetched 2026-12-15 (OpenCompass Large Model Leaderboard V3.0, updated 2026-11-20): 14 of its 27 models, and only the fields the adapter reads plus model_link. Values are copied unchanged. The data license is not stated; the excerpt is kept as a test fixture only.",
+ "modelBase": {
+  "claude-opus-5-5": {
+   "model": "Claude Opus 5.5 (max)",
+   "org": "Anthropic",
+   "model_link": "https://www.anthropic.com/claude-opus-5-5",
+   "date": "2026/10/23"
+  },
+  "claude-sonnet-5-5": {
+   "model": "Claude Sonnet 5.5 (max)",
+   "org": "Anthropic",
+   "model_link": "https://www.anthropic.com/claude-sonnet-5-5",
+   "date": "2026/10/23"
+  },
+  "gpt-6.2-astra": {
+   "model": "GPT-6.2 Astra (max)",
+   "org": "OpenAI",
+   "model_link": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+   "date": "2026/11/19"
+  },
+  "gpt-6-astra": {
+   "model": "GPT-6 Astra (max)",
+   "org": "OpenAI",
+   "model_link": "https://developers.openai.com/api/docs/models/gpt-6-astra",
+   "date": "2026/10/23"
+  },
+  "deepseek-flash": {
+   "model": "DeepSeek-V4.1-Flash-1017 (max)",
+   "org": "DeepSeek",
+   "model_link": "https://www.deepseek.com/",
+   "date": "2026/10/23"
+  },
+  "deepseek-v4-pro-0813": {
+   "model": "DeepSeek-V4-Pro-0813 (max)",
+   "org": "DeepSeek",
+   "model_link": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813",
+   "date": "2026/10/23"
+  },
+  "kimi-k3.1-pro": {
+   "model": "Kimi K3.1 Pro (max)",
+   "org": "Moonshot AI",
+   "model_link": "https://www.kimi.ai/blog/kimi-k3-1-pro",
+   "date": "2026/10/28"
+  },
+  "qwen4-max": {
+   "model": "Qwen4-Max (xhigh)",
+   "org": "Alibaba",
+   "model_link": "https://platform.qianwenai.com/docs/developer-guides/getting-started/latest-model",
+   "date": "2026/11/17"
+  },
+  "hy4": {
+   "model": "Hy4 (high)",
+   "org": "Tencent",
+   "model_link": "https://hunyuan.tencent.com/research/hy4",
+   "date": "2026/11/05"
+  },
+  "hy4-preview": {
+   "model": "Hy4 preview (high)",
+   "org": "Tencent",
+   "model_link": "https://huggingface.co/tencent/Hy4-preview",
+   "date": "2026/10/23"
+  },
+  "MiniMax-M3": {
+   "model": "MiniMax-M3",
+   "org": "MiniMax",
+   "model_link": "https://huggingface.co/MiniMaxAI/MiniMax-M3",
+   "date": "2026/10/23"
+  },
+  "ling-3.1-flash": {
+   "model": "Ling-3.1-flash",
+   "org": "Ant Group",
+   "model_link": "https://huggingface.co/inclusionAI",
+   "date": "2026/10/23"
+  },
+  "gemini-4-argon": {
+   "model": "Gemini 4 Argon (high)",
+   "org": "Google DeepMind",
+   "model_link": "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+   "date": "2026/10/23"
+  },
+  "step-5-preview": {
+   "model": "Step 5 Preview (high)",
+   "org": "StepFun",
+   "model_link": "https://platform.stepfun.ai/docs/en/guides/models/step-5-preview",
+   "date": "2026/10/23"
+  }
+ },
+ "OverallTable": [
+  {
+   "key": "kimi-k3.1-pro",
+   "Average": 78.47
+  },
+  {
+   "key": "claude-opus-5-5",
+   "Average": 78.25
+  },
+  {
+   "key": "gpt-6.2-astra",
+   "Average": 76.01
+  },
+  {
+   "key": "claude-sonnet-5-5",
+   "Average": 75.56
+  },
+  {
+   "key": "gpt-6-astra",
+   "Average": 74.3
+  },
+  {
+   "key": "gemini-4-argon",
+   "Average": 72.52
+  },
+  {
+   "key": "qwen4-max",
+   "Average": 71.82
+  },
+  {
+   "key": "hy4",
+   "Average": 70.65
+  },
+  {
+   "key": "deepseek-flash",
+   "Average": 70.4
+  },
+  {
+   "key": "hy4-preview",
+   "Average": 68.63
+  },
+  {
+   "key": "deepseek-v4-pro-0813",
+   "Average": 66.38
+  },
+  {
+   "key": "step-5-preview",
+   "Average": 64.72
+  },
+  {
+   "key": "ling-3.1-flash",
+   "Average": 63.17
+  },
+  {
+   "key": "MiniMax-M3",
+   "Average": 60.4
+  }
+ ],
+ "AbstractionTable": [
+  {
+   "key": "gpt-6.2-astra",
+   "Average": 82.5,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "claude-sonnet-5-5",
+   "Average": 80,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "gpt-6-astra",
+   "Average": 80,
+   "LanguageUnderstanding": 80
+  },
+  {
+   "key": "kimi-k3.1-pro",
+   "Average": 80,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "hy4-preview",
+   "Average": 77.5,
+   "LanguageUnderstanding": 60
+  },
+  {
+   "key": "claude-opus-5-5",
+   "Average": 75,
+   "LanguageUnderstanding": 60
+  },
+  {
+   "key": "deepseek-flash",
+   "Average": 72.5,
+   "LanguageUnderstanding": 80
+  },
+  {
+   "key": "deepseek-v4-pro-0813",
+   "Average": 72.5,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "hy4",
+   "Average": 69.23,
+   "LanguageUnderstanding": 60
+  },
+  {
+   "key": "gemini-4-argon",
+   "Average": 67.5,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "qwen4-max",
+   "Average": 67.5,
+   "LanguageUnderstanding": 70
+  },
+  {
+   "key": "step-5-preview",
+   "Average": 64.1,
+   "LanguageUnderstanding": 80
+  },
+  {
+   "key": "ling-3.1-flash",
+   "Average": 58.97,
+   "LanguageUnderstanding": 60
+  },
+  {
+   "key": "MiniMax-M3",
+   "Average": 55,
+   "LanguageUnderstanding": 50
+  }
+ ],
+ "InteractionTable": [
+  {
+   "key": "gemini-4-argon",
+   "Average": 79.31,
+   "LanguageExpressionAndPragmatics": 100
+  },
+  {
+   "key": "kimi-k3.1-pro",
+   "Average": 75.86,
+   "LanguageExpressionAndPragmatics": 77.78
+  },
+  {
+   "key": "qwen4-max",
+   "Average": 75.86,
+   "LanguageExpressionAndPragmatics": 88.89
+  },
+  {
+   "key": "claude-opus-5-5",
+   "Average": 72.41,
+   "LanguageExpressionAndPragmatics": 77.78
+  },
+  {
+   "key": "hy4",
+   "Average": 72.41,
+   "LanguageExpressionAndPragmatics": 88.89
+  },
+  {
+   "key": "claude-sonnet-5-5",
+   "Average": 71.43,
+   "LanguageExpressionAndPragmatics": 75
+  },
+  {
+   "key": "ling-3.1-flash",
+   "Average": 65.52,
+   "LanguageExpressionAndPragmatics": 66.67
+  },
+  {
+   "key": "gpt-6.2-astra",
+   "Average": 65.52,
+   "LanguageExpressionAndPragmatics": 88.89
+  },
+  {
+   "key": "step-5-preview",
+   "Average": 64.29,
+   "LanguageExpressionAndPragmatics": 75
+  },
+  {
+   "key": "deepseek-flash",
+   "Average": 62.07,
+   "LanguageExpressionAndPragmatics": 77.78
+  },
+  {
+   "key": "gpt-6-astra",
+   "Average": 62.07,
+   "LanguageExpressionAndPragmatics": 66.67
+  },
+  {
+   "key": "hy4-preview",
+   "Average": 62.07,
+   "LanguageExpressionAndPragmatics": 77.78
+  },
+  {
+   "key": "MiniMax-M3",
+   "Average": 58.62,
+   "LanguageExpressionAndPragmatics": 66.67
+  },
+  {
+   "key": "deepseek-v4-pro-0813",
+   "Average": 58.62,
+   "LanguageExpressionAndPragmatics": 77.78
+  }
+ ],
+ "globalData": {
+  "commonTableMeta": {
+   "tableDesc": {
+    "zh-CN": "2026-11-20 更新 · 司南官方评测榜单V3.0",
+    "en-US": "Updated 2026-11-20 · OpenCompass Large Model Leaderboard V3.0"
+   }
+  }
+ }
+}

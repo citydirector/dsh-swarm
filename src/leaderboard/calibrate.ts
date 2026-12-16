@@ -2,7 +2,7 @@
  * Shared leaderboard plumbing: name matching through an alias table (exact
  * normalized names only), percentile scaling to 0–5, calibration that never
  * overwrites user values, a timestamped disk cache with offline fallback, and
- * the adapter registry (LiveBench, Epoch, Terminal-Bench and ARC Prize implemented; others are interface stubs).
+ * the adapter registry (LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass implemented; others are interface stubs).
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -15,6 +15,8 @@ import { liveBenchAdapter } from './livebench.ts'
 import { epochAdapter } from './epoch.ts'
 import { terminalBenchAdapter } from './terminal-bench.ts'
 import { arcPrizeAdapter } from './arc-prize.ts'
+import { lechmazurAdapter } from './lechmazur.ts'
+import { openCompassAdapter } from './opencompass.ts'
 import { Ledger } from '../state.ts'
 
 /** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
@@ -404,10 +406,11 @@ export function calibrate(profiles: Profile[], snapshot: BoardSnapshot, aliases:
 
 /**
  * Order in which leaderboard sources calibrate: a later source overwrites the strengths an earlier one
- * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench and ARC Prize
- * come after Epoch: each is the dedicated board for one key (agentic, reasoning) that Epoch also fills.
+ * wrote for the same key (never user-written ones), so the last listed wins. Terminal-Bench, ARC Prize, lechmazur
+ * and OpenCompass come after Epoch: each is the dedicated board for one key (agentic, reasoning, writing, chinese)
+ * that Epoch may also fill.
  */
-export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch', 'terminalbench', 'arcprize']
+export const LEADERBOARD_ORDER: readonly string[] = ['livebench', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass']
 
 export interface CalibrationSource {
   id: string
@@ -511,12 +514,14 @@ function stub(id: string, title: string, homepage: string): LeaderboardAdapter {
   return { id, title, homepage, license: 'unknown — check before use', implemented: false, fetchSnapshot: () => Promise.reject(new NotImplementedAdapterError(id)) }
 }
 
-/** Adapter registry. LiveBench, Epoch, Terminal-Bench and ARC Prize are implemented. */
+/** Adapter registry. LiveBench, Epoch, Terminal-Bench, ARC Prize, lechmazur and OpenCompass are implemented. */
 export const ADAPTERS: Record<string, LeaderboardAdapter> = {
   livebench: liveBenchAdapter,
   epoch: epochAdapter,
   terminalbench: terminalBenchAdapter,
   arcprize: arcPrizeAdapter,
+  lechmazur: lechmazurAdapter,
+  opencompass: openCompassAdapter,
   'aider-polyglot': stub('aider-polyglot', 'Aider polyglot', 'https://aider.chat/docs/leaderboards/'),
   lmarena: stub('lmarena', 'LMArena', 'https://lmarena.ai/leaderboard'),
   'swe-bench': stub('swe-bench', 'SWE-bench', 'https://www.swebench.com/'),

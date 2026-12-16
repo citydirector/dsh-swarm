@@ -64,6 +64,18 @@ export type TerminalBenchConfig = EpochConfig;
  * EpochConfig; `aliases` name the board's display name and `mapping` is keyed by `ARC-AGI-3 Standard`.
  */
 export type ArcPrizeConfig = EpochConfig;
+/**
+ * lechmazur creative-writing board (README table, no license stated): comparison score → writing. Same fields as
+ * EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5) and `mapping` is keyed by
+ * `Creative Writing`.
+ */
+export type LechmazurConfig = EpochConfig;
+/**
+ * OpenCompass 司南 official leaderboard (JSON, data license not stated): the two language sub-scores → chinese. Same
+ * fields as EpochConfig; `aliases` name the model without its reasoning setting (Claude Opus 5.5, DeepSeek-V4.1-Flash-1017)
+ * and `mapping` is keyed by `Language Understanding`, `Language Expression and Pragmatics` or `Overall`.
+ */
+export type OpenCompassConfig = EpochConfig;
 /** How one profile's upstream version is watched (see versions.ts). */
 export interface VersionWatch {
     /** `providerId/modelId` on models.dev: the API name the profile's route really calls. */
@@ -172,6 +184,8 @@ export interface Config {
         epoch: EpochConfig;
         terminalbench: TerminalBenchConfig;
         arcprize: ArcPrizeConfig;
+        lechmazur: LechmazurConfig;
+        opencompass: OpenCompassConfig;
         versions: VersionsConfig;
     };
     prices: PricesConfig;

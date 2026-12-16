@@ -39,6 +39,8 @@ import type { CalibrationSource } from './leaderboard/calibrate.ts'
 import { EPOCH_MAPPING, mappingOption } from './leaderboard/epoch.ts'
 import { TB_MAPPING } from './leaderboard/terminal-bench.ts'
 import { ARC_MAPPING } from './leaderboard/arc-prize.ts'
+import { LM_MAPPING } from './leaderboard/lechmazur.ts'
+import { OC_MAPPING } from './leaderboard/opencompass.ts'
 import { loadVersions } from './versions.ts'
 import type { VersionsResult } from './versions.ts'
 import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
@@ -63,6 +65,8 @@ const SCORE_BOARDS = [
   { id: 'epoch', label: 'Epoch', mapping: EPOCH_MAPPING, skipped: (n: number) => `Epoch 数据包里 ${n} 个基准不可用，对应能力键这次不校准` },
   { id: 'terminalbench', label: 'Terminal-Bench', mapping: TB_MAPPING, skipped: (n: number) => `Terminal-Bench 有 ${n} 条提交没有采用` },
   { id: 'arcprize', label: 'ARC Prize', mapping: ARC_MAPPING, skipped: (n: number) => `ARC Prize 榜单有 ${n} 行没有采用` },
+  { id: 'lechmazur', label: 'lechmazur Writing', mapping: LM_MAPPING, skipped: (n: number) => `lechmazur Writing 榜单有 ${n} 行没有采用` },
+  { id: 'opencompass', label: 'OpenCompass', mapping: OC_MAPPING, skipped: (n: number) => `OpenCompass 榜单有 ${n} 个模型没有采用` },
 ] as const
 export type ScoreBoardId = typeof SCORE_BOARDS[number]['id']
 
@@ -255,7 +259,7 @@ export class Swarm {
     const lbRefresh = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' ? 'if-stale' as const : false
     const lbLoad = lb.enabled ? loadSnapshot(ADAPTERS.livebench!, { fetch: this.fetchImpl, timeoutMs: lb.timeoutMs },
       { generation: lb.generation, release: lb.release }, lb.cacheFile, lbRefresh, { maxAgeDays: lb.maxAgeDays }) : undefined
-    // Score boards (Epoch, Terminal-Bench, ARC Prize) share one config shape. Each has its own startup refresh
+    // Score boards (Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass) share one config shape. Each has its own startup refresh
     // setting; /swarm-scores refresh passes only refreshLeaderboard and refreshes them too.
     const boards = SCORE_BOARDS.map((board) => {
       const cfg = this.config.leaderboards[board.id]
@@ -294,7 +298,7 @@ export class Swarm {
     const unknownTasks = Object.keys(this.config.effort?.byTask ?? {}).filter(k => !this.taskTypes.some(t => t.id === k))
     if (unknownTasks.length) warnings.push(`effort.byTask 里的任务类型 ${unknownTasks.join(', ')} 不存在，已忽略。`)
     // All boards load independently; calibration then runs in LEADERBOARD_ORDER (LiveBench, Epoch, Terminal-Bench,
-    // ARC Prize), so a later board wins a strength key an earlier one also provides (user-written values are
+    // ARC Prize, lechmazur, OpenCompass), so a later board wins a strength key an earlier one also provides (user-written values are
     // never touched).
     const sources: CalibrationSource[] = []
     const versionNotices: string[] = []
@@ -307,7 +311,7 @@ export class Swarm {
       versionNotices.push(...res.notices)
       watchOpts = { served: res.served, versionDates: res.dates }
     } else if (watching) {
-      warnings.push('上游版本监测已启用，但没有启用任何榜单（leaderboards 下的 livebench、epoch、terminalbench、arcprize），这次不查询。')
+      warnings.push('上游版本监测已启用，但没有启用任何榜单（leaderboards 下的 livebench、epoch、terminalbench、arcprize、lechmazur、opencompass），这次不查询。')
     }
     if (lb.enabled) {
       const res = await lbLoad!
@@ -396,7 +400,7 @@ export class Swarm {
   }
 
   start(): void {
-    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh(), refreshBoards: { terminalbench: this.boardStartupRefresh('terminalbench'), arcprize: this.boardStartupRefresh('arcprize') }, refreshVersions: 'if-stale' })
+    this.ready = this.loadProfiles({ refreshLeaderboard: this.startupRefresh(), refreshPrices: this.priceStartupRefresh(), refreshEpoch: this.epochStartupRefresh(), refreshBoards: { terminalbench: this.boardStartupRefresh('terminalbench'), arcprize: this.boardStartupRefresh('arcprize'), lechmazur: this.boardStartupRefresh('lechmazur'), opencompass: this.boardStartupRefresh('opencompass') }, refreshVersions: 'if-stale' })
       .then(() => undefined, (error: unknown) => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) })
   }
 
