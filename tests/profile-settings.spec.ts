@@ -990,7 +990,7 @@ describe('settings page with profiles', () => {
     expect(isOpen(html, 'data-swarm-section="log"')).toBe(false)
     // One sentence says where the file is, what it records and when it rolls over.
     const intro = html.slice(at('data-log-intro'), html.indexOf('</p>', at('data-log-intro')))
-    for (const part of ['/data/.dsh-swarm/plugin.log.jsonl', '1 MiB', '最近 200 条', '最新的在上', '改名为 .1', '只留一个旧文件', '最近 24 小时']) expect([part, intro.includes(part)]).toEqual([part, true])
+    for (const part of ['/data/.dsh-swarm/plugin.log.jsonl', '1 MiB', '合计最多约 2 MiB', '同一条警告 24 小时内只记一次', '最近 200 条', '最新的在上', '改名为 .1', '只留一个旧文件', '最近 24 小时内不同警告']) expect([part, intro.includes(part)]).toEqual([part, true])
     // Entries in the order sent, each with local time to the second and its level mark; the text is escaped.
     const rows = html.match(/data-log-entry=""/g) ?? []
     expect(rows).toHaveLength(4)

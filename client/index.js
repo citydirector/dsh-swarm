@@ -4063,7 +4063,7 @@ window.__ModuleLoader__.load({
           failed: "保存被拒绝：",
           log: {
             title: "插件日志",
-            on: (path, size) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始。标题旁的警告数只算最近 24 小时。`,
+            on: (path, size, total) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
             off: "日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。",
             all: "全部",
             warnOnly: "只看警告",
@@ -4168,7 +4168,7 @@ window.__ModuleLoader__.load({
           failed: "The save was refused: ",
           log: {
             title: "Plugin log",
-            on: (path, size) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty. The warning count beside the title covers the last 24 hours only.`,
+            on: (path, size, total) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
             off: "The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.",
             all: "All",
             warnOnly: "Warnings only",
@@ -4619,7 +4619,7 @@ window.__ModuleLoader__.load({
             count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
             attrs: { id: LOG_ANCHOR, "data-swarm-section": "log" },
             children: [
-              h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes))),
+              h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
               h(
                 "div",
                 { key: "bar", style: S2.actions, "data-log-bar": "" },

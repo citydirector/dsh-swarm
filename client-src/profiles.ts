@@ -93,7 +93,7 @@ export const PROFILE_COPY = {
     blocked: '上面的开关有未保存的改动，请先保存或放弃。', failed: '保存被拒绝：',
     log: {
       title: '插件日志',
-      on: (path: string, size: string) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始。标题旁的警告数只算最近 24 小时。`,
+    on: (path: string, size: string, total: string) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。同一条警告 24 小时内只记一次。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始，合计最多约 ${total}。标题旁的警告数是最近 24 小时内不同警告的条数。`,
       off: '日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。',
       all: '全部', warnOnly: '只看警告',
       count: (n: number, warnings: number) => `共 ${n} 条，警告 ${warnings} 条`,
@@ -152,7 +152,7 @@ export const PROFILE_COPY = {
     blocked: 'The switches above have unsaved changes; save or discard them first.', failed: 'The save was refused: ',
     log: {
       title: 'Plugin log',
-      on: (path: string, size: string) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty. The warning count beside the title covers the last 24 hours only.`,
+    on: (path: string, size: string, total: string) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. The same warning is recorded once per 24 hours. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty, so the log holds about ${total} at most. The warning count beside the title counts distinct warnings of the last 24 hours.`,
       off: 'The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.',
       all: 'All', warnOnly: 'Warnings only',
       count: (n: number, warnings: number) => `${n} ${n === 1 ? 'entry' : 'entries'}, ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`,
@@ -543,7 +543,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       key: 'log', level: 1, open: false, title: lt.title, count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : undefined,
       attrs: { id: LOG_ANCHOR, 'data-swarm-section': 'log' },
       children: [
-        h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes))),
+    h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes), formatBytes(log.maxBytes * 2))),
         h('div', { key: 'bar', style: S.actions, 'data-log-bar': '' },
           tab('all', lt.all), tab('warn', lt.warnOnly),
           h('span', { key: 'count', style: S.sub, 'data-log-count': '' }, lt.count(log.entries.length, warnings)),

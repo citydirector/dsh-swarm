@@ -435,7 +435,7 @@ export const Config: z<Config> = z.object({
   }).default({} as never),
   log: z.object({
     file: z.string().default('$DSH_HOME/.dsh-swarm/plugin.log.jsonl').description('插件日志：每行一个 JSON（at、level、text），记插件发给宿主日志的提示和警告，设置页的「插件日志」读它。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录；空字符串表示不写文件。'),
-    maxBytes: z.natural().min(1024).default(1_048_576).description('单个日志文件的大小上限（字节）。再写一行会超过时，当前文件改名为 <file>.1（只留这一个旧文件），新文件从空开始。'),
+    maxBytes: z.natural().min(1024).default(262_144).description('单个日志文件的大小上限（字节）。再写一行会超过时，当前文件改名为 <file>.1（只留这一个旧文件），新文件从空开始，所以两个文件合计最多约 2 倍。'),
   }).default({} as never),
   result: z.object({
     structured: z.boolean().default(false).description('子代理用 structured_output 交结构化结果（status/summary/changes/evidence/unverified/next）。只在子代理提供方支持 outputSchema 时生效，不支持时照常文本回报并在委派结果里注明。'),

@@ -1,5 +1,6 @@
 import type { LogEntry, LogView } from './profile-fields.ts';
 export declare const DEFAULT_LOG_FILE = "$DSH_HOME/.dsh-swarm/plugin.log.jsonl";
+/** Per file; with the one old file kept, the log holds at most twice this. */
 export declare const DEFAULT_LOG_MAX_BYTES: number;
 /** A longer message is cut when written, so one line cannot outgrow the file limit. */
 export declare const MAX_LOG_TEXT = 4000;
@@ -16,6 +17,8 @@ export declare class PluginLog {
     private readonly host;
     private writing;
     private failed;
+    /** Warning text → time last written; read from the files on the first warning. */
+    private warned;
     private readonly file;
     private readonly maxBytes;
     private readonly now;
@@ -32,13 +35,15 @@ export declare class PluginLog {
     flush(): Promise<void>;
     private emit;
     private record;
+    /** True when the same warning was written less than LOG_RECENT_MS ago; otherwise records it as written now. */
+    private repeated;
     private append;
     /** The first failure is reported to the Host once; later ones stay silent so a broken disk does not flood its log. */
     private fail;
 }
 /** Entries of JSONL text in file order; blank and damaged lines are skipped, so one bad line never hides the rest. */
 export declare function parseLog(text: string): LogEntry[];
-/** The last `limit` entries of `<file>.1` followed by `<file>`, oldest first, and the warnings of the last 24 hours among all lines read. */
+/** The last `limit` entries of `<file>.1` followed by `<file>`, oldest first, and the distinct warnings of the last 24 hours among all lines read. */
 export declare function readLog(file: string, options?: {
     limit?: number;
     now?: number;

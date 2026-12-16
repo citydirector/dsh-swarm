@@ -79,6 +79,35 @@ describe('writing', () => {
     await log.flush()
     expect(fileLines(file).map(e => e.text)).toEqual(['lost to the Host'])
   })
+
+  it('writes the same warning once per 24 hours, keeps every info, and still forwards each warning to the Host', async () => {
+    const h = host()
+    const file = join(dir(), 'p.jsonl')
+    const clock = { t: NOON }
+    const log = new PluginLog(() => h.logger, { file, now: () => clock.t })
+    log.warn('board lacks 1214'); log.info('loaded'); log.warn('other')
+    clock.t = NOON + 23 * HOUR
+    log.warn('board lacks 1214'); log.info('loaded')
+    clock.t = NOON + 24 * HOUR
+    log.warn('board lacks 1214')
+    await log.flush()
+    expect(fileLines(file).map(e => [e.at.slice(8, 16), e.level, e.text])).toEqual([
+      ['15T12:00', 'warn', 'board lacks 1214'], ['15T12:00', 'info', 'loaded'], ['15T12:00', 'warn', 'other'],
+      ['16T11:00', 'info', 'loaded'],
+      ['16T12:00', 'warn', 'board lacks 1214'],
+    ])
+    expect(h.calls.filter(c => c[1] === 'board lacks 1214')).toHaveLength(3)
+  })
+
+  it('after a restart, reads the recent warnings of both files before writing one again', async () => {
+    const file = join(dir(), 'p.jsonl')
+    writeFileSync(`${file}.1`, entryLine(NOON - 2 * HOUR, 'warn', 'in the old file'), 'utf8')
+    writeFileSync(file, entryLine(NOON - 25 * HOUR, 'warn', 'a day old') + entryLine(NOON - HOUR, 'warn', 'an hour old') + entryLine(NOON - HOUR, 'info', 'info only'), 'utf8')
+    const log = new PluginLog(() => host().logger, { file, now: () => NOON })
+    for (const t of ['in the old file', 'a day old', 'an hour old', 'info only', 'new']) log.warn(t)
+    await log.flush()
+    expect(fileLines(file).slice(3).map(e => e.text)).toEqual(['a day old', 'info only', 'new'])
+  })
 })
 
 describe('rollover', () => {
@@ -185,6 +214,13 @@ describe('reading', () => {
     expect(logView(file, 1024, { now: NOON + 30 * HOUR }).recentWarnings).toBe(0)
   })
 
+  it('counts a warning repeated in the last 24 hours once', () => {
+    const file = join(dir(), 'p.jsonl')
+    writeFileSync(`${file}.1`, entryLine(NOON - 20 * HOUR, 'warn', 'same'), 'utf8')
+    writeFileSync(file, entryLine(NOON - 2 * HOUR, 'warn', 'same') + entryLine(NOON - HOUR, 'warn', 'same') + entryLine(NOON - HOUR, 'warn', 'other'), 'utf8')
+    expect(logView(file, 1024, { now: NOON }).recentWarnings).toBe(2)
+  })
+
   it('shows nothing, with no path, when the file is switched off', () => {
     expect(logView('', 2048, { now: NOON })).toEqual({ file: '', maxBytes: 2048, entries: [], recentWarnings: 0 })
   })
@@ -245,6 +281,6 @@ describe('the plugin writes its messages to the log', () => {
 
   it('the config has the documented defaults', () => {
     const c = Config({} as never) as unknown as { log: { file: string; maxBytes: number } }
-    expect(c.log).toEqual({ file: '$DSH_HOME/.dsh-swarm/plugin.log.jsonl', maxBytes: 1048576 })
+    expect(c.log).toEqual({ file: '$DSH_HOME/.dsh-swarm/plugin.log.jsonl', maxBytes: 262144 })
   })
 })
