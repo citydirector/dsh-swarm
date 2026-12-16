@@ -39,8 +39,26 @@ export interface BoardDoc {
     };
     /** Approximate download per refresh, for the refresh help. */
     size: Pair;
+    /** What the board's heading on the settings page says about the source; keys and license are taken from above. */
+    facts: {
+        publisher: Pair;
+        measures: Pair;
+        cadence: Pair;
+    };
 }
+/** The five facts every score source states under its heading on the settings page. */
+export interface SourceFacts {
+    publisher: Pair;
+    measures: Pair;
+    keys: Pair;
+    license: Pair;
+    cadence: Pair;
+}
+/** What the plugin does on its side of every online source: cache age and the manual refresh. */
+export declare const CACHE_CADENCE: Pair;
 export declare const BOARD_DOCS: readonly BoardDoc[];
+/** What a board's heading states: publisher, what is measured, keys, license and update cadence (source side, then plugin side). */
+export declare function boardFacts(b: BoardDoc): SourceFacts;
 /** The three rows of a board in the settings table. */
 export declare function boardFields(b: BoardDoc): SettingField[];
 /** Per-value hints of a board's switch and choices, keyed like VALUE_HINTS. */

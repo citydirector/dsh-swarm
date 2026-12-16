@@ -118,6 +118,15 @@ export const MUTANTS = [
   // Settings page entries of the per-dimension boards.
   { id: 'board-source-label', file: 'src/profile-fields.ts', find: "case 'leaderboard': return isBoardSource(input.origin) ? input.origin : 'leaderboard'", replace: "case 'leaderboard': return input.origin === 'epoch' ? 'epoch' : 'leaderboard'", spec: 'tests/profile-settings.spec.ts', rule: 'a strength from any score board names that board on the card' },
   { id: 'board-settings-rows', file: 'src/settings-fields.ts', find: '      ...BOARD_DOCS.flatMap(boardFields),', replace: '      ...BOARD_DOCS.slice(1).flatMap(boardFields),', spec: 'tests/settings.spec.ts', rule: 'every score board has its switch, refresh and match rows on the settings page' },
+  // /swarm-scores refresh reaches every enabled source.
+  { id: 'refresh-boards', file: 'src/swarm.ts', find: 'const want = options.refreshBoards?.[board.id] ?? options.refreshLeaderboard', replace: 'const want = options.refreshBoards?.[board.id]', spec: 'tests/refresh.spec.ts', rule: 'refresh fetches every enabled score board' },
+  { id: 'refresh-prices', file: 'src/swarm.ts', find: 'const wantPrices = options.refreshPrices ?? options.refreshLeaderboard', replace: 'const wantPrices = options.refreshPrices', spec: 'tests/refresh.spec.ts', rule: 'refresh fetches the enabled price table' },
+  { id: 'refresh-versions', file: 'src/swarm.ts', find: 'const wantVersions = options.refreshVersions ?? options.refreshLeaderboard', replace: 'const wantVersions = options.refreshVersions', spec: 'tests/refresh.spec.ts', rule: 'refresh queries the enabled version watch' },
+  { id: 'refresh-all-flag', file: 'src/swarm.ts', find: 'return this.loadProfiles({ refreshLeaderboard: true })', replace: "return this.loadProfiles({ refreshLeaderboard: 'if-stale' })", spec: 'tests/refresh.spec.ts', rule: 'refresh ignores fresh caches' },
+  // Settings page layout: legend, source facts, default fold state.
+  { id: 'legend-missing-source', file: 'client-src/profiles.ts', find: '...g.ids.flatMap(id => [', replace: '...g.ids.slice(1).flatMap(id => [', spec: 'tests/profile-settings.spec.ts', rule: 'the legend explains every source tag, so none is left out of a cluster' },
+  { id: 'source-fact-empty', file: 'src/board-settings.ts', find: "publisher: ['OpenCompass 司南（上海人工智能实验室）官方榜 V3.0，数据是它 CDN 上的 JSON 文件（约 87 KB）。', ", replace: "publisher: ['', ", spec: 'tests/settings.spec.ts', rule: 'every score source states who publishes it' },
+  { id: 'groups-all-open', file: 'client-src/settings.ts', find: 'open: OPEN_GROUPS.has(g.id),', replace: 'open: true,', spec: 'tests/settings.spec.ts', rule: 'only the general group starts open; the others start folded' },
 ]
 
 function runSpec(spec) {

@@ -8,11 +8,17 @@ import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { Config } from '../src/config.ts'
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
+import { FACT_LABELS, GROUP_BLOCKS, GROUP_NOTES } from '../src/settings-layout.ts'
+import { ARC_MAPPING } from '../src/leaderboard/arc-prize.ts'
+import { EPOCH_MAPPING } from '../src/leaderboard/epoch.ts'
+import { LM_MAPPING } from '../src/leaderboard/lechmazur.ts'
+import { OC_MAPPING } from '../src/leaderboard/opencompass.ts'
+import { TB_MAPPING } from '../src/leaderboard/terminal-bench.ts'
 import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { ROW_KEY, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
+import { HEADING_LEVELS, OPEN_GROUPS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -166,7 +172,10 @@ describe('settings page', () => {
     try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
     expect(html.match(/data-setting-help=/g)).toHaveLength(SETTING_FIELDS.length)
     // The open attribute, not the letters: a field key such as leaderboards.opencompass contains "open".
-    expect(html).not.toMatch(/<details[^>]*\sopen(?=[\s=>])/)
+    // Only the structural folds (see the layout tests) start open; every field's own details start closed.
+    const helpTags = html.match(/<details[^>]*data-setting-help=[^>]*>/g) ?? []
+    expect(helpTags).toHaveLength(SETTING_FIELDS.length)
+    expect(helpTags.filter(tag => /\sopen(?=[\s=>])/.test(tag))).toEqual([])
     expect('<details data-key="x" open>').toMatch(/<details[^>]*\sopen(?=[\s=>])/)
     expect(html).toContain('<summary')
     expect(html).toContain('说明与建议')
@@ -331,5 +340,185 @@ describe('value-dependent hints', () => {
       expect(after).not.toContain('违反档案规则的原生调用照常执行')
       expect(after).toContain('9 超出部分不起作用')
     } finally { g.document = saved }
+  })
+})
+
+// ── layout: heading levels, folds, rules, explanations ──────────────────────
+
+describe('settings page layout', () => {
+  const h = React.createElement
+  const P = {
+    SettingsForm: (p: { state: { available: boolean }; children: unknown }) => h('form', null, p.children as never),
+    Switch: (p: { label: string; checked: boolean }) => h('button', { role: 'switch', 'aria-label': p.label, 'aria-checked': String(p.checked) }),
+  }
+  const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;')
+  function page(user: Record<string, unknown> = {}, lang = 'zh-CN'): string {
+    const { scope } = fakeScope(user)
+    const form = new LeafForm(scope, SETTING_FIELDS)
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = { documentElement: { lang } }
+    try { return renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
+  }
+  /** The start tag of the fold that carries `attr`, and its summary up to the closing tag. */
+  const summaryOf = (html: string, attr: string): string => { const at = html.indexOf(attr); return at < 0 ? '' : html.slice(at, html.indexOf('</summary>', at)) }
+  const blocks = Object.entries(GROUP_BLOCKS).flatMap(([group, list]) => list.map(b => ({ group, ...b })))
+
+  it('draws the switches as one first-level fold with a second-level fold per group and a third-level heading per block', () => {
+    const html = page()
+    expect(html.match(/<h4[ >]/g)).toHaveLength(1)
+    expect(html.match(/<h5[ >]/g)).toHaveLength(SETTING_GROUPS.length)
+    expect(html.match(/<h6[ >]/g)).toHaveLength(blocks.length)
+    expect(html.match(/data-settings-block=/g)).toHaveLength(blocks.length)
+    // The price group is split from the score group, and each score source has its own third-level heading.
+    expect(SETTING_GROUPS.map(g => g.id)).toEqual(['general', 'guard', 'routing', 'effort', 'prices', 'scores', 'more'])
+    for (const title of ['价格来源', '能力分来源', 'LiteLLM', 'Epoch AI', 'Terminal-Bench', 'ARC Prize', 'lechmazur 写作', 'OpenCompass 司南', '上游版本监测', '档位并发上限']) {
+      expect([title, html.includes(`>${title}</h`)]).toEqual([title, true])
+    }
+    expect(blocks.filter(b => b.group === 'scores').map(b => b.zh)).toEqual(['Epoch AI', 'Terminal-Bench', 'ARC Prize', 'lechmazur 写作', 'OpenCompass 司南', '上游版本监测'])
+    expect(blocks.find(b => b.id === 'tiers')!.keys).toEqual(['tiers.cheap.maxConcurrent', 'tiers.standard.maxConcurrent', 'tiers.strong.maxConcurrent'])
+    expect(html).not.toContain('价格与榜单')
+  })
+
+  it('keeps every field in exactly one place: in its own group, and in at most one block', () => {
+    const keys = new Set(SETTING_FIELDS.map(f => f.path.join('.')))
+    const seen = new Set<string>()
+    for (const b of blocks) {
+      const group = SETTING_GROUPS.find(g => g.id === b.group)!
+      const own = new Set(group.fields.map(f => f.path.join('.')))
+      for (const k of b.keys) {
+        expect([b.group, b.id, k, keys.has(k), own.has(k), seen.has(k)]).toEqual([b.group, b.id, k, true, true, false])
+        seen.add(k)
+      }
+    }
+    expect(Object.keys(GROUP_BLOCKS).every(id => SETTING_GROUPS.some(g => g.id === id))).toBe(true)
+    // The page draws each field once, wherever it sits.
+    expect(page().match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
+  })
+
+  it('the five heading levels get smaller and paler, and levels 4 and 5 are role=heading with aria-level 7 and 8', () => {
+    expect(HEADING_LEVELS.map(x => x.level)).toEqual([1, 2, 3, 4, 5])
+    expect(HEADING_LEVELS.map(x => x.tag)).toEqual(['h4', 'h5', 'h6', 'div', 'div'])
+    expect(HEADING_LEVELS.slice(3).map(x => x.ariaLevel)).toEqual([7, 8])
+    expect(new Set(HEADING_LEVELS.map(x => x.size)).size).toBe(5)
+    const weights = HEADING_LEVELS.map(x => x.weight)
+    expect(weights).toEqual([...weights].sort((a, b) => b - a))
+    // 1.3 and 1.15 times the content size, then the content size, the secondary size and one below it.
+    expect(HEADING_LEVELS[0].size).toContain('* 1.3')
+    expect(HEADING_LEVELS[1].size).toContain('* 1.15')
+    expect(HEADING_LEVELS[2].size).toBe('var(--dsh-content-font-size, 14px)')
+    expect(HEADING_LEVELS[3].size).toBe('var(--dsh-content-font-size-secondary, 13px)')
+    expect(HEADING_LEVELS[4].size).toBe('calc(var(--dsh-content-font-size-secondary, 13px) - 1px)')
+    expect(new Set(HEADING_LEVELS.map(x => x.color)).size).toBeGreaterThanOrEqual(3)
+    expect(HEADING_LEVELS[4].color).toContain('label-tertiary')
+  })
+
+  it('folds the first two levels: only the switches block and the general group start open', () => {
+    const html = page()
+    const folds = html.match(/<details[^>]*data-fold=[^>]*>/g) ?? []
+    expect(folds.filter(tag => tag.includes('data-fold="1"'))).toHaveLength(1)
+    expect(folds.filter(tag => tag.includes('data-fold="2"'))).toHaveLength(SETTING_GROUPS.length)
+    const open = folds.filter(tag => /\sopen(?=[\s=>])/.test(tag)).map(tag => tag.match(/data-swarm-fold="(\w+)"|data-settings-group="(\w+)"/)!.slice(1).find(Boolean))
+    expect(open).toEqual(['switches', 'general'])
+    expect([...OPEN_GROUPS]).toEqual(['general'])
+    // Every fold has a summary that holds its heading.
+    expect(html.match(/<summary[^>]*><h[45] /g)).toHaveLength(1 + SETTING_GROUPS.length)
+  })
+
+  it('shows how many values were changed on the summary of each fold, and nothing when none were', () => {
+    const html = page({ prices: { litellm: { enabled: true } }, leaderboards: { epoch: { enabled: true } }, panel: { enabled: false } })
+    expect(summaryOf(html, 'data-swarm-fold="switches"')).toContain('已改 3 项')
+    for (const id of ['prices', 'scores', 'more']) expect([id, summaryOf(html, `data-settings-group="${id}"`).includes('已改 1 项')]).toEqual([id, true])
+    for (const id of ['general', 'guard', 'routing', 'effort']) expect([id, summaryOf(html, `data-settings-group="${id}"`).includes('已改')]).toEqual([id, false])
+    expect(page()).not.toContain('data-fold-count')
+    expect(summaryOf(page({ panel: { enabled: false } }, 'en'), 'data-swarm-fold="switches"')).toContain('1 changed')
+  })
+
+  it('every group states its purpose and every score source its facts, in both languages', () => {
+    expect(Object.keys(GROUP_NOTES).sort()).toEqual(SETTING_GROUPS.map(g => g.id).sort())
+    for (const [id, notes] of Object.entries(GROUP_NOTES)) for (const [zh, en] of notes) expect([id, zh.trim().length > 0, en.trim().length > 0]).toEqual([id, true, true])
+    const zh = page()
+    const en = page({}, 'en')
+    for (const g of SETTING_GROUPS) {
+      expect([g.id, zh.includes(`data-group-note="${g.id}"`), en.includes(`data-group-note="${g.id}"`)]).toEqual([g.id, true, true])
+      expect(zh).toContain(esc(GROUP_NOTES[g.id]![0]![0]))
+      expect(en).toContain(esc(GROUP_NOTES[g.id]![0]![1]))
+    }
+    const sources = blocks.filter(b => b.facts)
+    expect(sources.map(b => b.id)).toEqual(['epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
+    for (const b of sources) {
+      expect([b.id, zh.includes(`data-source-facts="${b.id}"`), en.includes(`data-source-facts="${b.id}"`)]).toEqual([b.id, true, true])
+      for (const k of Object.keys(FACT_LABELS) as Array<keyof typeof FACT_LABELS>) {
+        const [zhText, enText] = b.facts![k]
+        expect([b.id, k, zhText.trim().length > 0, enText.trim().length > 0]).toEqual([b.id, k, true, true])
+        expect(zh).toContain(esc(zhText))
+        expect(en).toContain(esc(enText))
+      }
+    }
+    for (const label of Object.values(FACT_LABELS)) { expect(zh).toContain(`>${label[0]}</dt>`); expect(en).toContain(`>${label[1]}</dt>`) }
+  })
+
+  it('the facts of a source agree with the keys it maps and the license in its code', () => {
+    const mapped = (m: Record<string, Record<string, number>>): string[] => [...new Set(Object.values(m).flatMap(x => Object.keys(x)))]
+    const facts = (id: string) => blocks.find(b => b.id === id)!.facts!
+    const cases: Array<[string, string[], string, string]> = [
+      ['epoch', mapped(EPOCH_MAPPING), 'CC BY 4.0', 'CC BY 4.0'],
+      ['terminalbench', mapped(TB_MAPPING), 'Apache-2.0', 'Apache-2.0'],
+      ['arcprize', mapped(ARC_MAPPING), '没有写明', 'No license is stated'],
+      ['lechmazur', mapped(LM_MAPPING), '没有声明', 'states no license'],
+      ['opencompass', mapped(OC_MAPPING), '未确认', 'unconfirmed'],
+    ]
+    for (const [id, keys, zhLicense, enLicense] of cases) {
+      for (const key of keys) expect([id, key, facts(id).keys[0].includes(key), facts(id).keys[1].includes(key)]).toEqual([id, key, true, true])
+      expect([id, facts(id).license[0].includes(zhLicense), facts(id).license[1].includes(enLicense)]).toEqual([id, true, true])
+    }
+    // A key Epoch cannot supply is named as such, not listed as written.
+    expect(facts('epoch').keys[1]).toMatch(/have no benchmark; Epoch does not write them/)
+    expect(facts('versions').keys[0]).toContain('不写任何能力键')
+  })
+
+  it('explains the score priority, the cache, and what /swarm-scores refresh reaches', () => {
+    const [what, priority, refresh] = GROUP_NOTES.scores!
+    expect(what![0]).toContain('0–5')
+    expect(what![0]).toContain('百分位')
+    expect(priority![0]).toContain('手写')
+    expect(priority![0]).toContain('Epoch、Terminal-Bench、ARC Prize、lechmazur、OpenCompass')
+    expect(priority![1]).toContain('Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass')
+    for (const text of refresh!) expect(text).toContain('/swarm-scores refresh')
+    expect(refresh![0]).toMatch(/已启用的价格表、能力榜单和版本监测[\s\S]*关闭的来源不拉/)
+    expect(refresh![1]).toMatch(/every enabled price table, score board and version watch[\s\S]*not fetched/)
+    const litellm = GROUP_BLOCKS.prices!.find(b => b.id === 'litellm')!.note!.flat().join(' ')
+    for (const word of ['价格表', '档位', '相对成本', '手写', 'MIT']) expect([word, litellm.includes(word)]).toEqual([word, true])
+  })
+
+  it('separates the levels with rules that differ by weight and style and are opaque in both colour schemes', () => {
+    expect(RULE.l1).toMatch(/^2px solid /)
+    expect(RULE.l2).toMatch(/^1px solid /)
+    expect(RULE.l3).toMatch(/^1px dashed /)
+    expect(RULE.l4).toMatch(/^1px solid /)
+    const share = (rule: string): number => Number(rule.match(/srgb, var\(--dsw-alias-label-primary, CanvasText\) (\d+)%, var\(--dsw-alias-bg-layer-1, Canvas\)\)$/)![1])
+    const shares = [RULE.l1, RULE.l2, RULE.l3, RULE.l4].map(share)
+    expect(shares).toEqual([...shares].sort((a, b) => b - a))
+    expect(new Set(shares).size).toBe(4)
+    for (const rule of Object.values(RULE)) expect(rule).not.toMatch(/transparent|rgba|hsla|\/ ?0?\.\d/)
+    const html = page()
+    expect(html).toContain(`border-top:${RULE.l1}`)
+    expect(html).toContain(`border-top:${RULE.l2}`)
+    expect(html).toContain(`border-top:${RULE.l3}`)
+    expect(html).toContain(`border-bottom:${RULE.l4}`)
+    // No border on the page, divider or box, is painted from a translucent colour.
+    const borders = [...html.matchAll(/border[a-z-]*:([^;"]*)/g)].map(m => m[1]!)
+    expect(borders.length).toBeGreaterThan(10)
+    expect(borders.filter(b => /transparent/.test(b))).toEqual([])
+  })
+
+  it('every size on the page follows the conversation font size', () => {
+    const html = page()
+    const sizes = [...html.matchAll(/font-size:([^;"]*)/g)].map(m => m[1]!)
+    expect(sizes.length).toBeGreaterThan(20)
+    expect(sizes.filter(s => !/^(var\(--dsh-(content-font-size|code-font-size)|calc\(var\(--dsh-content-font-size)/.test(s))).toEqual([])
+    // Five sizes: the two larger heading levels, body (also level 3), secondary (level 4) and tiny (level 5).
+    expect(new Set(sizes).size).toBeGreaterThanOrEqual(5)
   })
 })

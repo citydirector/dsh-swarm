@@ -9,7 +9,8 @@ import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 import { Config, effectivePolicy } from '../src/config.ts'
-import { SETTING_FIELDS } from '../src/settings-fields.ts'
+import { SETTING_FIELDS, SETTING_GROUPS } from '../src/settings-fields.ts'
+import { FILE_GROUPS, FILE_NOTES, GROUP_BLOCKS, LEGEND_GROUPS, SOURCE_LEGEND } from '../src/settings-layout.ts'
 import { BOARD_SOURCES, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyProfileOps, fieldSource, formatPercent, hitSource, parseField } from '../src/profile-fields.ts'
 import type { ProfileOp, ProfileRow, ProfileSettingsData } from '../src/profile-fields.ts'
 import { fileRows, priceInputOf, profileRows, realPath, saveProfileOps, settingsData } from '../src/settings-data.ts'
@@ -23,7 +24,8 @@ import { ProfileForm, fetchTransport, keyPath } from '../client-src/profile-mode
 import type { ProfileTransport, SaveReply } from '../client-src/profile-model.ts'
 import { LeafForm } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { createSettingsPage, desktopOpener } from '../client-src/settings.ts'
+import { HEADING_LEVELS, SWITCHES_ANCHOR, createSettingsPage, desktopOpener } from '../client-src/settings.ts'
+import { FILES_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY } from '../client-src/profiles.ts'
 
 const nodeRequire = createRequire(import.meta.url)
 const React = nodeRequire('react') as { createElement(type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): unknown }
@@ -812,6 +814,137 @@ describe('settings page with profiles', () => {
     expect(html).toContain('读不到档案数据')
     expect(html).not.toContain('data-profile="')
     expect(html.match(/data-setting=/g)).toHaveLength(SETTING_FIELDS.length)
+  })
+
+  const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;')
+  const folds = (html: string): string[] => html.match(/<details[^>]*data-fold=[^>]*>/g) ?? []
+  const isOpen = (html: string, marker: string): boolean => {
+    const tag = folds(html).find(t => t.includes(marker))
+    expect([marker, tag !== undefined]).toEqual([marker, true])
+    return /\sopen(?=[\s=>])/.test(tag!)
+  }
+
+  it('uses all five heading levels: blocks, groups, sub-blocks, card names and card sections', async () => {
+    const { form: profiles } = await formOf()
+    const html = render(leafForm(), profiles)
+    const subBlocks = Object.values(GROUP_BLOCKS).flat().length
+    // Level 1: switches, profiles, files. Level 2: switch groups, the legend, the cards, and the two file groups.
+    expect(html.match(/<h4[ >]/g)).toHaveLength(3)
+    expect(html.match(/<h5[ >]/g)).toHaveLength(SETTING_GROUPS.length + 2 + 2)
+    // Level 3: sub-blocks of the switch groups, the three legend clusters, and the group of written profiles.
+    expect(html.match(/<h6[ >]/g)).toHaveLength(subBlocks + LEGEND_GROUPS.length + 1)
+    // Level 4 is the card name, level 5 one of the six sections of a card.
+    expect(html.match(/role="heading" aria-level="7"/g)).toHaveLength(1)
+    expect(html.match(/role="heading" aria-level="8"/g)).toHaveLength(6)
+    expect(HEADING_LEVELS.map(x => x.level)).toEqual([1, 2, 3, 4, 5])
+    for (const key of ['route', 'price', 'strengths', 'cache', 'limits', 'watch'] as const) {
+      expect([key, html.includes(`data-profile-block="${key}"`), html.includes(`>${PROFILE_COPY.zh.blocks[key]}</div>`)]).toEqual([key, true, true])
+    }
+    expect(html).toContain('>已写入配置的档案</h6>')
+    expect(html).not.toContain('data-profile-group="generated"')
+    // The rows keep their place inside the sections: each profile field is drawn once.
+    expect(html.match(/data-profile-field="route"/g)).toHaveLength(1)
+    expect(html.match(/data-profile-field="price"/g)).toHaveLength(1)
+  })
+
+  it('generated profiles sit in their own sub-block with the note on what generating means', async () => {
+    const data = pageData()
+    data.profiles[0]!.configured = false
+    const html = render(leafForm(), (await formOf(data)).form)
+    expect(html).toContain('data-profile-group="generated"')
+    expect(html).not.toContain('data-profile-group="configured"')
+    expect(html).toContain('data-profile-generated')
+  })
+
+  it('starts folded except the switches block, the general group, the profile cards and the first file group', async () => {
+    const { form: profiles } = await formOf()
+    const html = render(leafForm(), profiles)
+    expect(isOpen(html, 'data-swarm-fold="switches"')).toBe(true)
+    expect(isOpen(html, 'data-swarm-section="profiles"')).toBe(false)
+    expect(isOpen(html, 'data-swarm-section="files"')).toBe(false)
+    expect(isOpen(html, 'data-profile-cards=')).toBe(true)
+    expect(isOpen(html, 'data-source-legend-section=')).toBe(false)
+    expect(isOpen(html, 'data-file-group="state"')).toBe(true)
+    expect(isOpen(html, 'data-file-group="cache"')).toBe(false)
+    for (const g of SETTING_GROUPS) expect([g.id, isOpen(html, `data-settings-group="${g.id}"`)]).toEqual([g.id, g.id === 'general'])
+    expect(folds(html).filter(t => /\sopen(?=[\s=>])/.test(t))).toHaveLength(4)
+    // The profile summary counts the hand-written values (the route and the coding score); the files one has no count.
+    const summary = (marker: string): string => { const at = html.indexOf(marker); return html.slice(at, html.indexOf('</summary>', at)) }
+    expect(summary('data-swarm-section="profiles"')).toContain('已改 2 项')
+    expect(summary('data-swarm-section="files"')).not.toContain('已改')
+  })
+
+  it('the legend explains every source tag a card can show, in both languages, and says whether it can be edited', async () => {
+    const { form: profiles } = await formOf()
+    const ids = Object.keys(SOURCE_LABELS)
+    expect(LEGEND_GROUPS.flatMap(g => g.ids).sort()).toEqual([...ids].sort())
+    expect(Object.keys(SOURCE_LEGEND).sort()).toEqual([...ids].sort())
+    for (const [lang, i] of [['zh-CN', 0], ['en', 1]] as const) {
+      const html = render(leafForm(), profiles, lang)
+      expect(html.match(/data-source-legend="/g)).toHaveLength(ids.length)
+      for (const id of ids as Array<keyof typeof SOURCE_LABELS>) {
+        const at = html.indexOf(`data-source-legend="${id}"`)
+        expect([lang, id, at >= 0]).toEqual([lang, id, true])
+        const entry = html.slice(at, html.indexOf('</dd>', at))
+        expect(entry).toContain(esc(SOURCE_LABELS[id][i]))
+        expect(SOURCE_LEGEND[id].meaning[i].trim().length).toBeGreaterThan(0)
+        expect(SOURCE_LEGEND[id].edit[i].trim().length).toBeGreaterThan(0)
+        expect(entry).toContain(esc(SOURCE_LEGEND[id].meaning[i]))
+        expect(entry).toContain(esc(SOURCE_LEGEND[id].edit[i]))
+      }
+    }
+    expect(SOURCE_LEGEND.user.edit[0]).toContain('可以直接改')
+    expect(SOURCE_LEGEND['user-global'].edit[0]).toContain('本页不编辑')
+    expect(SOURCE_LEGEND.epoch.edit[0]).toContain('不能直接改')
+  })
+
+  it('says what each file is for, and every file id has a note and a group', async () => {
+    const { form: profiles } = await formOf()
+    const html = render(leafForm(), profiles)
+    const fileIds = Object.keys(PROFILE_COPY.zh.fileNames).sort()
+    expect(Object.keys(FILE_NOTES).sort()).toEqual(fileIds)
+    expect(FILE_GROUPS.flatMap(g => g.ids).sort()).toEqual(fileIds)
+    for (const [id, [zh, en]] of Object.entries(FILE_NOTES)) expect([id, zh.trim().length > 0, en.trim().length > 0]).toEqual([id, true, true])
+    for (const id of ['usage', 'litellm', 'ledger'] as const) {
+      expect([id, html.includes(`data-file-note="${id}"`), html.includes(esc(FILE_NOTES[id][0]))]).toEqual([id, true, true])
+    }
+    expect(render(leafForm(), profiles, 'en')).toContain(esc(FILE_NOTES.usage[1]))
+  })
+
+  it('draws no border from a translucent colour, and every size still follows the conversation font size', async () => {
+    const { form: profiles } = await formOf()
+    const html = render(leafForm(), profiles)
+    const borders = [...html.matchAll(/border[a-z-]*:([^;"]*)/g)].map(m => m[1]!)
+    expect(borders.length).toBeGreaterThan(30)
+    expect(borders.filter(b => /transparent/.test(b))).toEqual([])
+    const sizes = [...html.matchAll(/font-size:([^;"]*)/g)].map(m => m[1]!)
+    expect(sizes.filter(s => !/^(var\(--dsh-(content-font-size|code-font-size)|calc\(var\(--dsh-content-font-size)/.test(s))).toEqual([])
+  })
+
+  it('the contents line links the three blocks, and a jump unfolds its target before scrolling to it', async () => {
+    type El = { type: unknown; props: Record<string, unknown>; children: unknown[] }
+    const fake = {
+      createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+      useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
+    }
+    const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
+    const { form: profiles } = await formOf()
+    const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => { const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }; return el },
+    }
+    try {
+      const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => profiles })
+      const walk = (n: unknown): El[] => (n && typeof n === 'object' ? [n as El, ...(n as El).children.flatMap(walk)] : [])
+      const toc = walk(tree).find(e => e.props['data-toc'] === '')!
+      const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
+      expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '文件位置'])
+      for (const b of links) (b.props.onClick as () => void)()
+      expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, FILES_ANCHOR].map(id => ({ id, openWhenScrolled: true })))
+    } finally { g.document = saved }
   })
 })
 

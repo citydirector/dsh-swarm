@@ -29,7 +29,18 @@ export interface BoardDoc {
   advice: { zh: HelpNode[]; en: HelpNode[] }
   /** Approximate download per refresh, for the refresh help. */
   size: Pair
+  /** What the board's heading on the settings page says about the source; keys and license are taken from above. */
+  facts: { publisher: Pair; measures: Pair; cadence: Pair }
 }
+
+/** The five facts every score source states under its heading on the settings page. */
+export interface SourceFacts { publisher: Pair; measures: Pair; keys: Pair; license: Pair; cadence: Pair }
+
+/** What the plugin does on its side of every online source: cache age and the manual refresh. */
+export const CACHE_CADENCE: Pair = [
+  '插件侧：缓存超过 maxAgeDays（默认 7 天）就自动重拉，也可以用 /swarm-scores refresh 立即拉。',
+  'Plugin side: a cache older than maxAgeDays (default 7) is fetched again, or fetch now with /swarm-scores refresh.',
+]
 
 export const BOARD_DOCS: readonly BoardDoc[] = [
   {
@@ -57,6 +68,11 @@ export const BOARD_DOCS: readonly BoardDoc[] = [
       en: ['Off by default.', 'Turn it on to keep agentic current; it lists new models sooner than Epoch\'s MirrorCode.'],
     },
     size: ['一次刷新请求一个目录列表和全部提交文件，同一个 timeoutMs 期限内完成；GitHub 匿名请求每小时限 60 次。', 'One refresh lists the directory and reads every submission within one timeoutMs budget; anonymous GitHub requests are limited to 60 an hour.'],
+    facts: {
+      publisher: ['Terminal-Bench 项目（主页 tbench.ai）；数据是 GitHub 仓库 harbor-framework/terminal-bench 里 leaderboard/submissions 的提交记录。', 'The Terminal-Bench project (tbench.ai); the data is the submission files in leaderboard/submissions of the GitHub repository harbor-framework/terminal-bench.'],
+      measures: ['Terminal-Bench 4.1 榜上每条提交的准确率（得 1 分的试验占比，0–100），每个模型取最高的一条。', 'The accuracy of each submission on the Terminal-Bench 4.1 board (share of trials with reward 1, 0–100); each model keeps its best one.'],
+      cadence: ['来源侧：随仓库里的新提交更新，收录新模型比 Epoch 的 MirrorCode 快。', 'Source side: follows new submissions to the repository; new models arrive sooner than in Epoch\'s MirrorCode.'],
+    },
   },
   {
     id: 'arcprize',
@@ -85,6 +101,11 @@ export const BOARD_DOCS: readonly BoardDoc[] = [
       en: ['Off by default; keep it off and let Epoch\'s ARC-AGI-2 supply reasoning.', 'Turn it on once ARC-AGI-3 scores spread out and cover the models you use.'],
     },
     size: ['一次刷新下载约 2 MB 的榜单页。', 'One refresh downloads the board page, about 2 MB.'],
+    facts: {
+      publisher: ['ARC Prize（arcprize.org/leaderboard 榜单页，约 2 MB 的 HTML；站点没有这张表的 JSON 接口）。', 'ARC Prize (the arcprize.org/leaderboard page, about 2 MB of HTML; the site has no JSON endpoint for the table).'],
+      measures: ['每个模型卡片上 ARC-AGI-3 Standard（半私有题集）的成绩；没有成绩（—）不算 0 分。', 'The ARC-AGI-3 Standard result (semi-private set) on each model card; no result (—) is not a score of 0.'],
+      cadence: ['来源侧：页面没有写更新周期；较新的模型可能还没有成绩。', 'Source side: the page states no update schedule; newer models may have no result yet.'],
+    },
   },
   {
     id: 'lechmazur',
@@ -109,6 +130,11 @@ export const BOARD_DOCS: readonly BoardDoc[] = [
       en: ['Off by default.', 'Turn it on when writing tasks should go to the better writer.'],
     },
     size: ['一次刷新下载一个 README 文件。', 'One refresh downloads one README file.'],
+    facts: {
+      publisher: ['Lech Mazur（个人研究者）维护的 GitHub 仓库 lechmazur/writing，榜单在它的 README 里。', 'The GitHub repository lechmazur/writing, maintained by an individual researcher, Lech Mazur; the board is in its README.'],
+      measures: ['创意短篇写作：多个模型写同一组短篇，评审模型盲评；取 Comparison score（由两两评判算出的 Thurstone 评分）。', 'Creative short-story writing: models write the same stories and judge models grade them blind; the Comparison score is a Thurstone rating from pairwise judgments.'],
+      cadence: ['来源侧：随 README 更新，“Recent Updates” 按日期记录新增的模型。', 'Source side: follows README edits; “Recent Updates” lists additions by date.'],
+    },
   },
   {
     id: 'opencompass',
@@ -135,11 +161,29 @@ export const BOARD_DOCS: readonly BoardDoc[] = [
       en: ['Off by default.', 'Turn it on when Chinese-language tasks should go to the stronger model.'],
     },
     size: ['一次刷新下载榜单 JSON（gzip 压缩）。', 'One refresh downloads the board JSON (gzip).'],
+    facts: {
+      publisher: ['OpenCompass 司南（上海人工智能实验室）官方榜 V3.0，数据是它 CDN 上的 JSON 文件（约 87 KB）。', 'The OpenCompass official board V3.0 (Shanghai AI Laboratory); the data is a JSON file on its CDN (about 87 KB).'],
+      measures: ['榜单的总分（OverallTable 的 Average，0–100）。榜单没有单列的中文维度，评测题以中文为主，所以用总分代表中文能力。', 'The overall score (Average of OverallTable, 0–100). The board has no Chinese-only dimension; its items are mostly Chinese, so the overall score stands for Chinese ability.'],
+      cadence: ['来源侧：按期发布，新模型要等下一期才收录。', 'Source side: published in rounds; a new model appears in the next round.'],
+    },
   },
 ]
 
 const REFRESH_HINT: Pair = ['manual：没有缓存或缓存过期时拉；startup：每次启动都拉。', 'manual: when missing or stale; startup: on every start.']
 const MATCH_HINT: Pair = ['segment 还接受名字片段唯一最贴近的一行；exact 只认同名。不带日期版本的名字不会对上带日期版本的行。', 'segment or exact, as for Epoch; undated names never match dated rows.']
+
+const firstLine = (nodes: readonly HelpNode[]): string => nodes.find((n): n is string => typeof n === 'string') ?? ''
+
+/** What a board's heading states: publisher, what is measured, keys, license and update cadence (source side, then plugin side). */
+export function boardFacts(b: BoardDoc): SourceFacts {
+  return {
+    publisher: b.facts.publisher,
+    measures: b.facts.measures,
+    keys: [firstLine(b.keys.zh), firstLine(b.keys.en)],
+    license: b.license,
+    cadence: [`${b.facts.cadence[0]}${CACHE_CADENCE[0]}`, `${b.facts.cadence[1]} ${CACHE_CADENCE[1]}`],
+  }
+}
 
 /** The three rows of a board in the settings table. */
 export function boardFields(b: BoardDoc): SettingField[] {

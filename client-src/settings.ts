@@ -16,14 +16,18 @@
  * and their edits are staged by ProfileForm, with a save of their own.
  */
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
-import type { SettingField } from '../src/settings-fields.ts'
+import type { SettingField, SettingGroup } from '../src/settings-fields.ts'
 import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
+import { FACT_LABELS, GROUP_BLOCKS, GROUP_NOTES } from '../src/settings-layout.ts'
+import type { SettingBlock } from '../src/settings-layout.ts'
+import type { SourceFacts } from '../src/board-settings.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 import { ProfileForm, RELOAD_DELAYS, fetchTransport } from './profile-model.ts'
 import type { PathOpener, ProfileTransport } from './profile-model.ts'
 import { FILES_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, createProfileSections } from './profiles.ts'
+import type { FoldOptions, Kit, Level } from './profiles.ts'
 
 type Child = unknown
 export interface SettingsReact {
@@ -49,6 +53,8 @@ export const SETTINGS_COPY = {
     summary: '委派策略、档位、思考强度、在线价格的开关',
     intro: '开关和数值在这里改，保存后插件重新加载。模型档案（路由、档位、价格、能力分等）在下面的「模型档案」一节逐张卡片改，单独保存；任务类型和按任务类型的路由仍写在配置文件里。',
     jump: '跳到：',
+    switches: '开关与数值',
+    changed: (n: number) => `已改 ${n} 项`,
     overridden: '已改', reset: '恢复默认', invalidNumber: '请填非负整数', invalidJson: 'JSON 格式不对：别名表要一个对象，值是字符串数组；列表项要一个字符串数组，只能用说明里列出的值',
     more: '说明与建议',
     form: { unavailable: '配置暂不可用（宿主没有提供 dsh-swarm 的配置命名空间，或插件行未启用）', readOnly: '配置只读', saveFailed: '保存没有生效，请检查输入后再试', saving: '保存中…', save: '保存' },
@@ -58,6 +64,8 @@ export const SETTINGS_COPY = {
     summary: 'Switches for delegation, tiers, effort, online prices',
     intro: 'Switches and numbers are edited here; saving reloads the plugin. Model profiles (route, tier, price, strengths and more) are edited card by card in the Model profiles section below, with a save of their own; task types and task-type routing stay in the config file.',
     jump: 'Jump to: ',
+    switches: 'Switches and numbers',
+    changed: (n: number) => `${n} changed`,
     overridden: 'Changed', reset: 'Reset', invalidNumber: 'Enter a whole number ≥ 0', invalidJson: 'Invalid JSON: alias tables take an object whose values are string arrays; list fields take an array of the listed values',
     more: 'Details and advice',
     form: { unavailable: 'Settings unavailable (the Host does not serve the dsh-swarm namespace, or the row is disabled)', readOnly: 'Read only', saveFailed: 'The save did not land; check the values and try again', saving: 'Saving…', save: 'Save' },
@@ -77,8 +85,8 @@ export function pageLang(): Lang {
  * dark mode: select and option both get an explicit field background.
  */
 const C = {
-  border1: 'var(--dsw-alias-border-l1, color-mix(in srgb, CanvasText 10%, transparent))',
-  border2: 'var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 20%, transparent))',
+  border1: 'var(--dsw-alias-border-l1, color-mix(in srgb, CanvasText 12%, Canvas))',
+  border2: 'var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 25%, Canvas))',
   field: 'var(--dsw-alias-bg-layer-3, Field)',
   fieldText: 'var(--dsw-alias-label-primary, FieldText)',
   secondary: 'var(--dsw-alias-label-secondary, color-mix(in srgb, CanvasText 80%, transparent))',
@@ -100,10 +108,45 @@ export const F = {
   code: 'var(--dsh-code-font-size, 12px)',
 } as const
 
+/**
+ * Divider rules, one per heading level. Each colour mixes the theme's primary text colour into the page
+ * background, so it is opaque in both colour schemes (a translucent border would vanish on a dark layer).
+ * Level 1: heavy solid; 2: thin solid; 3: dashed; 4 (between field rows): the faintest hairline.
+ */
+const INK = 'var(--dsw-alias-label-primary, CanvasText)'
+const PAPER = 'var(--dsw-alias-bg-layer-1, Canvas)'
+const mix = (percent: number): string => `color-mix(in srgb, ${INK} ${percent}%, ${PAPER})`
+export const RULE = {
+  l1: `2px solid ${mix(60)}`,
+  l2: `1px solid ${mix(35)}`,
+  l3: `1px dashed ${mix(30)}`,
+  l4: `1px solid ${mix(14)}`,
+} as const
+
+/**
+ * The five heading levels of the page, each smaller and paler than the one above. The Host page already
+ * draws the plugin name as h3, so levels 1 to 3 are h4 to h6 and levels 4 and 5 are role=heading with
+ * aria-level 7 and 8. Sizes derive from the conversation font size.
+ */
+export const HEADING_LEVELS = [
+  { level: 1, tag: 'h4', ariaLevel: 4, size: `calc(${F.body} * 1.3)`, weight: 700, color: C.fieldText },
+  { level: 2, tag: 'h5', ariaLevel: 5, size: `calc(${F.body} * 1.15)`, weight: 600, color: C.fieldText },
+  { level: 3, tag: 'h6', ariaLevel: 6, size: F.body, weight: 600, color: C.secondary },
+  { level: 4, tag: 'div', ariaLevel: 7, size: F.small, weight: 600, color: C.secondary },
+  { level: 5, tag: 'div', ariaLevel: 8, size: F.tiny, weight: 600, color: C.tertiary },
+] as const
+
 const S = {
   intro: { fontSize: F.small, color: C.secondary, margin: '0 0 8px', lineHeight: 1.6 },
-  group: { margin: '16px 0 6px', fontSize: F.title, fontWeight: 600 },
-  row: { padding: '8px 0', borderBottom: `1px solid ${C.border1}` },
+  note: { fontSize: F.small, color: C.secondary, margin: '.35em 0 .5em', lineHeight: 1.6 },
+  toc: { fontSize: F.small, color: C.secondary, margin: '0 0 .4em', lineHeight: 1.6 },
+  count: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: 'nowrap' },
+  summary: { cursor: 'pointer' },
+  block3: { borderTop: RULE.l3, margin: '.8em 0 0', padding: '.55em 0 0' },
+  facts: { display: 'grid', gridTemplateColumns: 'minmax(6em, max-content) 1fr', gap: '.2em .9em', margin: '.2em 0 .4em', fontSize: F.small, lineHeight: 1.5 },
+  factName: { color: C.tertiary, margin: 0 },
+  factText: { color: C.secondary, margin: 0 },
+  row: { padding: '8px 0', borderBottom: RULE.l4 },
   head: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   label: { fontSize: F.body },
   hint: { fontSize: F.small, color: C.tertiary, marginTop: 4, lineHeight: 1.5 },
@@ -115,7 +158,7 @@ const S = {
   textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box', resize: 'vertical' },
   warn: { fontSize: F.small, color: C.warn, marginTop: 4 },
   more: { marginTop: 4, fontSize: F.small, color: C.secondary },
-  summary: { cursor: 'pointer', color: C.link, width: 'fit-content' },
+  moreSummary: { cursor: 'pointer', color: C.link, width: 'fit-content' },
 } as const
 
 /**
@@ -167,17 +210,56 @@ export function valueHint(f: SettingField, value: unknown, cap: number | undefin
   return f[l][1]
 }
 
+/** Element id of the switches block, for the page's jump links (the other two are in profiles.ts). */
+export const SWITCHES_ANCHOR = 'dsh-swarm-switches'
+
+/** Groups that start open; every other group starts folded. */
+export const OPEN_GROUPS: ReadonlySet<string> = new Set(['general'])
+
+type H = (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
+
+/** Headings and folds shared by the switch groups and the profile and file sections. */
+export function createKit(h: H): Kit {
+  const heading = (level: Level, children: unknown, props: Record<string, unknown> = {}, inline = false): unknown => {
+    const s = HEADING_LEVELS[level - 1]!
+    const style = { margin: 0, fontSize: s.size, fontWeight: s.weight, color: s.color, lineHeight: 1.4, ...(inline ? { display: 'inline' } : {}) }
+    const shared = { ...props, style, 'data-heading': level }
+    return s.tag === 'div' ? h('div', { ...shared, role: 'heading', 'aria-level': s.ariaLevel }, children) : h(s.tag, shared, children)
+  }
+  const fold1 = { borderTop: RULE.l1, margin: '1.8em 0 0', padding: '.7em 0 .3em' }
+  const fold2 = { borderTop: RULE.l2, margin: '.8em 0 0', padding: '.55em 0 .3em' }
+  const fold = (o: FoldOptions): unknown => h('details', { key: o.key, open: o.open ? true : undefined, 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
+    h('summary', { key: 'summary', style: S.summary }, heading(o.level, o.title, {}, true), o.count ? h('span', { key: 'count', style: S.count, 'data-fold-count': '' }, o.count) : null),
+    ...o.children)
+  return { heading, fold, styles: { block3: S.block3, block5: { margin: '.6em 0 0', padding: '.2em 0 0' }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } }
+}
+
 export function createSettingsPage(React: SettingsReact, P: Primitives) {
   const h = React.createElement
-  const sections = createProfileSections(h, { C, F, Switch: P.Switch })
+  const kit = createKit(h)
+  const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit })
+  const byKey = new Map<string, SettingField>(SETTING_FIELDS.map((f): [string, SettingField] => [f.path.join('.'), f]))
 
-  /** A link that scrolls to a section of this page; a hash link would be taken by the Host's router. */
+  /** A link that scrolls to a section of this page and unfolds it; a hash link would be taken by the Host's router. */
   function jump(anchor: string, label: string): unknown {
     const go = (): void => {
-      const doc = (globalThis as { document?: { getElementById?(id: string): { scrollIntoView?(options?: unknown): void } | null } }).document
-      doc?.getElementById?.(anchor)?.scrollIntoView?.({ block: 'start' })
+      const doc = (globalThis as { document?: { getElementById?(id: string): { open?: boolean; scrollIntoView?(options?: unknown): void } | null } }).document
+      const target = doc?.getElementById?.(anchor)
+      if (!target) return
+      target.open = true
+      target.scrollIntoView?.({ block: 'start' })
     }
     return h('button', { key: anchor, type: 'button', style: S.link, onClick: go }, label)
+  }
+
+  /** The facts a score source states under its heading: who publishes it, what it measures, which keys it writes, its license and update cadence. */
+  function factsList(id: string, facts: SourceFacts, l: Lang): unknown {
+    const i = l === 'zh' ? 0 : 1
+    return h('dl', { key: 'facts', style: S.facts, 'data-source-facts': id },
+      ...(Object.keys(FACT_LABELS) as Array<keyof SourceFacts>).flatMap(k => [
+        h('dt', { key: k + '-name', style: S.factName }, FACT_LABELS[k][i]),
+        h('dd', { key: k, style: S.factText, 'data-fact': k }, facts[k][i]),
+      ]))
   }
 
   function control(form: LeafForm, f: SettingField, l: Lang, disabled: boolean, cap: number | undefined): unknown {
@@ -190,7 +272,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const help = FIELD_HELP[key]?.[l]
     // Collapsed by default: the one-line hint stays the scan line, the structured details are on demand.
     const more = help && help.length > 0 ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
-      h('summary', { style: S.summary }, t.more),
+      h('summary', { style: S.moreSummary }, t.more),
       helpTree(help, key)) : null
     const extras = [
       v.overridden ? h('span', { key: 'b', style: S.badge }, t.overridden) : null,
@@ -229,6 +311,34 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
         : h('li', { key: `${key}-${i}` }, h('span', { 'data-branch': '' }, n[0]), helpTree(n[1], `${key}-${i}`))))
   }
 
+  /** A third-level block: its heading, paragraphs, facts and fields. */
+  function block(form: LeafForm, b: SettingBlock, l: Lang, disabled: boolean, cap: number | undefined): unknown {
+    const i = l === 'zh' ? 0 : 1
+    return h('div', { key: b.id, style: S.block3, 'data-settings-block': b.id },
+      kit.heading(3, i === 0 ? b.zh : b.en),
+      ...(b.note ?? []).map((n, j) => h('p', { key: 'note-' + j, style: S.note }, n[i])),
+      b.facts ? factsList(b.id, b.facts, l) : null,
+      ...b.keys.map(k => byKey.get(k)).filter((f): f is SettingField => f !== undefined).map(f => control(form, f, l, disabled, cap)))
+  }
+
+  /** A second-level group: foldable, with its purpose, the fields no block holds, then its blocks. */
+  function group(form: LeafForm, g: SettingGroup, l: Lang, disabled: boolean, cap: number | undefined): { node: unknown; changed: number } {
+    const t = SETTINGS_COPY[l]
+    const blocks = GROUP_BLOCKS[g.id] ?? []
+    const listed = new Set(blocks.flatMap(b => b.keys))
+    const changed = g.fields.filter(f => form.view(f.path.join('.')).overridden).length
+    const node = kit.fold({
+      key: g.id, level: 2, open: OPEN_GROUPS.has(g.id), title: l === 'zh' ? g.zh : g.en, count: changed > 0 ? t.changed(changed) : undefined,
+      attrs: { 'data-settings-group': g.id },
+      children: [
+        ...(GROUP_NOTES[g.id] ?? []).map((n, i) => h('p', { key: 'note-' + i, style: S.note, 'data-group-note': g.id }, n[l === 'zh' ? 0 : 1])),
+        ...g.fields.filter(f => !listed.has(f.path.join('.'))).map(f => control(form, f, l, disabled, cap)),
+        ...blocks.map(b => block(form, b, l, disabled, cap)),
+      ],
+    })
+    return { node, changed }
+  }
+
   function SwarmSettingsPage(props: PageProps): unknown {
     const l = pageLang()
     const t = SETTINGS_COPY[l]
@@ -242,13 +352,13 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
     const disabled = !shell.writable || shell.saving
+    const groups = SETTING_GROUPS.map(g => group(form, g, l, disabled, cap))
+    const changed = groups.reduce((n, x) => n + x.changed, 0)
     const body = [
       h('style', { key: 'tree-css' }, TREE_CSS),
       h('p', { key: 'intro', style: S.intro }, t.intro),
-      profiles ? h('p', { key: 'jump', style: S.intro }, t.jump, jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
-      ...SETTING_GROUPS.map(g => h('section', { key: g.id, 'data-settings-group': g.id },
-        h('h4', { style: S.group }, l === 'zh' ? g.zh : g.en),
-        ...g.fields.map(f => control(form, f, l, disabled, cap)))),
+      profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
+      kit.fold({ key: 'switches', level: 1, open: true, title: t.switches, count: changed > 0 ? t.changed(changed) : undefined, attrs: { id: SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' }, children: groups.map(x => x.node) }),
     ]
     const switches = h(P.SettingsForm, { key: 'switches', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
     if (!profiles) return switches
