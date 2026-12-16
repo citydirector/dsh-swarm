@@ -106,6 +106,8 @@ export declare class Swarm {
     readonly worktrees: Map<string, WorktreeEntry[]>;
     private readonly pending;
     private readonly started;
+    /** Parent agent id → child names composed under it (naming.suffix); the host refuses a repeated name. */
+    private readonly childNames;
     private ready;
     /** The first load, from local caches only; what delegations wait for. */
     private firstLoad;

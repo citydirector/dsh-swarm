@@ -62,6 +62,16 @@ describe('composeName', () => {
   it('puts the retry marker after the work name and before the model', () => {
     expect(composeName({ ...base, name: 'scan', attempt: 1, profileId: 'group-haiku-5.5', effort: 'low' })).toBe('scan-r1-haiku-55-low')
   })
+  it('numbers a name already taken under the same parent, after the work name, and keeps the tail whole', () => {
+    const parts = { ...base, profileId: 'group-haiku-5.5', effort: 'low' }
+    expect(composeName({ ...parts, taken: new Set() })).toBe('search-haiku-55-low')
+    expect(composeName({ ...parts, taken: new Set(['search-haiku-55-low']) })).toBe('search-2-haiku-55-low')
+    expect(composeName({ ...parts, taken: new Set(['search-haiku-55-low', 'search-2-haiku-55-low']) })).toBe('search-3-haiku-55-low')
+    const long = composeName({ ...parts, name: 'a-very-long-work-name-for-a-task', taken: new Set([composeName({ ...parts, name: 'a-very-long-work-name-for-a-task' })]) })
+    expect(long.length).toBeLessThanOrEqual(32)
+    expect(long.endsWith('-2-haiku-55-low')).toBe(true)
+  })
+
   it('shortens only the work name to fit 32 characters and keeps the suffix whole', () => {
     const out = composeName({ ...base, name: 'a-very-long-work-name-for-a-task', attempt: 2, profileId: 'group-deepseek-v4.1-flash', effort: 'xhigh' })
     expect(out.length).toBeLessThanOrEqual(32)
@@ -124,16 +134,24 @@ function delegate(s: { ctx: Context; root: Agent }, args: Record<string, unknown
 
 describe('swarm_delegate child names', () => {
   it('naming.suffix=false: the host gets the caller name as is, and no name when none was given', async () => {
-    const s = await setup({})
+    const s = await setup({ naming: { suffix: false } })
     await delegate(s, { name: 'scan' })
     await delegate(s, {})
     expect(s.names).toEqual(['scan', undefined])
   })
-  it('naming.suffix=true: the host gets work-model-effort', async () => {
-    const s = await setup({ naming: { suffix: true } })
+  it('naming.suffix is on by default: the host gets work-model-effort', async () => {
+    const s = await setup({})
     await delegate(s, { name: 'scan', profile: 'group-lite-1.0', reasoning_effort: 'medium' })
     await delegate(s, { profile: 'group-lite-1.0', reasoning_effort: 'high' })
     expect(s.names[0]).toMatch(/^scan-lite-10(-med)?$/)
     expect(s.names[1]).toMatch(/^search-lite-10(-hi)?$/)
+  })
+  it('two unnamed children of one parent on the same model get distinct names, so the host starts both', async () => {
+    const s = await setup({})
+    await delegate(s, { profile: 'group-lite-1.0' })
+    await delegate(s, { profile: 'group-lite-1.0' })
+    expect(s.names).toHaveLength(2)
+    expect(new Set(s.names).size).toBe(2)
+    expect(s.names[1]).toMatch(/^search-2-lite-10/)
   })
 })

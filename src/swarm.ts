@@ -159,6 +159,8 @@ export class Swarm {
   readonly worktrees = new Map<string, WorktreeEntry[]>()
   private readonly pending: Pending[] = []
   private readonly started = new Map<string, Started>()
+  /** Parent agent id → child names composed under it (naming.suffix); the host refuses a repeated name. */
+  private readonly childNames = new Map<string, Set<string>>()
   private ready: Promise<void> = Promise.resolve()
   /** The first load, from local caches only; what delegations wait for. */
   private firstLoad: Promise<void> = Promise.resolve()
@@ -1005,9 +1007,12 @@ export class Swarm {
       const agentOptions = profile
         ? { provider: profile.route.provider, model: profile.route.model, ...effortId ? { reasoningEffort: effortId as never } : {} }
         : effortId ? { reasoningEffort: effortId as never } : undefined
-      const childName = this.config.naming.suffix
-        ? composeName({ ...args.name ? { name: args.name } : {}, taskType: args.task_type, ...profile ? { profileId: profile.id } : {}, allProfileIds: this.profiles.map(p => p.id), ...effortId ? { effort: effortId } : {}, attempt })
+      const taken = this.config.naming.suffix ? this.childNames.get(parent.id) ?? new Set<string>() : undefined
+      const childName = taken
+        ? composeName({ ...args.name ? { name: args.name } : {}, taskType: args.task_type, ...profile ? { profileId: profile.id } : {}, allProfileIds: this.profiles.map(p => p.id), ...effortId ? { effort: effortId } : {}, attempt, taken })
         : args.name ? (attempt > 0 ? `${args.name}-r${attempt}`.slice(0, 32) : args.name) : undefined
+      // Recorded before the start: a refused start may still hold the name on the host side.
+      if (taken && childName) { taken.add(childName); this.childNames.set(parent.id, taken) }
       const activation: SubagentActivation = await this.ctx.subagents.startActivation({
         ...childId ? { childId: childId as never } : {},
         provider: this.config.provider,

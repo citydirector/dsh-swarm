@@ -2986,7 +2986,7 @@ window.__ModuleLoader__.load({
                 "suffix"
               ],
               kind: "boolean",
-              default: false,
+              default: true,
               zh: [
                 "子代理名字加模型和强度后缀",
                 "开启后名字变成「工作名-模型缩写-强度」，如 search-sonnet-55-med，在子代理卡片上能直接看到模型和强度。"
@@ -4721,10 +4721,11 @@ window.__ModuleLoader__.load({
             ["缩写规则", [
               "模型：去掉所有档案共有的前缀段（只有一个档案时不去），再删掉点号，如 group-sonnet-5.5 变成 sonnet-55。继承父级模型时不加模型段。",
               "强度：minimal→min，medium→med，high→hi，xhigh→xhi，其余原样；用模型默认强度时不加强度段。",
-              "最长 32 字符，超长只截短工作名。"
+              "最长 32 字符，超长只截短工作名。",
+              "同一个父代理下已经用过的名字不会再用：撞名时在工作名后补 -2、-3，例如 search-2-sonnet-55-med。"
             ]],
             ["建议", [
-              "想在界面上区分子代理用的模型和强度时再开。worktree 的分支和目录名不受影响。"
+              "默认开启。名字要完全由主代理决定、或别的工具依赖原样的名字时再关。worktree 的分支和目录名不受影响。"
             ]]
           ],
           en: [
@@ -4738,10 +4739,11 @@ window.__ModuleLoader__.load({
             ["Abbreviations", [
               "Model: the leading segments shared by every profile id are dropped (not with a single profile), then dots are removed, so group-sonnet-5.5 becomes sonnet-55. No model part when the child inherits the parent model.",
               "Effort: minimal→min, medium→med, high→hi, xhigh→xhi, others as they are; no effort part when the model default applies.",
-              "At most 32 characters; only the work name is shortened."
+              "At most 32 characters; only the work name is shortened.",
+              "A name already used under the same parent is not reused: -2, -3 follow the work name, e.g. search-2-sonnet-55-med."
             ]],
             ["Advice", [
-              "Turn it on when you want to tell children apart by model and effort. Worktree branch and directory names are not affected."
+              "On by default. Turn it off when the lead agent should own the whole name, or when other tools rely on the name as given. Worktree branch and directory names are not affected."
             ]]
           ]
         },

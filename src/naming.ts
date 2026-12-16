@@ -48,6 +48,12 @@ export interface NameParts {
   effort?: string
   /** Retry number (0 = first start); a positive value adds `-r<N>` after the work name. */
   attempt?: number
+  /**
+   * Names already given to siblings under the same parent. The host refuses a name a parent has used,
+   * and composed names repeat easily (same task type, model and effort), so a taken name gets `-2`, `-3`, …
+   * after the work name.
+   */
+  taken?: ReadonlySet<string>
 }
 
 /**
@@ -55,10 +61,18 @@ export interface NameParts {
  * the retry marker, model and effort stay whole.
  */
 export function composeName(parts: NameParts): string {
+  for (let n = 1; ; n++) {
+    const name = composeOnce(parts, n)
+    if (!parts.taken?.has(name)) return name
+  }
+}
+
+function composeOnce(parts: NameParts, n: number): string {
   const work = slug(parts.name || parts.taskType).replace(/^[^a-z]+/, '') || 'agent'
   const model = parts.profileId ? modelAbbr(parts.profileId, parts.allProfileIds) : ''
   const effort = parts.effort ? effortAbbr(parts.effort) : ''
   const tail = [
+    ...n > 1 ? [String(n)] : [],
     ...parts.attempt && parts.attempt > 0 ? [`r${parts.attempt}`] : [],
     ...model ? [model] : [],
     ...effort ? [effort] : [],

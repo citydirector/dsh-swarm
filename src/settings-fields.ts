@@ -719,7 +719,7 @@ export const SETTING_GROUPS: SettingGroup[] = [
           "suffix"
         ],
         kind: "boolean",
-        default: false,
+        default: true,
         zh: [
           "子代理名字加模型和强度后缀",
           "开启后名字变成「工作名-模型缩写-强度」，如 search-sonnet-55-med，在子代理卡片上能直接看到模型和强度。"

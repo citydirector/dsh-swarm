@@ -23,6 +23,12 @@ export interface NameParts {
     effort?: string;
     /** Retry number (0 = first start); a positive value adds `-r<N>` after the work name. */
     attempt?: number;
+    /**
+     * Names already given to siblings under the same parent. The host refuses a name a parent has used,
+     * and composed names repeat easily (same task type, model and effort), so a taken name gets `-2`, `-3`, …
+     * after the work name.
+     */
+    taken?: ReadonlySet<string>;
 }
 /**
  * Compose `<work>[-r<N>][-<model>][-<effort>]` within 32 characters. Only the work name is shortened;
