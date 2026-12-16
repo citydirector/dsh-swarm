@@ -30,6 +30,7 @@ import type { Decision, EffortChoice, EffortContext } from './select.ts'
 import type { EffortPolicy } from './effort.ts'
 import { canonicalRank, depthCeiling, offeredEfforts, rankOf } from './effort.ts'
 import { HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
+import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
 import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
 import { createWorktree, mergeSerial } from './isolation.ts'
@@ -148,6 +149,8 @@ export class Swarm {
   readonly tracker = new LoadTracker()
   readonly health: HealthBook
   readonly ledger: Ledger
+  /** Every message to the Host log also goes to the plugin's own log file (shown on the settings page). */
+  readonly log: PluginLog
   readonly worktrees = new Map<string, WorktreeEntry[]>()
   private readonly pending: Pending[] = []
   private readonly started = new Map<string, Started>()
@@ -193,10 +196,11 @@ export class Swarm {
    */
   boardOrigins: Record<string, Record<string, FieldOrigin>> = {}
 
-  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}) {
+  constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined>; log?: PluginLog } = {}) {
     this.now = options.now ?? Date.now
+    this.log = options.log ?? new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES })
     const usageCfg = config.usage
-    const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => ctx.logger.warn(msg))
+    const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => this.log.warn(msg))
     this.usage = new UsageBook({
       windowCalls: usageCfg?.windowCalls ?? 50,
       store,
@@ -208,10 +212,10 @@ export class Swarm {
         const query = this.ctx.get('sessionQuery') as { readSession(id: string): Promise<SessionLog> } | undefined
         return query ? await query.readSession(id) : undefined
       }),
-      warn: msg => ctx.logger.warn(msg),
+      warn: msg => this.log.warn(msg),
     })
     this.health = new HealthBook(config.health.cooldownMs)
-    this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => ctx.logger.warn(msg), record => this.changed(record.root))
+    this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => this.log.warn(msg), record => this.changed(record.root))
     const panel = config.panel
     this.publisher = panel?.enabled === false ? undefined : new StatusPublisher({
       debounceMs: panel?.debounceMs ?? 500,
@@ -219,7 +223,7 @@ export class Swarm {
         const agent = this.rootAgent(root)
         return agent?.session ? { status: this.status(root), session: agent.session } : undefined
       },
-      warn: msg => ctx.logger.warn(msg),
+      warn: msg => this.log.warn(msg),
       ...options.appender ? { appender: options.appender } : {},
     })
     const eff = effectiveTaskTypes(config)
@@ -283,7 +287,7 @@ export class Swarm {
     if (pc?.enabled) {
       const res = await pricesLoad!
       warnings.push(...res.warnings)
-      if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM 价格缓存已过期且重新拉取失败'}`)
+      if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM 价格缓存已过期且重新拉取失败'}`)
       if (res.snapshot) {
         if (res.snapshot.skipped?.length) warnings.push(`LiteLLM 价格表里 ${res.snapshot.skipped.length} 个条目的峰谷时段无法解析，已丢弃（不按峰时价误用）：${res.snapshot.skipped.slice(0, 3).join('；')}${res.snapshot.skipped.length > 3 ? ' 等' : ''}。`)
         const report = applyOnlinePrices(normalized.profiles, res.snapshot, pc.aliases, { segment: pc.match === 'segment', label: `LiteLLM 价格表（${res.snapshot.release}）` })
@@ -317,7 +321,7 @@ export class Swarm {
       if (cfg?.enabled) {
         const res = await load!
         warnings.push(...res.warnings)
-        if (res.staleDays !== undefined && res.refreshFailed) this.ctx.logger.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? `${board.label} 缓存已过期且重新拉取失败`}`)
+        if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? `${board.label} 缓存已过期且重新拉取失败`}`)
         if (res.snapshot) {
           const skipped = res.snapshot.skipped ?? []
           if (skipped.length) warnings.push(`${board.skipped(skipped.length)}：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`)
@@ -351,8 +355,8 @@ export class Swarm {
     this.warnings = warnings
     // Version-watch messages go three ways: the warnings above, the Host log at warn level, and the panel.
     const noticed = [...new Set(versionNotices)]
-    for (const w of warnings) if (!noticed.includes(w)) this.ctx.logger.info(`dsh-swarm: ${w}`)
-    for (const w of noticed) this.ctx.logger.warn(`dsh-swarm: ${w}`)
+    for (const w of warnings) if (!noticed.includes(w)) this.log.info(`dsh-swarm: ${w}`)
+    for (const w of noticed) this.log.warn(`dsh-swarm: ${w}`)
     this.setVersionNotices(noticed)
     return warnings
   }
@@ -383,7 +387,7 @@ export class Swarm {
   }
 
   start(): void {
-    const failed = (error: unknown): void => { this.ctx.logger.warn(`dsh-swarm: profile load failed: ${String(error)}`) }
+    const failed = (error: unknown): void => { this.log.warn(`dsh-swarm: profile load failed: ${String(error)}`) }
     // Local caches first: the profiles are complete after a local read, so neither the prompt nor a delegation
     // waits on the network. The network refresh replaces them when it lands; a failed fetch keeps the cached view.
     this.firstLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false }).then(() => undefined, failed)
@@ -427,7 +431,7 @@ export class Swarm {
     deriveEffortCosts(this.profiles, this.effort)
     if (changes.length) {
       this.lastSwitch = { at: due, seenAt: at, changes }
-      for (const c of changes) this.ctx.logger.info(`dsh-swarm: 价格切换 ${c.profile}：${c.from.label} ${c.from.price.input}/${c.from.price.output} → ${c.to.label} ${c.to.price.input}/${c.to.price.output}，档位 ${c.from.tier} → ${c.to.tier}`)
+      for (const c of changes) this.log.info(`dsh-swarm: 价格切换 ${c.profile}：${c.from.label} ${c.from.price.input}/${c.from.price.output} → ${c.to.label} ${c.to.price.input}/${c.to.price.output}，档位 ${c.from.tier} → ${c.to.tier}`)
     }
     this.armPriceClock()
     return changes
@@ -633,7 +637,7 @@ export class Swarm {
    */
   async refreshUsage(root: string): Promise<void> {
     try { if (await this.usage.refresh(root)) { this.usageDirty = true; this.changed(root) } } catch (error) {
-      this.ctx.logger.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+      this.log.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
     }
   }
 
@@ -644,7 +648,7 @@ export class Swarm {
   private async endUsage(childId: string): Promise<void> {
     const root = this.usage.rootOfChild(childId)
     try { if (await this.usage.end(childId)) this.usageDirty = true } catch (error) {
-      this.ctx.logger.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+      this.log.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
     }
     if (root) this.changed(root)
     if (this.usageDirty) { this.usageDirty = false; await this.usage.store.persist() }
@@ -854,7 +858,7 @@ export class Swarm {
   }
 
   async delegate(args: DelegateArgs, parent: Agent, signal: AbortSignal): Promise<DelegateResult> {
-    if (!await this.waitReady()) this.ctx.logger.warn('dsh-swarm: 档案仍在加载（价格表或榜单拉取中），这次先按已有档案选路')
+    if (!await this.waitReady()) this.log.warn('dsh-swarm: 档案仍在加载（价格表或榜单拉取中），这次先按已有档案选路')
     const maxDepth = this.maxDepth()
     const depth = depthOf(parent)
     if (maxDepth !== undefined && depth + 1 > maxDepth) {
@@ -1030,7 +1034,7 @@ export class Swarm {
       if (wake) agent.steer(message as never)
       else agent.inject(message as never)
     } catch (error) {
-      this.ctx.logger.warn(`dsh-swarm: notice failed: ${String(error)}`)
+      this.log.warn(`dsh-swarm: notice failed: ${String(error)}`)
     }
   }
 

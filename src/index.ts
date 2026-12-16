@@ -26,6 +26,7 @@ import { formatScores } from './scores-text.ts'
 import { ESCALATE_TOOL, NOTICE_MAX_ITEMS } from './escalation.ts'
 import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE } from './profile-fields.ts'
 import { SETTINGS_WAIT_MS, saveProfileOps, settingsData } from './settings-data.ts'
+import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
 import type { ConfigEditorLike } from './settings-data.ts'
 
 // The loader reads `Config`: the variant whose settings-page fields are volatile, so the Host's Settings
@@ -56,6 +57,7 @@ export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitS
 export { formatScores } from './scores-text.ts'
 export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts'
+export { PluginLog, logView, parseLog, readLog } from './plugin-log.ts'
 
 export const name = 'dsh-swarm'
 export const inject = ['tools', 'systemPrompt', 'subagents']
@@ -184,17 +186,19 @@ export function escalateDefinition(swarm: Swarm): ToolDefinition {
 
 export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}): Swarm | undefined {
   const config = plainConfig(input)
+  // One log for the whole plugin: the Host logger plus the file the settings page reads.
+  const log = new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES })
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
   // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,
   // as an ordinary config edit would. Registered before the `enabled` check so the switch can turn it back on.
   ctx.effect(() => (ctx as unknown as { on(name: string, fn: () => void): () => void }).on('loader/volatile-update', () => {
     setTimeout(() => {
       const fiber = (ctx as unknown as { fiber?: { restart?: () => Promise<unknown> } }).fiber
-      fiber?.restart?.().catch((e: unknown) => ctx.logger.warn(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`))
+      fiber?.restart?.().catch((e: unknown) => log.warn(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`))
     }, 0)
   }), 'dsh-swarm.reload-on-settings')
   if (!config.enabled) return undefined
-  const swarm = new Swarm(ctx, config, undefined, options)
+  const swarm = new Swarm(ctx, config, undefined, { ...options, log })
   swarm.start()
   ctx.effect(() => () => swarm.dispose(), 'dsh-swarm timers')
 
@@ -259,7 +263,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       try {
         await (child as unknown as { sessionProjections: { register(def: unknown): PromiseLike<unknown> } }).sessionProjections.register(statusProjection())
       } catch (error) {
-        child.logger.warn(`dsh-swarm: ${PROJECTION_KEY} projection registration failed; the swarm tab stays empty: ${String((error as Error)?.message ?? error)}`)
+        log.warn(`dsh-swarm: ${PROJECTION_KEY} projection registration failed; the swarm tab stays empty: ${String((error as Error)?.message ?? error)}`, child.logger)
       }
       // Resolve to undefined: Cordis treats a plugin body's resolved value as an effect.
     }

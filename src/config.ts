@@ -121,6 +121,14 @@ export interface UsageConfig {
   file: string
 }
 
+/** The plugin's own log file (see plugin-log.ts). */
+export interface LogConfig {
+  /** JSONL file; `$DSH_HOME/` and `~/` expand; empty = no file, messages only go to the Host log. */
+  file: string
+  /** Size at which the file is rolled over to `<file>.1`. */
+  maxBytes: number
+}
+
 export interface Config {
   enabled: boolean
   /** Inject the delegation policy into root agents of every preset. */
@@ -154,6 +162,8 @@ export interface Config {
   prices: PricesConfig
   /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
   usage: UsageConfig
+  /** The plugin's own log file, shown on the settings page. */
+  log: LogConfig
   /** Structured child reports through the subagent `outputSchema` (providers that support it). */
   result: { structured: boolean }
   escalation: { relay: boolean }
@@ -422,6 +432,10 @@ export const Config: z<Config> = z.object({
     minCalls: z.natural().default(20).description('实测命中率至少要这么多次模型调用才采用（会话窗口和全局累计各自判断）。'),
     windowCalls: z.natural().default(50).description('每个「根会话 × 档案」滚动窗口保留的最近调用数；命中率按 token 加权。'),
     file: z.string().default('$DSH_HOME/.dsh-swarm/usage.json').description('全局按档案的用量累计（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录；空字符串表示只记内存。'),
+  }).default({} as never),
+  log: z.object({
+    file: z.string().default('$DSH_HOME/.dsh-swarm/plugin.log.jsonl').description('插件日志：每行一个 JSON（at、level、text），记插件发给宿主日志的提示和警告，设置页的「插件日志」读它。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录；空字符串表示不写文件。'),
+    maxBytes: z.natural().min(1024).default(1_048_576).description('单个日志文件的大小上限（字节）。再写一行会超过时，当前文件改名为 <file>.1（只留这一个旧文件），新文件从空开始。'),
   }).default({} as never),
   result: z.object({
     structured: z.boolean().default(false).description('子代理用 structured_output 交结构化结果（status/summary/changes/evidence/unverified/next）。只在子代理提供方支持 outputSchema 时生效，不支持时照常文本回报并在委派结果里注明。'),

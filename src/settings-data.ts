@@ -16,6 +16,7 @@ import { priceOf } from './pricing.ts'
 import { withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
 import { BOARD_SOURCES, PRICE_KEYS, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
+import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, logView } from './plugin-log.ts'
 import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
 
 /** How long a read waits for a profile load in progress before answering with the first view. */
@@ -53,7 +54,7 @@ export function realPath(configured: string): string {
 }
 
 /** The files the plugin reads and writes, with their real paths and whether they exist now. */
-export function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'leaderboards'>, env: FileEnv = {}): FileRow[] {
+export function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'leaderboards' | 'log'>, env: FileEnv = {}): FileRow[] {
   const exists = env.exists ?? existsSync
   const at = (id: FileId, configured: string | undefined): FileRow => {
     if (configured === undefined) return { id, configured: '', note: 'unknown' }
@@ -75,6 +76,9 @@ export function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'l
       rows.push({ id: 'ledger', configured: ledger, path, exists: exists(path) })
     }
   }
+  // Same fallback as the log writer. An empty path switches the file off: nothing is kept in memory either.
+  const log = config.log?.file ?? DEFAULT_LOG_FILE
+  rows.push(log === '' ? { id: 'log', configured: '', note: 'off' } : at('log', log))
   rows.push(
     at('litellm', config.prices?.litellm?.cacheFile),
     ...BOARD_SOURCES.map(id => at(id, (config.leaderboards as Record<string, { cacheFile?: string } | undefined> | undefined)?.[id]?.cacheFile)),
@@ -217,7 +221,7 @@ export function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): 
   return rows
 }
 
-export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | 'exists'> & { measured?: RowSource['measured'] } = {}): ProfileSettingsData {
+export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | 'exists'> & { measured?: RowSource['measured']; now?: () => number } = {}): ProfileSettingsData {
   const routes = src.allowedRoutes()
   // An explicit view, not a spread of `src`: the source is a class instance whose methods need their `this`.
   const view: RowSource & Pick<SettingsSource, 'profiles'> = {
@@ -228,6 +232,7 @@ export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | '
     profiles: profileRows(view),
     routes: routes ? routes.map(r => ({ provider: r.provider, model: r.model })) : null,
     files: fileRows(src.config, { ...env, cwds: src.ledgerCwds() }),
+    log: logView(src.config.log?.file ?? DEFAULT_LOG_FILE, src.config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES, env.now ? { now: env.now() } : {}),
     strengthKeys: [...KNOWN_STRENGTHS],
   }
 }

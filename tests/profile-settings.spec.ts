@@ -25,7 +25,7 @@ import type { ProfileTransport, SaveReply } from '../client-src/profile-model.ts
 import { LeafForm } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
 import { HEADING_LEVELS, SWITCHES_ANCHOR, createSettingsPage, desktopOpener } from '../client-src/settings.ts'
-import { FILES_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY } from '../client-src/profiles.ts'
+import { FILES_ANCHOR, LOG_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY } from '../client-src/profiles.ts'
 
 const nodeRequire = createRequire(import.meta.url)
 const React = nodeRequire('react') as { createElement(type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): unknown }
@@ -243,7 +243,7 @@ describe('file locations', () => {
   it('shows $DSH_HOME paths expanded, with whether each file exists', () => {
     const patch = join(home, 'profiles', 'p', 'cordis.patch.yml')
     const rows = fileRows(defaults(), { patch, exists: p => p.endsWith('usage.json'), cwds: [join(home, 'ws1'), join(home, 'ws1'), join(home, 'ws2')] })
-    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
+    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'log', 'litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
     const by = (id: string) => rows.filter(r => r.id === id)
     expect(by('home')[0]).toMatchObject({ configured: '$DSH_HOME', path: resolve(home) })
     expect(by('patch')[0]).toMatchObject({ path: resolve(patch), exists: false })
@@ -252,6 +252,8 @@ describe('file locations', () => {
     expect(by('epoch')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'epoch.json'))
     for (const id of ['terminalbench', 'arcprize', 'lechmazur', 'opencompass']) expect([id, by(id)[0]!.path]).toEqual([id, resolve(home, '.dsh-swarm', 'cache', `${id}.json`)])
     expect(by('versions')[0]!.path).toBe(resolve(home, '.dsh-swarm', 'cache', 'versions.json'))
+    // The plugin log sits with the other state files, under the data directory by default.
+    expect(by('log')).toEqual([{ id: 'log', configured: '$DSH_HOME/.dsh-swarm/plugin.log.jsonl', path: resolve(home, '.dsh-swarm', 'plugin.log.jsonl'), exists: false }])
     // A relative ledger is one file per session directory; a directory seen twice is listed once.
     expect(by('ledger').map(r => r.path)).toEqual([resolve(home, 'ws1', '.dsh-swarm', 'dispatch.jsonl'), resolve(home, 'ws2', '.dsh-swarm', 'dispatch.jsonl')])
     expect(realPath('$DSH_HOME')).toBe(resolve(home))
@@ -269,6 +271,9 @@ describe('file locations', () => {
     const bare = fileRows(base, { exists: () => false })
     expect(bare.find(r => r.id === 'patch')).toEqual({ id: 'patch', configured: '', note: 'unknown' })
     expect(bare.filter(r => r.id === 'ledger')).toEqual([{ id: 'ledger', configured: '.dsh-swarm/dispatch.jsonl', note: 'relative' }])
+    // The log file follows its config, and an empty path says it is off rather than pretending to keep it in memory.
+    expect(fileRows({ ...base, log: { ...base.log, file: '~/p.jsonl' } }, { exists: () => true }).find(r => r.id === 'log')).toEqual({ id: 'log', configured: '~/p.jsonl', path: resolve(homedir(), 'p.jsonl'), exists: true })
+    expect(fileRows({ ...base, log: { ...base.log, file: '' } }, { exists: () => true }).find(r => r.id === 'log')).toEqual({ id: 'log', configured: '', note: 'off' })
     const absolute = join(home, 'ledger', 'd.jsonl')
     expect(fileRows({ ...base, ledger: { ...base.ledger, file: absolute } }, { exists: () => true, cwds: [join(home, 'ws1')] }).filter(r => r.id === 'ledger'))
       .toEqual([{ id: 'ledger', configured: absolute, path: resolve(absolute), exists: true }])
@@ -944,6 +949,203 @@ describe('settings page with profiles', () => {
       expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '文件位置'])
       for (const b of links) (b.props.onClick as () => void)()
       expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, FILES_ANCHOR].map(id => ({ id, openWhenScrolled: true })))
+    } finally { g.document = saved }
+  })
+
+  // ── the plugin log block ──────────────────────────────────────────────────
+
+  const NOON = Date.UTC(2026, 11, 15, 12, 0, 0)
+  const iso = (ms: number): string => new Date(ms).toISOString()
+  /** Local time to the second, written out here so the page's formatter is not checked against itself. */
+  const local = (ms: number): string => {
+    const d = new Date(ms)
+    const two = (n: number): string => String(n).padStart(2, '0')
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds())
+  }
+  /** Newest first, as the Host sends it: two warnings and two infos. */
+  const logData = (recentWarnings = 1): ProfileSettingsData => ({
+    ...pageData(),
+    log: {
+      file: '$DSH_HOME/.dsh-swarm/plugin.log.jsonl', path: '/data/.dsh-swarm/plugin.log.jsonl', maxBytes: 1048576, recentWarnings,
+      entries: [
+        { at: iso(NOON), level: 'warn', text: 'LiteLLM stale <b>x</b>' },
+        { at: iso(NOON - 60_000), level: 'info', text: 'second info' },
+        { at: iso(NOON - 120_000), level: 'warn', text: 'older warn' },
+        { at: iso(NOON - 180_000), level: 'info', text: 'first info' },
+      ],
+    },
+  })
+  const logSummary = (html: string): string => { const at = html.indexOf('data-swarm-section="log"'); return html.slice(at, html.indexOf('</summary>', at)) }
+  const badgeOf = (html: string): string | undefined => /data-fold-count="">([^<]*)</.exec(logSummary(html))?.[1]
+
+  it('draws the log block between the profiles and the files, newest first, with time, level and text of every entry', async () => {
+    const { form } = await formOf(logData())
+    const html = render(leafForm(), form)
+    const at = (marker: string): number => html.indexOf(marker)
+    expect(at('data-swarm-section="profiles"')).toBeLessThan(at('data-swarm-section="log"'))
+    expect(at('data-swarm-section="log"')).toBeLessThan(at('data-swarm-section="files"'))
+    // A first-level block: its title is the fourth h4 of the page, and it starts folded.
+    expect(html.match(/<h4[ >]/g)).toHaveLength(4)
+    expect(html).toContain('>插件日志</h4>')
+    expect(isOpen(html, 'data-swarm-section="log"')).toBe(false)
+    // One sentence says where the file is, what it records and when it rolls over.
+    const intro = html.slice(at('data-log-intro'), html.indexOf('</p>', at('data-log-intro')))
+    for (const part of ['/data/.dsh-swarm/plugin.log.jsonl', '1 MiB', '最近 200 条', '最新的在上', '改名为 .1', '只留一个旧文件', '最近 24 小时']) expect([part, intro.includes(part)]).toEqual([part, true])
+    // Entries in the order sent, each with local time to the second and its level mark; the text is escaped.
+    const rows = html.match(/data-log-entry=""/g) ?? []
+    expect(rows).toHaveLength(4)
+    const order = ['LiteLLM stale', 'second info', 'older warn', 'first info'].map(s => html.indexOf(s))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(order.every(i => i > 0)).toBe(true)
+    expect(html).toContain(esc('LiteLLM stale <b>x</b>'))
+    expect(html).not.toContain('<b>x</b>')
+    for (const ms of [NOON, NOON - 60_000, NOON - 120_000, NOON - 180_000]) expect([ms, html.includes('>' + local(ms) + '<')]).toEqual([ms, true])
+    expect(html.match(/data-log-level="warn"/g)).toHaveLength(2)
+    expect(html.match(/data-log-level="info"/g)).toHaveLength(2)
+    expect(html.match(/data-level="warn"/g)).toHaveLength(2)
+    // A warning is marked with the theme's warning colour (a variable, so both colour schemes work), an info is not.
+    expect(html.match(/border-left:3px solid var\(--dsw-alias-state-warn-label/g)).toHaveLength(2)
+    expect(html.match(/border-left:3px solid var\(--dsw-alias-border-l1/g)).toHaveLength(2)
+    expect(html).toMatch(/color:var\(--dsw-alias-state-warn-label[^"]*"[^>]*data-log-level="warn">警告</)
+    expect(html).toMatch(/data-log-level="info">信息</)
+    // Counts, refresh and the filter, with 'all' selected first.
+    expect(html).toMatch(/data-log-count="">共 4 条，警告 2 条</)
+    expect(html).toContain('data-log-refresh=""')
+    expect(html).toMatch(/aria-pressed="true" data-log-filter="all">全部</)
+    expect(html).toMatch(/aria-pressed="false" data-log-filter="warn">只看警告</)
+    // The shared text of the file list covers the log too.
+    expect(render(leafForm(), form, 'en')).toContain('Plugin log')
+  })
+
+  it('the warnings-only filter lists only warnings, keeps the counts, and asks the Host for nothing', async () => {
+    const { form, counts } = await formOf(logData())
+    const loads = counts.loads
+    const version = form.getVersion()
+    form.setLogFilter('warn')
+    expect(form.getVersion()).toBeGreaterThan(version)
+    const html = render(leafForm(), form)
+    expect(html.match(/data-log-entry=""/g)).toHaveLength(2)
+    expect(html).toContain('older warn')
+    expect(html).not.toContain('second info')
+    expect(html).not.toContain('first info')
+    expect(html).not.toContain('data-level="info"')
+    expect(html).toMatch(/data-log-count="">共 4 条，警告 2 条</)
+    expect(html).toMatch(/aria-pressed="true" data-log-filter="warn">只看警告</)
+    expect(html).toMatch(/aria-pressed="false" data-log-filter="all">全部</)
+    // Back to all: everything again. Setting the same filter again changes nothing.
+    form.setLogFilter('all')
+    expect(render(leafForm(), form).match(/data-log-entry=""/g)).toHaveLength(4)
+    const same = form.getVersion()
+    form.setLogFilter('all')
+    expect(form.getVersion()).toBe(same)
+    expect(counts.loads).toBe(loads)
+  })
+
+  it('says so when there is no log yet, or no warning among the entries', async () => {
+    const none = logData(0)
+    none.log!.entries = []
+    const { form: empty } = await formOf(none)
+    const html = render(leafForm(), empty)
+    expect(html).toContain('还没有日志。')
+    expect(html).not.toContain('data-log-entry=""')
+    expect(html).toMatch(/data-log-count="">共 0 条，警告 0 条</)
+    empty.setLogFilter('warn')
+    expect(render(leafForm(), empty)).toContain('还没有日志。')
+
+    const quiet = logData(0)
+    quiet.log!.entries = quiet.log!.entries.filter(e => e.level === 'info')
+    const { form: calm } = await formOf(quiet)
+    calm.setLogFilter('warn')
+    const warned = render(leafForm(), calm)
+    expect(warned).toContain('没有警告。')
+    expect(warned).not.toContain('data-log-entry=""')
+  })
+
+  it('refresh reads the data again and shows what is new', async () => {
+    let data = logData()
+    let loads = 0
+    const form = new ProfileForm({ load: async () => { loads++; return structuredClone(data) }, save: async () => ({ ok: true }) }, noWait)
+    await form.refresh()
+    expect(render(leafForm(), form)).not.toContain('brand new line')
+    data = logData()
+    data.log!.entries.unshift({ at: iso(NOON + 5000), level: 'info', text: 'brand new line' })
+    await form.refresh()
+    const html = render(leafForm(), form)
+    expect([loads, html.match(/data-log-entry=""/g)?.length]).toEqual([2, 5])
+    expect(html.indexOf('brand new line')).toBeLessThan(html.indexOf('LiteLLM stale'))
+  })
+
+  it('shows the warning badge beside the title only while the Host reports warnings from the last 24 hours', async () => {
+    expect(badgeOf(render(leafForm(), (await formOf(logData(3))).form))).toBe('警告 3 条')
+    expect(badgeOf(render(leafForm(), (await formOf(logData(3))).form, 'en'))).toBe('3 warnings')
+    expect(badgeOf(render(leafForm(), (await formOf(logData(1))).form, 'en'))).toBe('1 warning')
+    // Warnings older than a day are still listed, but there is no badge.
+    const old = render(leafForm(), (await formOf(logData(0))).form)
+    expect(badgeOf(old)).toBeUndefined()
+    expect(old).toMatch(/data-log-count="">共 4 条，警告 2 条</)
+  })
+
+  it('from the Host data: a warning older than 24 hours is listed but not counted in the badge', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'swarm-logpage-'))
+    const file = join(d, 'p.jsonl')
+    const line = (ms: number, level: string, text: string): string => JSON.stringify({ at: iso(ms), level, text }) + '\n'
+    const config = { ...defaults(), log: { file, maxBytes: 4096 } }
+    const read = (): ProfileSettingsData => JSON.parse(JSON.stringify(settingsData({ ...sample(), config, allowedRoutes: () => undefined, ledgerCwds: () => [] }, { now: () => NOON }))) as ProfileSettingsData
+    writeFileSync(file, line(NOON - 25 * 3_600_000, 'warn', 'a day and an hour ago') + line(NOON - 3_600_000, 'info', 'an hour ago'), 'utf8')
+    const stale = read()
+    expect(stale.log).toEqual({ file, path: resolve(file), maxBytes: 4096, entries: [{ at: iso(NOON - 3_600_000), level: 'info', text: 'an hour ago' }, { at: iso(NOON - 25 * 3_600_000), level: 'warn', text: 'a day and an hour ago' }], recentWarnings: 0 })
+    expect(badgeOf(render(leafForm(), (await formOf({ ...pageData(), log: stale.log })).form))).toBeUndefined()
+    writeFileSync(file, line(NOON - 25 * 3_600_000, 'warn', 'a day and an hour ago') + line(NOON - 23 * 3_600_000, 'warn', 'twenty-three hours ago'), 'utf8')
+    const fresh = read()
+    expect(fresh.log!.recentWarnings).toBe(1)
+    expect(badgeOf(render(leafForm(), (await formOf({ ...pageData(), log: fresh.log })).form))).toBe('警告 1 条')
+    expect(fresh.files.find(f => f.id === 'log')).toMatchObject({ configured: file, path: resolve(file), exists: true })
+  })
+
+  it('an empty log path says the file is off; a Host without the log leaves the block out', async () => {
+    const off = logData(0)
+    off.log = { file: '', maxBytes: 1048576, entries: [], recentWarnings: 0 }
+    const html = render(leafForm(), (await formOf(off)).form)
+    expect(html).toContain('日志文件已关闭')
+    expect(html).not.toContain('data-log-list')
+    expect(html).toContain('data-swarm-section="log"')
+    const older = render(leafForm(), (await formOf()).form)
+    expect(older).not.toContain('data-swarm-section="log"')
+    expect(older.match(/<h4[ >]/g)).toHaveLength(3)
+  })
+
+  it('lists the log file under the file locations, and the contents line links the block when it is there', async () => {
+    const data = logData()
+    data.files.push({ id: 'log', configured: '$DSH_HOME/.dsh-swarm/plugin.log.jsonl', path: '/data/.dsh-swarm/plugin.log.jsonl', exists: true })
+    const { form } = await formOf(data)
+    const html = render(leafForm(), form)
+    const row = html.slice(html.indexOf('data-file="log"'))
+    expect(row).toContain('插件日志（plugin.log.jsonl）')
+    expect(row).toContain('/data/.dsh-swarm/plugin.log.jsonl')
+    expect(row).toContain(esc(FILE_NOTES.log[0]))
+    expect(render(leafForm(), form, 'en')).toContain('Plugin log (plugin.log.jsonl)')
+
+    type El = { type: unknown; props: Record<string, unknown>; children: unknown[] }
+    const fake = {
+      createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+      useSyncExternalStore: <T,>(_subscribe: unknown, get: () => T): T => get(),
+    }
+    const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
+    const hits: string[] = []
+    const g = globalThis as { document?: unknown }
+    const saved = g.document
+    g.document = {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: (id: string) => ({ open: false, scrollIntoView: () => { hits.push(id) } }),
+    }
+    try {
+      const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => form })
+      const walk = (n: unknown): El[] => (n && typeof n === 'object' ? [n as El, ...(n as El).children.flatMap(walk)] : [])
+      const toc = walk(tree).find(e => e.props['data-toc'] === '')!
+      const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
+      expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '插件日志', '文件位置'])
+      for (const b of links) (b.props.onClick as () => void)()
+      expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, LOG_ANCHOR, FILES_ANCHOR])
     } finally { g.document = saved }
   })
 })

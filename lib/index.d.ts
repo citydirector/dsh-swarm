@@ -31,6 +31,7 @@ export { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, applyProfileOps, fieldSource, hitS
 export { formatScores } from './scores-text.ts';
 export type { FieldOrigin, FieldState, FileRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts';
 export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-data.ts';
+export { PluginLog, logView, parseLog, readLog } from './plugin-log.ts';
 export declare const name = "dsh-swarm";
 export declare const inject: string[];
 /** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */

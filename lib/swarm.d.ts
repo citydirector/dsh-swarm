@@ -5,6 +5,7 @@ import type { Config } from './config.ts';
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
+import { PluginLog } from './plugin-log.ts';
 import type { WorktreeEntry } from './isolation.ts';
 import type { PriceChange } from './pricing.ts';
 import type { SwarmStatus, WarningRow } from './status.ts';
@@ -97,6 +98,8 @@ export declare class Swarm {
     readonly tracker: LoadTracker;
     readonly health: HealthBook;
     readonly ledger: Ledger;
+    /** Every message to the Host log also goes to the plugin's own log file (shown on the settings page). */
+    readonly log: PluginLog;
     readonly worktrees: Map<string, WorktreeEntry[]>;
     private readonly pending;
     private readonly started;
@@ -150,6 +153,7 @@ export declare class Swarm {
         now?: () => number;
         sessionOf?: (childId: string) => SessionLike | undefined;
         readLog?: (childId: string) => Promise<SessionLog | undefined>;
+        log?: PluginLog;
     });
     /** Build profiles: user config (or Host whitelist), catalog autofill, cached leaderboard calibration. */
     loadProfiles(options?: {

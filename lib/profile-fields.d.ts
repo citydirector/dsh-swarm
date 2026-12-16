@@ -102,7 +102,7 @@ export interface ProfileRow {
         family?: string;
     };
 }
-export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'litellm' | BoardSourceId | 'versions';
+export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'log' | 'litellm' | BoardSourceId | 'versions';
 export interface FileRow {
     id: FileId;
     /** The path as the config has it (`$DSH_HOME/…`, `~/…`, relative); empty when the config names none. */
@@ -110,8 +110,35 @@ export interface FileRow {
     /** Absolute path after expansion; absent when it cannot be known here (see `note`). */
     path?: string;
     exists?: boolean;
-    /** `memory`: no file is written; `relative`: resolved per session against the root agent's directory; `unknown`: the Host did not report it. */
-    note?: 'memory' | 'relative' | 'unknown';
+    /** `memory`: no file is written; `relative`: resolved per session against the root agent's directory; `unknown`: the Host did not report it; `off`: the file is switched off by an empty path. */
+    note?: 'memory' | 'relative' | 'unknown' | 'off';
+}
+export type LogLevel = 'info' | 'warn';
+/** The page's filter over the log: every entry, or warnings only. */
+export type LogFilter = 'all' | 'warn';
+/** One line of the plugin log file. */
+export interface LogEntry {
+    /** ISO 8601 time. */
+    at: string;
+    level: LogLevel;
+    text: string;
+}
+/** Entries the page data carries at most (newest ones). */
+export declare const LOG_LIMIT = 200;
+/** The badge beside the log heading counts warnings this recent. */
+export declare const LOG_RECENT_MS: number;
+/** The plugin log as the page shows it. */
+export interface LogView {
+    /** The path as the config has it; empty = the file is switched off. */
+    file: string;
+    /** Absolute path after expansion; absent when the file is off. */
+    path?: string;
+    /** Size at which the file is rolled over to `<file>.1`. */
+    maxBytes: number;
+    /** Newest first, at most LOG_LIMIT, read from `<file>.1` and `<file>` together. */
+    entries: LogEntry[];
+    /** Warnings from the last 24 hours among every line read (not only the entries above). */
+    recentWarnings: number;
 }
 export interface ProfileSettingsData {
     v: 1;
@@ -119,6 +146,8 @@ export interface ProfileSettingsData {
     /** Host subagent model whitelist; null = the Host reports none (routes are then read only). */
     routes: Route[] | null;
     files: FileRow[];
+    /** The plugin log; absent from a Host that predates it, which the page then leaves out. */
+    log?: LogView;
     /** Strength keys offered when adding a score. */
     strengthKeys: string[];
 }

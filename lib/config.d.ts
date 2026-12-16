@@ -113,6 +113,13 @@ export interface UsageConfig {
     /** Global per-profile usage totals; `$DSH_HOME/` and `~/` expand; empty = memory only. */
     file: string;
 }
+/** The plugin's own log file (see plugin-log.ts). */
+export interface LogConfig {
+    /** JSONL file; `$DSH_HOME/` and `~/` expand; empty = no file, messages only go to the Host log. */
+    file: string;
+    /** Size at which the file is rolled over to `<file>.1`. */
+    maxBytes: number;
+}
 export interface Config {
     enabled: boolean;
     /** Inject the delegation policy into root agents of every preset. */
@@ -169,6 +176,8 @@ export interface Config {
     prices: PricesConfig;
     /** Measured subagent usage and the cache hit ratio used for cost folding (price sources live in `prices`). */
     usage: UsageConfig;
+    /** The plugin's own log file, shown on the settings page. */
+    log: LogConfig;
     /** Structured child reports through the subagent `outputSchema` (providers that support it). */
     result: {
         structured: boolean;

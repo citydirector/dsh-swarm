@@ -11,8 +11,8 @@
  * the swarm tab keeps working without it. Edits are staged by LeafForm and
  * saved with one revision-fenced write of the changed leaves only.
  *
- * Below the switches the page shows the model profiles as cards and the files
- * the plugin uses (profiles.ts). Their data comes from the plugin's Host route
+ * Below the switches the page shows the model profiles as cards, the plugin's
+ * own log and the files the plugin uses (profiles.ts). Their data comes from the plugin's Host route
  * and their edits are staged by ProfileForm, with a save of their own.
  */
 import { HOST_CAPPED, SETTING_FIELDS, SETTING_GROUPS, VALUE_HINTS } from '../src/settings-fields.ts'
@@ -26,7 +26,7 @@ import { LeafForm, getPath } from './settings-model.ts'
 import type { Scope } from './settings-model.ts'
 import { ProfileForm, RELOAD_DELAYS, fetchTransport } from './profile-model.ts'
 import type { PathOpener, ProfileTransport } from './profile-model.ts'
-import { FILES_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, createProfileSections } from './profiles.ts'
+import { FILES_ANCHOR, LOG_ANCHOR, PROFILES_ANCHOR, PROFILE_COPY, createProfileSections } from './profiles.ts'
 import type { FoldOptions, Kit, Level } from './profiles.ts'
 
 type Child = unknown
@@ -348,6 +348,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const host = props.getHostCap?.()
     const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP)
     const profiles = props.getProfiles?.()
+    const hasLog = Boolean(profiles?.snapshot()?.log)
     React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION)
     if (props.view === 'summary') return t.summary
     const shell = form.shell()
@@ -357,14 +358,14 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const body = [
       h('style', { key: 'tree-css' }, TREE_CSS),
       h('p', { key: 'intro', style: S.intro }, t.intro),
-      profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
+      profiles ? h('p', { key: 'jump', style: S.toc, 'data-toc': '' }, t.jump, jump(SWITCHES_ANCHOR, t.switches), ' · ', jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [' · ', jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], ' · ', jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
       kit.fold({ key: 'switches', level: 1, open: true, title: t.switches, count: changed > 0 ? t.changed(changed) : undefined, attrs: { id: SWITCHES_ANCHOR, 'data-swarm-fold': 'switches' }, children: groups.map(x => x.node) }),
     ]
     const switches = h(P.SettingsForm, { key: 'switches', labels: t.form, state: shell, onSave: () => { void form.save() }, onDiscard: () => form.discard() }, ...body)
     if (!profiles) return switches
     // The profile sections sit beside the Host form, not inside it: they have their own save, and a key
     // press in one of their inputs must not submit the switches.
-    return h('div', { 'data-swarm-settings': '' }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.filesSection(profiles, l))
+    return h('div', { 'data-swarm-settings': '' }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l))
   }
 
   return { SwarmSettingsPage }

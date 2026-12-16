@@ -7,7 +7,7 @@
  * removes the key, and adopting an automatic value writes that one value. Profiles are addressed by id.
  */
 import { PRICE_KEYS, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, WATCH_PATH, fieldKind, formatField, parseField } from '../src/profile-fields.ts'
-import type { FieldState, PriceKey, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from '../src/profile-fields.ts'
+import type { FieldState, LogFilter, PriceKey, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from '../src/profile-fields.ts'
 import type { ProfilePriceInput } from '../src/types.ts'
 
 export type SaveReply = { ok: true } | { ok: false; error: string }
@@ -192,6 +192,8 @@ export class ProfileForm {
   private openable = false
   private saving = false
   private error: string | undefined
+  /** Which log entries the page lists. Local to the page: switching it reads nothing. */
+  private logShown: LogFilter = 'all'
   private version = 0
   /** Bumped by every read, so a slower earlier read cannot overwrite a later one. */
   private generation = 0
@@ -208,6 +210,12 @@ export class ProfileForm {
   readonly getVersion = (): number => this.version
 
   snapshot(): ProfileSettingsData | undefined { return this.data }
+  logFilter(): LogFilter { return this.logShown }
+  setLogFilter(filter: LogFilter): void {
+    if (filter === this.logShown) return
+    this.logShown = filter
+    this.bump()
+  }
   row(id: string): ProfileRow | undefined { return this.data?.profiles.find(r => r.id === id) }
 
   // ── reading ───────────────────────────────────────────────────────────────

@@ -31,7 +31,7 @@ export interface FileEnv {
 /** `$DSH_HOME/…` and `~/…` expanded, then absolute the way the readers open it (relative to the process directory). */
 export declare function realPath(configured: string): string;
 /** The files the plugin reads and writes, with their real paths and whether they exist now. */
-export declare function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'leaderboards'>, env?: FileEnv): FileRow[];
+export declare function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'leaderboards' | 'log'>, env?: FileEnv): FileRow[];
 /**
  * A schedule in the shape a hand-written `price:` takes, so adopting an online price keeps its periods.
  * Undefined when a window names a separate weekday zone, which that shape cannot express.
@@ -50,6 +50,7 @@ export declare function profileRow(id: string, input: ProfileInput | undefined, 
 export declare function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): ProfileRow[];
 export declare function settingsData(src: SettingsSource, env?: Pick<FileEnv, 'patch' | 'exists'> & {
     measured?: RowSource['measured'];
+    now?: () => number;
 }): ProfileSettingsData;
 /** The part of the Host config editor a save uses (`ctx.get('configEditor')`). */
 export interface ConfigEditorLike {

@@ -3039,6 +3039,7 @@ window.__ModuleLoader__.load({
         patch: ["当前 profile 的配置补丁：插件的配置写在这个文件里，包括模型档案和 leaderboards.versions.watch。", "The config patch of the active profile: the config of the plugin lives in this file, model profiles and leaderboards.versions.watch included."],
         usage: ["全局用量累计：按档案记调用数和 token，用来实测缓存命中率；文件损坏时从空开始。", "Global usage totals: calls and tokens per profile, used to measure the cache hit ratio; a damaged file starts empty."],
         ledger: ["调度台账：每次分派记一行，默认是 .dsh-swarm/dispatch.jsonl，相对每个会话根代理的工作目录；该目录自带 .gitignore，不进版本库。", "The dispatch ledger: one line per dispatch, by default .dsh-swarm/dispatch.jsonl relative to the root working directory of each session; that directory carries its own .gitignore."],
+        log: ["插件日志：每行一个 JSON（时间、级别、正文），记插件发给宿主日志的提示和警告，上面的「插件日志」读它。超过 log.maxBytes 时改名为 .1，只留一个旧文件。", "The plugin log: one JSON per line (time, level, text) of the notices and warnings the plugin sends to the Host log; the Plugin log section above reads it. Past log.maxBytes it is renamed to .1 and one old file is kept."],
         litellm: ["LiteLLM 价格表的本地缓存。缓存超过 7 天才重新联网；拉取失败时继续用旧缓存。", "The local cache of the LiteLLM price table. It is fetched again only after 7 days; a failed fetch keeps the old cache."],
         epoch: cache("Epoch AI ", "Epoch AI"),
         terminalbench: cache("Terminal-Bench ", "Terminal-Bench"),
@@ -3048,7 +3049,7 @@ window.__ModuleLoader__.load({
         versions: ["版本监测结果的本地缓存。超过 maxAgeDays（默认 1 天）才重新查询；失败的结果不写进缓存。", "The local cache of the version-watch answers. It is queried again only after maxAgeDays (default 1); a failed answer is never cached."]
       };
       var FILE_GROUPS = [
-        { id: "state", zh: "配置与状态", en: "Config and state", ids: ["home", "patch", "usage", "ledger"] },
+        { id: "state", zh: "配置与状态", en: "Config and state", ids: ["home", "patch", "usage", "ledger", "log"] },
         { id: "cache", zh: "缓存", en: "Caches", ids: ["litellm", "epoch", "terminalbench", "arcprize", "lechmazur", "opencompass", "versions"] }
       ];
     
@@ -3279,6 +3280,8 @@ window.__ModuleLoader__.load({
         return `${(ratio * 100).toFixed(1)}%`;
       }
       var PRICE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
+      var LOG_LIMIT = 200;
+      var LOG_RECENT_MS = 24 * 60 * 60 * 1e3;
       function fieldKind(key) {
         if (key === "tier") return "tier";
         if (key === "cost" || key.startsWith("price.")) return "number";
@@ -3430,6 +3433,8 @@ window.__ModuleLoader__.load({
           __publicField(this, "openable", false);
           __publicField(this, "saving", false);
           __publicField(this, "error");
+          /** Which log entries the page lists. Local to the page: switching it reads nothing. */
+          __publicField(this, "logShown", "all");
           __publicField(this, "version", 0);
           /** Bumped by every read, so a slower earlier read cannot overwrite a later one. */
           __publicField(this, "generation", 0);
@@ -3448,6 +3453,14 @@ window.__ModuleLoader__.load({
         }
         snapshot() {
           return this.data;
+        }
+        logFilter() {
+          return this.logShown;
+        }
+        setLogFilter(filter) {
+          if (filter === this.logShown) return;
+          this.logShown = filter;
+          this.bump();
         }
         row(id) {
           return this.data?.profiles.find((r) => r.id === id);
@@ -4048,13 +4061,26 @@ window.__ModuleLoader__.load({
           hasInvalid: "有填写不对的项，改好才能保存。",
           blocked: "上面的开关有未保存的改动，请先保存或放弃。",
           failed: "保存被拒绝：",
+          log: {
+            title: "插件日志",
+            on: (path, size) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始。标题旁的警告数只算最近 24 小时。`,
+            off: "日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。",
+            all: "全部",
+            warnOnly: "只看警告",
+            count: (n, warnings) => `共 ${n} 条，警告 ${warnings} 条`,
+            none: "还没有日志。",
+            noWarn: "没有警告。",
+            info: "信息",
+            warn: "警告",
+            badge: (n) => `警告 ${n} 条`
+          },
           files: "文件位置",
           filesIntro: "插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。",
-          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", litellm: "LiteLLM 价格缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
+          fileNames: { home: "DSH 数据目录（$DSH_HOME）", patch: "当前 profile 的配置补丁（cordis.patch.yml）", usage: "全局用量累计（usage.json）", ledger: "调度台账", log: "插件日志（plugin.log.jsonl）", litellm: "LiteLLM 价格缓存", epoch: "Epoch 缓存", terminalbench: "Terminal-Bench 缓存", arcprize: "ARC Prize 缓存", lechmazur: "lechmazur 写作榜缓存", opencompass: "OpenCompass 缓存", versions: "版本监测缓存" },
           otherFiles: "其他文件",
           exists: "存在",
           missing: "不存在",
-          notes: { memory: "没有配置文件，只记在内存里。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
+          notes: { memory: "没有配置文件，只记在内存里。", off: "日志文件已关闭（log.file 为空），不写文件。", relative: "相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。", unknown: "宿主没有报告这个路径。" },
           written: "配置写法：",
           copy: "复制路径",
           open: "打开",
@@ -4140,13 +4166,26 @@ window.__ModuleLoader__.load({
           hasInvalid: "Some values are not valid; fix them to save.",
           blocked: "The switches above have unsaved changes; save or discard them first.",
           failed: "The save was refused: ",
+          log: {
+            title: "Plugin log",
+            on: (path, size) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty. The warning count beside the title covers the last 24 hours only.`,
+            off: "The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.",
+            all: "All",
+            warnOnly: "Warnings only",
+            count: (n, warnings) => `${n} ${n === 1 ? "entry" : "entries"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}`,
+            none: "No log entries yet.",
+            noWarn: "No warnings.",
+            info: "Info",
+            warn: "Warning",
+            badge: (n) => `${n} ${n === 1 ? "warning" : "warnings"}`
+          },
           files: "File locations",
           filesIntro: "Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.",
-          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", litellm: "LiteLLM price cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
+          fileNames: { home: "DSH data directory ($DSH_HOME)", patch: "Config patch of the active profile (cordis.patch.yml)", usage: "Global usage totals (usage.json)", ledger: "Dispatch ledger", log: "Plugin log (plugin.log.jsonl)", litellm: "LiteLLM price cache", epoch: "Epoch cache", terminalbench: "Terminal-Bench cache", arcprize: "ARC Prize cache", lechmazur: "lechmazur Writing cache", opencompass: "OpenCompass cache", versions: "Version-watch cache" },
           otherFiles: "Other files",
           exists: "Exists",
           missing: "Missing",
-          notes: { memory: "No file configured; kept in memory only.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
+          notes: { memory: "No file configured; kept in memory only.", off: "The log file is off (log.file is empty); nothing is written.", relative: "Relative path, resolved against each session's root working directory; no session has used it in this run.", unknown: "The Host did not report this path." },
           written: "In the config: ",
           copy: "Copy path",
           open: "Open",
@@ -4155,7 +4194,19 @@ window.__ModuleLoader__.load({
       };
       var PROFILES_ANCHOR = "dsh-swarm-profiles";
       var FILES_ANCHOR = "dsh-swarm-files";
+      var LOG_ANCHOR = "dsh-swarm-log";
       var routeText = (r) => r ? `${r.provider}/${r.model}` : "";
+      function formatLogTime(at) {
+        const d = new Date(at);
+        if (Number.isNaN(d.getTime())) return at;
+        const two = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+      }
+      function formatBytes(n) {
+        if (n >= 1024 * 1024) return `${Number((n / 1024 / 1024).toFixed(1))} MiB`;
+        if (n >= 1024) return `${Number((n / 1024).toFixed(1))} KiB`;
+        return `${n} B`;
+      }
       function createProfileSections(h, tokens) {
         const { C: C2, F: F2, kit } = tokens;
         const field = { fontSize: F2.body, padding: "2px 6px", borderRadius: 6, border: `1px solid ${C2.border2}`, background: C2.field, color: C2.fieldText, boxSizing: "border-box" };
@@ -4180,7 +4231,14 @@ window.__ModuleLoader__.load({
           warn: { fontSize: F2.small, color: C2.warn },
           path: { fontFamily: "var(--font-mono, monospace)", fontSize: F2.code, wordBreak: "break-all" },
           button: { ...field, padding: "2px 12px", cursor: "pointer" },
-          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0" }
+          actions: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "8px 0" },
+          tabOn: { fontSize: F2.small, background: "none", border: "none", padding: 0, cursor: "pointer", color: C2.fieldText, fontWeight: 600, textDecoration: "underline" },
+          logList: { listStyle: "none", margin: 0, padding: 0, maxHeight: "32em", overflowY: "auto" },
+          logRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.border1}` },
+          logRowWarn: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", padding: "4px 0 4px 8px", borderTop: `1px solid ${C2.border1}`, borderLeft: `3px solid ${C2.warn}` },
+          logTime: { fontSize: F2.small, color: C2.tertiary, whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
+          logTagWarn: { fontSize: F2.tiny, color: C2.warn, padding: "0 6px", borderRadius: 4, border: `1px solid ${C2.warn}`, whiteSpace: "nowrap" },
+          logText: { fontSize: F2.small, color: C2.fieldText, flex: "1 1 20em", minWidth: 0, wordBreak: "break-word" }
         };
         function badge(v, l, t) {
           const parts = [SOURCE_LABELS[v.source][l === "zh" ? 0 : 1]];
@@ -4526,6 +4584,56 @@ window.__ModuleLoader__.load({
             ]
           });
         }
+        function logSection(form, l) {
+          const t = PROFILE_COPY[l];
+          const lt = t.log;
+          const log = form.snapshot()?.log;
+          if (!log) return null;
+          const shell = form.shell();
+          const filter = form.logFilter();
+          const warnings = log.entries.filter((e) => e.level === "warn").length;
+          const shown2 = filter === "warn" ? log.entries.filter((e) => e.level === "warn") : log.entries;
+          const tab = (id, label) => h("button", {
+            key: id,
+            type: "button",
+            style: filter === id ? S2.tabOn : S2.link,
+            "aria-pressed": String(filter === id),
+            "data-log-filter": id,
+            onClick: () => form.setLogFilter(id)
+          }, label);
+          const entry = (e, i) => {
+            const warn = e.level === "warn";
+            return h(
+              "li",
+              { key: i, style: warn ? S2.logRowWarn : S2.logRow, "data-log-entry": "", "data-level": e.level },
+              h("span", { key: "time", style: S2.logTime }, formatLogTime(e.at)),
+              h("span", { key: "level", style: warn ? S2.logTagWarn : S2.badge, "data-log-level": e.level }, warn ? lt.warn : lt.info),
+              h("span", { key: "text", style: S2.logText }, e.text)
+            );
+          };
+          return kit.fold({
+            key: "log",
+            level: 1,
+            open: false,
+            title: lt.title,
+            count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : void 0,
+            attrs: { id: LOG_ANCHOR, "data-swarm-section": "log" },
+            children: [
+              h("p", { key: "intro", style: S2.intro, "data-log-intro": "" }, log.path === void 0 ? lt.off : lt.on(log.path, formatBytes(log.maxBytes))),
+              h(
+                "div",
+                { key: "bar", style: S2.actions, "data-log-bar": "" },
+                tab("all", lt.all),
+                tab("warn", lt.warnOnly),
+                h("span", { key: "count", style: S2.sub, "data-log-count": "" }, lt.count(log.entries.length, warnings)),
+                h("button", { key: "refresh", type: "button", style: S2.link, disabled: shell.saving, "data-log-refresh": "", onClick: () => {
+                  void form.refresh();
+                } }, t.refresh)
+              ),
+              shown2.length === 0 ? h("p", { key: "none", style: S2.intro, "data-log-empty": "" }, filter === "warn" && log.entries.length > 0 ? lt.noWarn : lt.none) : h("ol", { key: "list", style: S2.logList, "data-log-list": "" }, ...shown2.map(entry))
+            ]
+          });
+        }
         function fileRow(form, row, index, l, t) {
           const key = `${row.id}:${index}`;
           const notice = form.notice(key);
@@ -4570,7 +4678,7 @@ window.__ModuleLoader__.load({
             ]
           });
         }
-        return { profilesSection, filesSection };
+        return { profilesSection, logSection, filesSection };
       }
     
       // client-src/settings.ts
@@ -4859,6 +4967,7 @@ window.__ModuleLoader__.load({
           const host = props.getHostCap?.();
           const cap = React.useSyncExternalStore(host?.subscribe ?? NO_SUBSCRIBE, host?.get ?? NO_CAP, host?.get ?? NO_CAP);
           const profiles = props.getProfiles?.();
+          const hasLog = Boolean(profiles?.snapshot()?.log);
           React.useSyncExternalStore(profiles?.subscribe ?? NO_SUBSCRIBE, profiles?.getVersion ?? NO_VERSION, profiles?.getVersion ?? NO_VERSION);
           if (props.view === "summary") return t.summary;
           const shell = form.shell();
@@ -4868,14 +4977,14 @@ window.__ModuleLoader__.load({
           const body = [
             h("style", { key: "tree-css" }, TREE_CSS),
             h("p", { key: "intro", style: S.intro }, t.intro),
-            profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
+            profiles ? h("p", { key: "jump", style: S.toc, "data-toc": "" }, t.jump, jump(SWITCHES_ANCHOR, t.switches), " · ", jump(PROFILES_ANCHOR, PROFILE_COPY[l].title), ...hasLog ? [" · ", jump(LOG_ANCHOR, PROFILE_COPY[l].log.title)] : [], " · ", jump(FILES_ANCHOR, PROFILE_COPY[l].files)) : null,
             kit.fold({ key: "switches", level: 1, open: true, title: t.switches, count: changed > 0 ? t.changed(changed) : void 0, attrs: { id: SWITCHES_ANCHOR, "data-swarm-fold": "switches" }, children: groups.map((x) => x.node) })
           ];
           const switches = h(P.SettingsForm, { key: "switches", labels: t.form, state: shell, onSave: () => {
             void form.save();
           }, onDiscard: () => form.discard() }, ...body);
           if (!profiles) return switches;
-          return h("div", { "data-swarm-settings": "" }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.filesSection(profiles, l));
+          return h("div", { "data-swarm-settings": "" }, switches, sections.profilesSection(profiles, l, shell.dirty), sections.logSection(profiles, l), sections.filesSection(profiles, l));
         }
         return { SwarmSettingsPage };
       }

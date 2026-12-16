@@ -8,7 +8,7 @@
  * Render functions only (no hooks): the page subscribes to the ProfileForm and calls them. Colours, type
  * sizes and the Switch come from the page, so both sections follow the Host theme and font size.
  */
-import { PRICE_KEYS, SOURCE_LABELS, fieldKind, formatPercent } from '../src/profile-fields.ts'
+import { LOG_LIMIT, PRICE_KEYS, SOURCE_LABELS, fieldKind, formatPercent } from '../src/profile-fields.ts'
 import { FILE_GROUPS, FILE_NOTES, LEGEND_GROUPS, SOURCE_LEGEND } from '../src/settings-layout.ts'
 import type { FileRow, ProfileFieldKind, ProfileRow } from '../src/profile-fields.ts'
 import { TIERS } from '../src/types.ts'
@@ -91,11 +91,21 @@ export const PROFILE_COPY = {
     invalid: { number: '请填不小于 0 的数', ratio: '请填 0 到 1 之间的数', natural: '请填非负整数', score: '请填 0 到 5 之间的数', text: '必填', other: '填写不对' },
     save: '保存档案改动', saving: '保存中…', discard: '放弃', hasInvalid: '有填写不对的项，改好才能保存。',
     blocked: '上面的开关有未保存的改动，请先保存或放弃。', failed: '保存被拒绝：',
+    log: {
+      title: '插件日志',
+      on: (path: string, size: string) => `日志文件：${path}。记插件自己的提示和警告，比如价格表、榜单、版本监测、用量记账、设置保存。只显示最近 ${LOG_LIMIT} 条，最新的在上。文件超过 ${size} 就改名为 .1，只留一个旧文件，新文件从空开始。标题旁的警告数只算最近 24 小时。`,
+      off: '日志文件已关闭（log.file 为空）：消息只交给宿主日志，这里没有内容。',
+      all: '全部', warnOnly: '只看警告',
+      count: (n: number, warnings: number) => `共 ${n} 条，警告 ${warnings} 条`,
+      none: '还没有日志。', noWarn: '没有警告。',
+      info: '信息', warn: '警告',
+      badge: (n: number) => `警告 ${n} 条`,
+    },
     files: '文件位置', filesIntro: '插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。',
-    fileNames: { home: 'DSH 数据目录（$DSH_HOME）', patch: '当前 profile 的配置补丁（cordis.patch.yml）', usage: '全局用量累计（usage.json）', ledger: '调度台账', litellm: 'LiteLLM 价格缓存', epoch: 'Epoch 缓存', terminalbench: 'Terminal-Bench 缓存', arcprize: 'ARC Prize 缓存', lechmazur: 'lechmazur 写作榜缓存', opencompass: 'OpenCompass 缓存', versions: '版本监测缓存' },
+    fileNames: { home: 'DSH 数据目录（$DSH_HOME）', patch: '当前 profile 的配置补丁（cordis.patch.yml）', usage: '全局用量累计（usage.json）', ledger: '调度台账', log: '插件日志（plugin.log.jsonl）', litellm: 'LiteLLM 价格缓存', epoch: 'Epoch 缓存', terminalbench: 'Terminal-Bench 缓存', arcprize: 'ARC Prize 缓存', lechmazur: 'lechmazur 写作榜缓存', opencompass: 'OpenCompass 缓存', versions: '版本监测缓存' },
     otherFiles: '其他文件',
     exists: '存在', missing: '不存在',
-    notes: { memory: '没有配置文件，只记在内存里。', relative: '相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。', unknown: '宿主没有报告这个路径。' },
+    notes: { memory: '没有配置文件，只记在内存里。', off: '日志文件已关闭（log.file 为空），不写文件。', relative: '相对路径，按每个会话根代理的工作目录解析；这次运行还没有会话用到它。', unknown: '宿主没有报告这个路径。' },
     written: '配置写法：', copy: '复制路径', open: '打开',
     notices: { 'copied': '已复制', 'copy-failed': '复制失败', 'opened': '已打开', 'open-failed': '打不开' },
   },
@@ -140,11 +150,21 @@ export const PROFILE_COPY = {
     invalid: { number: 'Enter a number ≥ 0', ratio: 'Enter a number from 0 to 1', natural: 'Enter a whole number ≥ 0', score: 'Enter a number from 0 to 5', text: 'Required', other: 'Not valid' },
     save: 'Save profile changes', saving: 'Saving…', discard: 'Discard', hasInvalid: 'Some values are not valid; fix them to save.',
     blocked: 'The switches above have unsaved changes; save or discard them first.', failed: 'The save was refused: ',
+    log: {
+      title: 'Plugin log',
+      on: (path: string, size: string) => `Log file: ${path}. It records the plugin's own notices and warnings, such as price tables, boards, version watch, usage accounting and settings saves. Only the latest ${LOG_LIMIT} are shown, newest first. When the file passes ${size} it is renamed to .1; one old file is kept and a new file starts empty. The warning count beside the title covers the last 24 hours only.`,
+      off: 'The log file is off (log.file is empty): messages go to the Host log only, so there is nothing to show here.',
+      all: 'All', warnOnly: 'Warnings only',
+      count: (n: number, warnings: number) => `${n} ${n === 1 ? 'entry' : 'entries'}, ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}`,
+      none: 'No log entries yet.', noWarn: 'No warnings.',
+      info: 'Info', warn: 'Warning',
+      badge: (n: number) => `${n} ${n === 1 ? 'warning' : 'warnings'}`,
+    },
     files: 'File locations', filesIntro: 'Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.',
-    fileNames: { home: 'DSH data directory ($DSH_HOME)', patch: 'Config patch of the active profile (cordis.patch.yml)', usage: 'Global usage totals (usage.json)', ledger: 'Dispatch ledger', litellm: 'LiteLLM price cache', epoch: 'Epoch cache', terminalbench: 'Terminal-Bench cache', arcprize: 'ARC Prize cache', lechmazur: 'lechmazur Writing cache', opencompass: 'OpenCompass cache', versions: 'Version-watch cache' },
+    fileNames: { home: 'DSH data directory ($DSH_HOME)', patch: 'Config patch of the active profile (cordis.patch.yml)', usage: 'Global usage totals (usage.json)', ledger: 'Dispatch ledger', log: 'Plugin log (plugin.log.jsonl)', litellm: 'LiteLLM price cache', epoch: 'Epoch cache', terminalbench: 'Terminal-Bench cache', arcprize: 'ARC Prize cache', lechmazur: 'lechmazur Writing cache', opencompass: 'OpenCompass cache', versions: 'Version-watch cache' },
     otherFiles: 'Other files',
     exists: 'Exists', missing: 'Missing',
-    notes: { memory: 'No file configured; kept in memory only.', relative: 'Relative path, resolved against each session\'s root working directory; no session has used it in this run.', unknown: 'The Host did not report this path.' },
+    notes: { memory: 'No file configured; kept in memory only.', off: 'The log file is off (log.file is empty); nothing is written.', relative: 'Relative path, resolved against each session\'s root working directory; no session has used it in this run.', unknown: 'The Host did not report this path.' },
     written: 'In the config: ', copy: 'Copy path', open: 'Open',
     notices: { 'copied': 'Copied', 'copy-failed': 'Copy failed', 'opened': 'Opened', 'open-failed': 'Could not open' },
   },
@@ -153,8 +173,24 @@ export const PROFILE_COPY = {
 /** Element ids of the two sections, for the page's jump links. */
 export const PROFILES_ANCHOR = 'dsh-swarm-profiles'
 export const FILES_ANCHOR = 'dsh-swarm-files'
+export const LOG_ANCHOR = 'dsh-swarm-log'
 
 const routeText = (r: RouteValue | undefined): string => r ? `${r.provider}/${r.model}` : ''
+
+/** Local time to the second, `2026-12-15 23:33:08`; a time that does not parse is shown as written. */
+export function formatLogTime(at: string): string {
+  const d = new Date(at)
+  if (Number.isNaN(d.getTime())) return at
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
+}
+
+/** `1048576` → `1 MiB`; below 1 KiB the bytes as they are. */
+export function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${Number((n / 1024 / 1024).toFixed(1))} MiB`
+  if (n >= 1024) return `${Number((n / 1024).toFixed(1))} KiB`
+  return `${n} B`
+}
 
 export function createProfileSections(h: H, tokens: SectionTokens) {
   const { C, F, kit } = tokens
@@ -181,6 +217,13 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     path: { fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, wordBreak: 'break-all' },
     button: { ...field, padding: '2px 12px', cursor: 'pointer' },
     actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0' },
+    tabOn: { fontSize: F.small, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.fieldText, fontWeight: 600, textDecoration: 'underline' },
+    logList: { listStyle: 'none', margin: 0, padding: 0, maxHeight: '32em', overflowY: 'auto' },
+    logRow: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', padding: '4px 0 4px 8px', borderTop: `1px solid ${C.border1}`, borderLeft: `3px solid ${C.border1}` },
+    logRowWarn: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', padding: '4px 0 4px 8px', borderTop: `1px solid ${C.border1}`, borderLeft: `3px solid ${C.warn}` },
+    logTime: { fontSize: F.small, color: C.tertiary, whiteSpace: 'nowrap', fontFamily: 'var(--font-mono, monospace)' },
+    logTagWarn: { fontSize: F.tiny, color: C.warn, padding: '0 6px', borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: 'nowrap' },
+    logText: { fontSize: F.small, color: C.fieldText, flex: '1 1 20em', minWidth: 0, wordBreak: 'break-word' },
   } as const
 
   type Copy = typeof PROFILE_COPY[Lang]
@@ -473,6 +516,45 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     })
   }
 
+  /**
+   * The plugin log: filter, counts, refresh and the entries (newest first, as the Host sent them). The filter
+   * lives in the form and only changes what is listed; the counts always cover every entry read.
+   */
+  function logSection(form: ProfileForm, l: Lang): unknown {
+    const t = PROFILE_COPY[l]
+    const lt = t.log
+    const log = form.snapshot()?.log
+    if (!log) return null
+    const shell = form.shell()
+    const filter = form.logFilter()
+    const warnings = log.entries.filter(e => e.level === 'warn').length
+    const shown = filter === 'warn' ? log.entries.filter(e => e.level === 'warn') : log.entries
+    const tab = (id: 'all' | 'warn', label: string): unknown => h('button', {
+      key: id, type: 'button', style: filter === id ? S.tabOn : S.link, 'aria-pressed': String(filter === id), 'data-log-filter': id, onClick: () => form.setLogFilter(id),
+    }, label)
+    const entry = (e: { at: string; level: string; text: string }, i: number): unknown => {
+      const warn = e.level === 'warn'
+      return h('li', { key: i, style: warn ? S.logRowWarn : S.logRow, 'data-log-entry': '', 'data-level': e.level },
+        h('span', { key: 'time', style: S.logTime }, formatLogTime(e.at)),
+        h('span', { key: 'level', style: warn ? S.logTagWarn : S.badge, 'data-log-level': e.level }, warn ? lt.warn : lt.info),
+        h('span', { key: 'text', style: S.logText }, e.text))
+    }
+    return kit.fold({
+      key: 'log', level: 1, open: false, title: lt.title, count: log.recentWarnings > 0 ? lt.badge(log.recentWarnings) : undefined,
+      attrs: { id: LOG_ANCHOR, 'data-swarm-section': 'log' },
+      children: [
+        h('p', { key: 'intro', style: S.intro, 'data-log-intro': '' }, log.path === undefined ? lt.off : lt.on(log.path, formatBytes(log.maxBytes))),
+        h('div', { key: 'bar', style: S.actions, 'data-log-bar': '' },
+          tab('all', lt.all), tab('warn', lt.warnOnly),
+          h('span', { key: 'count', style: S.sub, 'data-log-count': '' }, lt.count(log.entries.length, warnings)),
+          h('button', { key: 'refresh', type: 'button', style: S.link, disabled: shell.saving, 'data-log-refresh': '', onClick: () => { void form.refresh() } }, t.refresh)),
+        shown.length === 0
+          ? h('p', { key: 'none', style: S.intro, 'data-log-empty': '' }, filter === 'warn' && log.entries.length > 0 ? lt.noWarn : lt.none)
+          : h('ol', { key: 'list', style: S.logList, 'data-log-list': '' }, ...shown.map(entry)),
+      ],
+    })
+  }
+
   function fileRow(form: ProfileForm, row: FileRow, index: number, l: Lang, t: Copy): unknown {
     const key = `${row.id}:${index}`
     const notice: Notice | undefined = form.notice(key)
@@ -508,5 +590,5 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     })
   }
 
-  return { profilesSection, filesSection }
+  return { profilesSection, logSection, filesSection }
 }
