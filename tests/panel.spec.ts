@@ -177,7 +177,8 @@ describe('session panel (swarmStatus projection fed by plugin records)', () => {
     await wait(80)
     await s.swarm.publisher!.settle()
     await s.swarm.publisher!.publish(s.root.id)
-    expect(s.warnings.filter(w => w.includes('panel update')).length).toBe(1)
+    // Default language zh: the warning is written in Chinese.
+    expect(s.warnings.filter(w => w.includes('面板更新')).length).toBe(1)
     const out = await command(s, '/swarm-status')
     expect(out.text).toContain('会话面板最近一次更新失败：session not entered')
   })

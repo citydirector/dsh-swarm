@@ -1,4 +1,5 @@
 import type { Price } from './types.ts';
+import type { Lang } from './i18n.ts';
 export interface TokenCounts {
     inputTokens: number;
     cacheReadTokens: number;
@@ -112,7 +113,9 @@ export declare class UsageStore {
     /** Number of saves that reached rename (tests, diagnostics). */
     saves: number;
     private readonly warn;
-    constructor(file: string, warn?: (message: string) => void);
+    private readonly L;
+    /** `language` picks the wording of the warnings; English by default. */
+    constructor(file: string, warn?: (message: string) => void, language?: Lang);
     private load;
     private set;
     ready(): Promise<void>;
@@ -160,6 +163,8 @@ export interface UsageBookOptions {
      */
     readLog?(childId: string): Promise<SessionLog | undefined>;
     warn?(message: string): void;
+    /** Language of the warnings; English by default. */
+    language?: Lang;
 }
 export declare class UsageBook {
     private readonly options;

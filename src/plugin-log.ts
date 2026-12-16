@@ -13,6 +13,8 @@ import { dirname, resolve } from 'node:path'
 import { LOG_LIMIT, LOG_RECENT_MS } from './profile-fields.ts'
 import type { LogEntry, LogLevel, LogView } from './profile-fields.ts'
 import { Ledger } from './state.ts'
+import { tr } from './i18n.ts'
+import type { Lang } from './i18n.ts'
 
 export const DEFAULT_LOG_FILE = '$DSH_HOME/.dsh-swarm/plugin.log.jsonl'
 /** Per file; with the one old file kept, the log holds at most twice this. */
@@ -41,9 +43,11 @@ export class PluginLog {
   private readonly file: string
   private readonly maxBytes: number
   private readonly now: () => number
+  private readonly language: Lang
 
   /** `host` is read on every message, so a logger that appears later is still reached. Empty `file` = no file. */
-  constructor(private readonly host: () => HostLogger, options: { file?: string; maxBytes?: number; now?: () => number } = {}) {
+  constructor(private readonly host: () => HostLogger, options: { file?: string; maxBytes?: number; now?: () => number; language?: Lang } = {}) {
+    this.language = options.language ?? 'zh'
     const configured = options.file ?? DEFAULT_LOG_FILE
     this.file = configured === '' ? '' : logPath(configured)
     this.maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_LOG_MAX_BYTES)
@@ -96,7 +100,7 @@ export class PluginLog {
   private fail(error: unknown): void {
     if (this.failed) return
     this.failed = true
-    try { this.host().warn(`dsh-swarm: 插件日志写入失败，之后不再提醒：${String((error as Error | undefined)?.message ?? error)}`) } catch { /* the Host logger is gone too */ }
+    try { { const why = String((error as Error | undefined)?.message ?? error); this.host().warn(tr(this.language)(`dsh-swarm: 插件日志写入失败，之后不再提醒：${why}`, `dsh-swarm: writing the plugin log failed; further failures are not reported: ${why}`)) } } catch { /* the Host logger is gone too */ }
   }
 }
 

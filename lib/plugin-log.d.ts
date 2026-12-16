@@ -1,4 +1,5 @@
 import type { LogEntry, LogView } from './profile-fields.ts';
+import type { Lang } from './i18n.ts';
 export declare const DEFAULT_LOG_FILE = "$DSH_HOME/.dsh-swarm/plugin.log.jsonl";
 /** Per file; with the one old file kept, the log holds at most twice this. */
 export declare const DEFAULT_LOG_MAX_BYTES: number;
@@ -22,11 +23,13 @@ export declare class PluginLog {
     private readonly file;
     private readonly maxBytes;
     private readonly now;
+    private readonly language;
     /** `host` is read on every message, so a logger that appears later is still reached. Empty `file` = no file. */
     constructor(host: () => HostLogger, options?: {
         file?: string;
         maxBytes?: number;
         now?: () => number;
+        language?: Lang;
     });
     /** `via` names another Host logger (a child context's) to forward to instead of the plugin's own. */
     info(text: string, via?: HostLogger): void;

@@ -8,6 +8,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { existsSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import type { Tier } from './types.ts'
+import { tr } from './i18n.ts'
+import type { Lang } from './i18n.ts'
 
 export interface LoadEntry {
   /** Tier slot occupied (accounting tier); undefined for a native child outside the profiles. */
@@ -117,7 +119,7 @@ export interface LedgerRecord {
 export class Ledger {
   readonly records: LedgerRecord[] = []
   private writing: Promise<void> = Promise.resolve()
-  constructor(private readonly file: string, private readonly keep: number, private readonly warn: (msg: string) => void = () => {}, private readonly onAdd: (record: LedgerRecord) => void = () => {}) {}
+  constructor(private readonly file: string, private readonly keep: number, private readonly warn: (msg: string) => void = () => {}, private readonly onAdd: (record: LedgerRecord) => void = () => {}, private readonly language: Lang = 'en') {}
 
   /**
    * `~/…` → user home; `$DSH_HOME/…` → the DSH data directory (`DSH_HOME`, which the Host sets for its
@@ -151,7 +153,7 @@ export class Ledger {
         if (!existsSync(ignore)) writeFileSync(ignore, '# dsh-swarm run data (ledger, worktrees); not for version control\n*\n', 'utf8')
       }
       await appendFile(file, `${JSON.stringify(record)}\n`, 'utf8')
-    }).catch((error: unknown) => this.warn(`dsh-swarm ledger write failed: ${String(error)}`))
+    }).catch((error: unknown) => this.warn(tr(this.language)(`dsh-swarm: 台账写入失败：${String(error)}`, `dsh-swarm ledger write failed: ${String(error)}`)))
   }
 
   flush(): Promise<void> { return this.writing }

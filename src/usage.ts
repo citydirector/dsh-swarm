@@ -25,6 +25,8 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Price } from './types.ts'
 import { clampHit } from './price-tier.ts'
+import { tr } from './i18n.ts'
+import type { Lang } from './i18n.ts'
 
 export interface TokenCounts {
   inputTokens: number
@@ -231,8 +233,11 @@ export class UsageStore {
   saves = 0
 
   private readonly warn: (message: string) => void
+  private readonly L: (zh: string, en: string) => string
 
-  constructor(readonly file: string, warn: (message: string) => void = () => {}) {
+  /** `language` picks the wording of the warnings; English by default. */
+  constructor(readonly file: string, warn: (message: string) => void = () => {}, language: Lang = 'en') {
+    this.L = tr(language)
     // A failing logger must not turn a usage problem into an unhandled rejection.
     this.warn = (message) => { try { warn(message) } catch { /* ignore */ } }
     this.loading = file ? this.load().catch(() => undefined) : Promise.resolve()
@@ -241,16 +246,17 @@ export class UsageStore {
   private async load(): Promise<void> {
     let text: string
     try { text = await readFile(this.file, 'utf8') } catch (error) {
-      if ((error as { code?: string }).code !== 'ENOENT') this.warn(`dsh-swarm: usage file ${this.file} unreadable, starting empty: ${String((error as Error)?.message ?? error)}`)
+      if ((error as { code?: string }).code !== 'ENOENT') { const why = String((error as Error)?.message ?? error); this.warn(this.L(`dsh-swarm: 用量文件 ${this.file} 无法读取，从空数据开始：${why}`, `dsh-swarm: usage file ${this.file} unreadable, starting empty: ${why}`)) }
       return
     }
     let data: Partial<UsageFile>
     try { data = JSON.parse(text) as Partial<UsageFile> } catch (error) {
-      this.warn(`dsh-swarm: usage file ${this.file} is corrupt (${String((error as Error)?.message ?? error)}), starting empty`)
+      const why = String((error as Error)?.message ?? error)
+      this.warn(this.L(`dsh-swarm: 用量文件 ${this.file} 已损坏（${why}），从空数据开始`, `dsh-swarm: usage file ${this.file} is corrupt (${why}), starting empty`))
       return
     }
     if (!data || typeof data !== 'object' || data.v !== 1 || !data.profiles || typeof data.profiles !== 'object') {
-      this.warn(`dsh-swarm: usage file ${this.file} has an unknown format, starting empty`)
+      this.warn(this.L(`dsh-swarm: 用量文件 ${this.file} 格式未知，从空数据开始`, `dsh-swarm: usage file ${this.file} has an unknown format, starting empty`))
       return
     }
     const bad: string[] = []
@@ -259,7 +265,7 @@ export class UsageStore {
       if (!t) { bad.push(key); continue }
       addTotals(this.totals.get(key) ?? this.set(key), t)
     }
-    if (bad.length) this.warn(`dsh-swarm: usage file ${this.file}: dropped malformed entries ${bad.join(', ')}`)
+    if (bad.length) this.warn(this.L(`dsh-swarm: 用量文件 ${this.file}：丢弃了格式错误的条目 ${bad.join(', ')}`, `dsh-swarm: usage file ${this.file}: dropped malformed entries ${bad.join(', ')}`))
   }
 
   private set(key: string): UsageTotals {
@@ -285,7 +291,7 @@ export class UsageStore {
       await writeFile(tmp, `${JSON.stringify(data, null, 1)}\n`, 'utf8')
       await rename(tmp, this.file)
       this.saves++
-    }).catch((error: unknown) => this.warn(`dsh-swarm: usage file write failed: ${String((error as Error)?.message ?? error)}`))
+    }).catch((error: unknown) => { const why = String((error as Error)?.message ?? error); this.warn(this.L(`dsh-swarm: 用量文件写入失败：${why}`, `dsh-swarm: usage file write failed: ${why}`)) })
     return this.writing
   }
 }
@@ -350,6 +356,8 @@ export interface UsageBookOptions {
    */
   readLog?(childId: string): Promise<SessionLog | undefined>
   warn?(message: string): void
+  /** Language of the warnings; English by default. */
+  language?: Lang
 }
 
 export class UsageBook {
@@ -424,8 +432,9 @@ export class UsageBook {
       if (!log) {
         if ((liveError !== undefined || logError !== undefined) && !c.warned) {
           c.warned = true
-          const why = [liveError !== undefined ? `live read: ${errorText(liveError)}` : '', logError !== undefined ? `log read: ${errorText(logError)}` : ''].filter(Boolean).join('; ')
-          this.warn(`dsh-swarm: usage of child ${id} could not be read (${why})`)
+          const L = tr(this.options.language ?? 'en')
+          const why = [liveError !== undefined ? `${L('实时读取', 'live read')}: ${errorText(liveError)}` : '', logError !== undefined ? `${L('日志读取', 'log read')}: ${errorText(logError)}` : ''].filter(Boolean).join('; ')
+          this.warn(L(`dsh-swarm: 无法读取子代理 ${id} 的用量（${why}）`, `dsh-swarm: usage of child ${id} could not be read (${why})`))
         }
         return false
       }

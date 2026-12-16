@@ -12,6 +12,7 @@
  */
 import type { SwarmStatus } from './status.ts';
 import { STATUS_RECORD } from './status.ts';
+import type { Lang } from './i18n.ts';
 export type Appender = (session: unknown, type: typeof STATUS_RECORD, data: SwarmStatus) => unknown;
 export interface PublisherOptions {
     debounceMs: number;
@@ -21,6 +22,8 @@ export interface PublisherOptions {
         session: unknown;
     } | undefined;
     warn(message: string): void;
+    /** Language of the warnings and diagnostics this publisher writes; defaults to English. */
+    language?: Lang;
     /** Test seam; defaults to the Host's appendPluginRecord. */
     appender?: Appender | Promise<Appender | undefined>;
 }
@@ -42,6 +45,7 @@ export declare class StatusPublisher {
         error?: string;
     };
     constructor(options: PublisherOptions);
+    private get L();
     private loadAppender;
     /** Mark the tree changed; publishes after `debounceMs` (one append per burst). */
     changed(root: string): void;

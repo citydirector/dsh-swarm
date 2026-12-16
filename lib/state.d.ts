@@ -1,4 +1,5 @@
 import type { Tier } from './types.ts';
+import type { Lang } from './i18n.ts';
 export interface LoadEntry {
     /** Tier slot occupied (accounting tier); undefined for a native child outside the profiles. */
     tier?: Tier;
@@ -74,9 +75,10 @@ export declare class Ledger {
     private readonly keep;
     private readonly warn;
     private readonly onAdd;
+    private readonly language;
     readonly records: LedgerRecord[];
     private writing;
-    constructor(file: string, keep: number, warn?: (msg: string) => void, onAdd?: (record: LedgerRecord) => void);
+    constructor(file: string, keep: number, warn?: (msg: string) => void, onAdd?: (record: LedgerRecord) => void, language?: Lang);
     /**
      * `~/…` → user home; `$DSH_HOME/…` → the DSH data directory (`DSH_HOME`, which the Host sets for its
      * process; `~/.dsh` when unset, the same fallback other DSH plugins use).

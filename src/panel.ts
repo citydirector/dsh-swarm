@@ -12,6 +12,8 @@
  */
 import type { SwarmStatus } from './status.ts'
 import { STATUS_RECORD, statusKey } from './status.ts'
+import { tr } from './i18n.ts'
+import type { Lang } from './i18n.ts'
 
 export type Appender = (session: unknown, type: typeof STATUS_RECORD, data: SwarmStatus) => unknown
 
@@ -20,6 +22,8 @@ export interface PublisherOptions {
   /** Build the snapshot and find the root Session; undefined = nothing to publish (root gone). */
   snapshot(root: string): { status: SwarmStatus; session: unknown } | undefined
   warn(message: string): void
+  /** Language of the warnings and diagnostics this publisher writes; defaults to English. */
+  language?: Lang
   /** Test seam; defaults to the Host's appendPluginRecord. */
   appender?: Appender | Promise<Appender | undefined>
 }
@@ -44,9 +48,11 @@ export class StatusPublisher {
 
   constructor(private readonly options: PublisherOptions) {}
 
+  private get L() { return tr(this.options.language ?? 'en') }
+
   private loadAppender(): Promise<Appender | undefined> {
     this.appender ??= Promise.resolve(this.options.appender ?? loadHostAppender()).catch((error: unknown) => {
-      this.state.error = `appendPluginRecord unavailable: ${String((error as Error)?.message ?? error)}`
+      this.state.error = this.L('appendPluginRecord 不可用：', 'appendPluginRecord unavailable: ') + String((error as Error)?.message ?? error)
       return undefined
     })
     return this.appender
@@ -71,7 +77,11 @@ export class StatusPublisher {
     if (this.disposed) return false
     const appender = await this.loadAppender()
     if (!appender) {
-      if (!this.warnedLoad) { this.warnedLoad = true; this.options.warn(`dsh-swarm: session panel disabled for this process: ${this.state.error ?? 'appendPluginRecord not exported by @deepseek-ai/dsh-session-store'}. /swarm-status still works.`) }
+      if (!this.warnedLoad) {
+        this.warnedLoad = true
+        const why = this.state.error ?? this.L('@deepseek-ai/dsh-session-store 没有导出 appendPluginRecord', 'appendPluginRecord not exported by @deepseek-ai/dsh-session-store')
+        this.options.warn(this.L(`dsh-swarm: 本进程的会话面板已停用：${why}。/swarm-status 仍可使用。`, `dsh-swarm: session panel disabled for this process: ${why}. /swarm-status still works.`))
+      }
       return false
     }
     // The plugin can be disposed while the appender loads; its context is gone by then.
@@ -84,7 +94,7 @@ export class StatusPublisher {
       const message = String((error as Error)?.message ?? error)
       this.state.error = message
       const k = `${root}\nsnapshot: ${message}`
-      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(`dsh-swarm: panel snapshot for ${root} failed: ${message}`) }
+      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(this.L(`dsh-swarm: 面板快照（${root}）生成失败：${message}`, `dsh-swarm: panel snapshot for ${root} failed: ${message}`)) }
       return false
     }
     if (!snap) return false
@@ -100,7 +110,7 @@ export class StatusPublisher {
       this.state.error = message
       // Once per root and message: a closed or unentered Session refuses every later append the same way.
       const k = `${root}\n${message}`
-      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(`dsh-swarm: panel update for ${root} failed: ${message}`) }
+      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(this.L(`dsh-swarm: 面板更新（${root}）失败：${message}`, `dsh-swarm: panel update for ${root} failed: ${message}`)) }
       return false
     }
   }

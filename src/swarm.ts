@@ -203,9 +203,9 @@ export class Swarm {
 
   constructor(readonly ctx: Context, readonly config: Config, private readonly fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike, options: { appender?: Appender; now?: () => number; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined>; log?: PluginLog } = {}) {
     this.now = options.now ?? Date.now
-    this.log = options.log ?? new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES })
+    this.log = options.log ?? new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES, language: config.language })
     const usageCfg = config.usage
-    const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => this.log.warn(msg))
+    const store = new UsageStore(Ledger.expand(usageCfg?.file ?? '$DSH_HOME/.dsh-swarm/usage.json'), msg => this.log.warn(msg), config.language)
     this.usage = new UsageBook({
       windowCalls: usageCfg?.windowCalls ?? 50,
       store,
@@ -218,9 +218,10 @@ export class Swarm {
         return query ? await query.readSession(id) : undefined
       }),
       warn: msg => this.log.warn(msg),
+      language: config.language,
     })
     this.health = new HealthBook(config.health.cooldownMs)
-    this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => this.log.warn(msg), record => this.changed(record.root))
+    this.ledger = new Ledger(config.ledger.file, config.ledger.keep, msg => this.log.warn(msg), record => this.changed(record.root), config.language)
     const panel = config.panel
     this.publisher = panel?.enabled === false ? undefined : new StatusPublisher({
       debounceMs: panel?.debounceMs ?? 500,
@@ -229,6 +230,7 @@ export class Swarm {
         return agent?.session ? { status: this.status(root), session: agent.session } : undefined
       },
       warn: msg => this.log.warn(msg),
+      language: config.language,
       ...options.appender ? { appender: options.appender } : {},
     })
     const eff = effectiveTaskTypes(config)
@@ -404,7 +406,7 @@ export class Swarm {
   }
 
   start(): void {
-    const failed = (error: unknown): void => { this.log.warn(`dsh-swarm: profile load failed: ${String(error)}`) }
+    const failed = (error: unknown): void => { this.log.warn(tr(this.config.language)(`dsh-swarm: 档案加载失败：${String(error)}`, `dsh-swarm: profile load failed: ${String(error)}`)) }
     // Local caches first: the profiles are complete after a local read, so neither the prompt nor a delegation
     // waits on the network. The network refresh replaces them when it lands; a failed fetch keeps the cached view.
     this.firstLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false }).then(() => undefined, failed)
@@ -672,7 +674,7 @@ export class Swarm {
    */
   async refreshUsage(root: string): Promise<void> {
     try { if (await this.usage.refresh(root)) { this.usageDirty = true; this.changed(root) } } catch (error) {
-      this.log.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+      this.log.warn(tr(this.config.language)(`dsh-swarm: 用量汇总失败：${String((error as Error)?.message ?? error)}`, `dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`))
     }
   }
 
@@ -683,7 +685,7 @@ export class Swarm {
   private async endUsage(childId: string): Promise<void> {
     const root = this.usage.rootOfChild(childId)
     try { if (await this.usage.end(childId)) this.usageDirty = true } catch (error) {
-      this.log.warn(`dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`)
+      this.log.warn(tr(this.config.language)(`dsh-swarm: 用量汇总失败：${String((error as Error)?.message ?? error)}`, `dsh-swarm: usage fold failed: ${String((error as Error)?.message ?? error)}`))
     }
     if (root) this.changed(root)
     if (this.usageDirty) { this.usageDirty = false; await this.usage.store.persist() }
@@ -1077,7 +1079,7 @@ export class Swarm {
       if (wake) agent.steer(message as never)
       else agent.inject(message as never)
     } catch (error) {
-      this.log.warn(`dsh-swarm: notice failed: ${String(error)}`)
+      this.log.warn(tr(this.config.language)(`dsh-swarm: 通知发送失败：${String(error)}`, `dsh-swarm: notice failed: ${String(error)}`))
     }
   }
 

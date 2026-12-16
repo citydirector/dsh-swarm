@@ -202,14 +202,14 @@ export function escalateDefinition(swarm: Swarm): ToolDefinition {
 export function apply(ctx: Context, input: Config, options: { appender?: Appender; sessionOf?: (childId: string) => SessionLike | undefined; readLog?: (childId: string) => Promise<SessionLog | undefined> } = {}): Swarm | undefined {
   const config = plainConfig(input)
   // One log for the whole plugin: the Host logger plus the file the settings page reads.
-  const log = new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES })
+  const log = new PluginLog(() => ctx.logger, { file: config.log?.file ?? DEFAULT_LOG_FILE, maxBytes: config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES, language: config.language })
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
   // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,
   // as an ordinary config edit would. Registered before the `enabled` check so the switch can turn it back on.
   ctx.effect(() => (ctx as unknown as { on(name: string, fn: () => void): () => void }).on('loader/volatile-update', () => {
     setTimeout(() => {
       const fiber = (ctx as unknown as { fiber?: { restart?: () => Promise<unknown> } }).fiber
-      fiber?.restart?.().catch((e: unknown) => log.warn(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`))
+      fiber?.restart?.().catch((e: unknown) => log.warn(trFor(config.language)(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`, `dsh-swarm: reloading after a settings save failed: ${String(e)}`)))
     }, 0)
   }), 'dsh-swarm.reload-on-settings')
   if (!config.enabled) return undefined
@@ -278,7 +278,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       try {
         await (child as unknown as { sessionProjections: { register(def: unknown): PromiseLike<unknown> } }).sessionProjections.register(statusProjection())
       } catch (error) {
-        log.warn(`dsh-swarm: ${PROJECTION_KEY} projection registration failed; the swarm tab stays empty: ${String((error as Error)?.message ?? error)}`, child.logger)
+        log.warn(trFor(config.language)(`dsh-swarm: ${PROJECTION_KEY} 投影注册失败，swarm 标签页将保持为空：${String((error as Error)?.message ?? error)}`, `dsh-swarm: ${PROJECTION_KEY} projection registration failed; the swarm tab stays empty: ${String((error as Error)?.message ?? error)}`), child.logger)
       }
       // Resolve to undefined: Cordis treats a plugin body's resolved value as an effect.
     }

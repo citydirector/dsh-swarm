@@ -9,8 +9,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: swarm-orchestrator
-        name: '蜂群 · 主代理'
-        description: 'dsh-swarm：规划、分派、验收（standard 预设 + 主代理人设）。'
+        name: '蜂群 · 主代理 / Swarm · Lead'
+        description: 'dsh-swarm：规划、分派、验收。 / dsh-swarm: plan, dispatch, accept.'
         order: 20
         plugins:
           - id: persona
@@ -148,8 +148,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: swarm-worker
-        name: '蜂群 · 执行者'
-        description: 'dsh-swarm：只执行分到的任务（standard 预设，关闭 fork/workflow）。'
+        name: '蜂群 · 执行者 / Swarm · Worker'
+        description: 'dsh-swarm：只执行分到的任务。 / dsh-swarm: execute the assigned task only.'
         order: 21
         plugins:
           - id: persona
