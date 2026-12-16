@@ -11,6 +11,7 @@
 import { PRICE_KEYS, SOURCE_LABELS, fieldKind, formatPercent } from '../src/profile-fields.ts'
 import type { FileRow, ProfileFieldKind, ProfileRow } from '../src/profile-fields.ts'
 import { TIERS } from '../src/types.ts'
+import { periodOk, windowOk } from './profile-model.ts'
 import type { Notice, ProfileFieldView, ProfileForm, RouteValue } from './profile-model.ts'
 
 type Lang = 'zh' | 'en'
@@ -43,8 +44,14 @@ export const PROFILE_COPY = {
     calls: (n: number) => `${n} 次调用`,
     effective: (pct: string, tier: string, cost: number) => `按缓存命中率 ${pct} 折算后：${tier} · ${cost}（选路用这个）`,
     unmeasured: (u: { reason: string; calls: number; min: number }) => u.reason === 'no-input' ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
-    periods: '峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）', now: '当前时段',
+    periods: '峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）', now: '当前时段',
     priceBlocked: '这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。',
+    tou: '分时段计价',
+    touOn: '开：手写峰谷价。基础价是所有时段之外的价格，下面的时段各有自己的价格和时间窗。',
+    touOff: '关：手写统一价，全天一个价格；保存时不写 periods 和 label，已有的会被删掉。',
+    baseLabel: '基础价名称（label）', periodLabel: '时段名称', period: '时段', addPeriod: '添加时段', removePeriod: '删除时段',
+    windows: '时间窗', addWindow: '添加时间窗', removeWindow: '删除', from: '开始 HH:MM', to: '结束 HH:MM',
+    days: '星期：1–7 或 mon…sun，空 = 每天', zone: '时区，空 = UTC', noWindow: '每个时段至少要有一个时间窗。',
     routeReadOnly: '宿主没有提供子代理模型白名单，路由请在配置文件里改。', routeOutside: '（不在白名单里）',
     addStrength: '添加能力分…', watch: '版本监测', addWatch: '添加版本监测', removeWatch: '删除版本监测',
     watchFamily: 'family（型号基名）', watchModelsDev: 'modelsDev（提供方 id/模型 id）',
@@ -77,8 +84,14 @@ export const PROFILE_COPY = {
     calls: (n: number) => `${n} calls`,
     effective: (pct: string, tier: string, cost: number) => `Folded at cache hit ratio ${pct}: ${tier} · ${cost} (routing uses this)`,
     unmeasured: (u: { reason: string; calls: number; min: number }) => u.reason === 'no-input' ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
-    periods: 'Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)', now: 'Now',
+    periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)', now: 'Now',
     priceBlocked: 'This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.',
+    tou: 'Time-of-use pricing',
+    touOn: 'On: a hand-written price with periods. The base price applies outside every period; each period below has its own prices and time windows.',
+    touOff: 'Off: one hand-written price all day; saving writes no periods or label and removes any that exist.',
+    baseLabel: 'Base price name (label)', periodLabel: 'Period name', period: 'Period', addPeriod: 'Add period', removePeriod: 'Remove period',
+    windows: 'Time windows', addWindow: 'Add time window', removeWindow: 'Remove', from: 'From HH:MM', to: 'To HH:MM',
+    days: 'Weekdays: 1–7 or mon…sun, empty = every day', zone: 'Time zone, empty = UTC', noWindow: 'Each period needs at least one time window.',
     routeReadOnly: 'The Host reports no subagent model whitelist; change the route in the config file.', routeOutside: ' (not in the whitelist)',
     addStrength: 'Add a strength…', watch: 'Version watch', addWatch: 'Add version watch', removeWatch: 'Remove version watch',
     watchFamily: 'family (model base name)', watchModelsDev: 'modelsDev (provider id/model id)',
@@ -228,6 +241,44 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       routes === null ? h('div', { key: 'hint', style: S.hint }, t.routeReadOnly) : null)
   }
 
+  /** The mode switch of a hand-written price and, with it on, the base label and the editable periods. */
+  function touEditor(form: ProfileForm, row: ProfileRow, _l: Lang, t: Copy): unknown {
+    const id = row.id
+    const d = form.touDraft(id)
+    const dom = (...parts: Array<string | number>): string => ['dsh-swarm-profile', id, 'tou', ...parts].join('-').replace(/[^A-Za-z0-9_-]+/g, '-')
+    const text = (key: string, label: string, value: string, ok: boolean, onChange: (v: string) => void, style: unknown = S.input): unknown =>
+      h('input', { key, id: dom(key), type: 'text', 'aria-label': label, title: label, placeholder: label, style, value, spellCheck: false, 'aria-invalid': ok ? undefined : true, onChange: (e: TextEvent) => onChange(e.target.value) })
+    const link = (key: string, label: string, onClick: () => void): unknown => h('button', { key, type: 'button', style: S.link, onClick }, label)
+    const body = !d.on ? [h('div', { key: 'off', style: S.hint }, t.touOff)] : [
+      h('div', { key: 'on', style: S.hint }, t.touOn),
+      h('div', { key: 'base', style: S.row }, h('span', { key: 'name', style: S.sub }, t.baseLabel), text('base', t.baseLabel, d.label, true, v => form.setTouLabel(id, v))),
+      ...d.periods.map((p, i) => {
+        const ok = periodOk(p)
+        return h('div', { key: `period-${i}`, style: S.row, 'data-profile-period': String(i) },
+          h('span', { key: 'name', style: S.sub }, `${t.period} ${i + 1}`),
+          text('label', t.periodLabel, p.label, true, v => form.setPeriod(id, i, 'label', v), S.wide),
+          ...PRICE_KEYS.flatMap(k => [h('span', { key: `${k}-name`, style: S.sub }, t.priceKeys[k]), text(k, `${t.period} ${i + 1} ${t.priceKeys[k]}`, p[k], ok[k], v => form.setPeriod(id, i, k, v))]),
+          link('remove', t.removePeriod, () => form.removePeriod(id, i)),
+          ...p.windows.map((w, j) => {
+            const wk = windowOk(w)
+            return h('div', { key: `window-${j}`, style: S.row, 'data-profile-window': `${i}-${j}` },
+              h('span', { key: 'name', style: S.indent }, `${t.windows} ${j + 1}`),
+              text('from', t.from, w.from, wk.from, v => form.setWindow(id, i, j, 'from', v)),
+              text('to', t.to, w.to, wk.to, v => form.setWindow(id, i, j, 'to', v)),
+              text('days', t.days, w.days, wk.days, v => form.setWindow(id, i, j, 'days', v)),
+              text('zone', t.zone, w.timezone, wk.timezone, v => form.setWindow(id, i, j, 'timezone', v)),
+              link('remove', t.removeWindow, () => form.removeWindow(id, i, j)))
+          }),
+          !ok.windows ? h('span', { key: 'no-window', style: S.warn }, t.noWindow) : null,
+          link('add-window', t.addWindow, () => form.addWindow(id, i)))
+      }),
+      h('div', { key: 'add', style: S.row }, link('add-period', t.addPeriod, () => form.addPeriod(id))),
+    ]
+    return h('div', { key: 'tou', style: S.row, 'data-profile-tou': d.on ? 'on' : 'off' },
+      h(tokens.Switch, { key: 'switch', label: t.tou, checked: d.on, disabled: false, onChange: (on: boolean) => form.setTou(id, on) }),
+      ...body)
+  }
+
   /** The four prices on one row: they share a source and are adopted or reset together. */
   function priceRow(form: ProfileForm, row: ProfileRow, disabled: boolean, l: Lang, t: Copy): unknown {
     const views = PRICE_KEYS.map(k => ({ k, v: form.view(row.id, `price.${k}`) }))
@@ -247,7 +298,8 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
       !disabled && form.hasDraft(row.id, 'price') ? h('button', { key: 'cancel', type: 'button', style: S.link, onClick: () => form.unstage(row.id, 'price') }, t.cancel) : null,
       !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, 'price.input') ? h('button', { key: 'adopt', type: 'button', style: S.link, 'data-adopt': 'price', onClick: () => form.adopt(row.id, 'price.input') }, t.adopt) : null,
       invalid ? h('span', { key: 'invalid', style: S.warn }, t.invalid.number) : null,
-      periods.length > 0 ? h('div', { key: 'periods', style: S.hint, 'data-profile-periods': '' }, `${t.periods}：${row.baseLabel ?? ''} ${shown('number', row.fields['price.input']?.value, t)}/${shown('number', row.fields['price.output']?.value, t)}；${periods.join('；')}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ''}`) : null,
+      periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h('div', { key: 'periods', style: S.hint, 'data-profile-periods': '' }, `${t.periods}：${row.baseLabel ?? ''} ${shown('number', row.fields['price.input']?.value, t)}/${shown('number', row.fields['price.output']?.value, t)}；${periods.join('；')}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ''}`) : null,
+      !disabled && first.editable && !first.resetting ? touEditor(form, row, l, t) : null,
       row.priceBlocked ? h('div', { key: 'blocked', style: S.hint }, t.priceBlocked) : null)
   }
 

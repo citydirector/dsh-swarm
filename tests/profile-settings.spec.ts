@@ -14,7 +14,7 @@ import { SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, SOURCE_LABELS, WATCH_PATH, applyPr
 import type { ProfileOp, ProfileRow, ProfileSettingsData } from '../src/profile-fields.ts'
 import { fileRows, priceInputOf, profileRows, realPath, saveProfileOps, settingsData } from '../src/settings-data.ts'
 import { normalizeProfiles, profilesFromRoutes, withCacheHit } from '../src/profiles.ts'
-import { scheduleFromInput } from '../src/pricing.ts'
+import { priceAt, scheduleFromInput } from '../src/pricing.ts'
 import type { FetchLike } from '../src/leaderboard/types.ts'
 import type { ProfileInput } from '../src/types.ts'
 import type { HitChoice, UsageTotals } from '../src/usage.ts'
@@ -876,5 +876,301 @@ describe('swarm: sources recorded when profiles load', () => {
     expect(row.fields['strengths.coding']).toMatchObject({ source: 'livebench', written: false, detail: origin?.model })
     expect(row.fields['strengths.reasoning']).toEqual({ value: 4, source: 'user', written: true })
     swarm.dispose()
+  })
+})
+// ── time-of-use mode of a hand-written price ────────────────────────────────
+
+describe('hand-written price: time-of-use switch', () => {
+  const unified = { input: 0.098, output: 0.294, cacheRead: 0.0029 }
+  const low = { label: '低谷', input: 0.15, output: 0.6, cacheRead: 0.003, windows: [{ from: '16:30', to: '00:30' }] }
+  const rawEntry = (price: Record<string, unknown>) => ({ enabled: true, profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' }, price }] })
+  const priceOf = (ops: ProfileOp[], raw: Record<string, unknown>) => (applyProfileOps(raw, ops).profiles as Array<{ price: Record<string, unknown> }>)[0]!.price
+
+  /** An automatic price with periods (pageData's price has them in `priceInput`). */
+  const onlineData = (): ProfileSettingsData => {
+    const data = pageData()
+    data.profiles[0]!.periods = [{ ...low, windows: ['16:30–00:30 UTC'] }]
+    data.profiles[0]!.baseLabel = '高峰'
+    // `priceInput` is what the editor starts from, so it carries the period's cache price the way `priceInputOf` does for a real catalog price.
+    data.profiles[0]!.priceInput = { input: 0.3, output: 1.2, cacheRead: 0.03, label: '高峰', periods: [low] }
+    return data
+  }
+  /** A hand-written price that carries periods, including a whole-day window and one that ends at 24:00. */
+  function writtenData(): ProfileSettingsData {
+    const data = onlineData()
+    const row = data.profiles[0]!
+    for (const k of ['input', 'output', 'cacheRead'] as const) row.fields[`price.${k}`] = { value: unified[k], source: 'user', written: true }
+    row.priceInput = { ...unified, label: '常规', periods: [
+      { label: '白天', input: 0.2, output: 0.7, windows: [{ from: '10:00', to: '24:00', days: [1, 2, 3, 4, 5], timezone: 'Asia/Shanghai' }] },
+      { label: '整天', input: 0.1, output: 0.5, cacheRead: 0.01, windows: [{ from: '00:00', to: '00:00' }] },
+    ] }
+    return data
+  }
+  const writtenRaw = () => rawEntry({ ...unified, periods: writtenData().profiles[0]!.priceInput!.periods })
+
+  it('starts on when the automatic price has periods, with them in the editor, and off when it has none', async () => {
+    const { form } = await formOf(onlineData())
+    form.adopt('a', 'price.input')
+    const d = form.touDraft('a')
+    expect(d.on).toBe(true)
+    expect(d.label).toBe('高峰')
+    expect(d.periods).toEqual([{ label: '低谷', input: '0.15', output: '0.6', cacheRead: '0.003', cacheWrite: '', windows: [{ from: '16:30', to: '00:30', days: '', timezone: '' }] }])
+    const data = onlineData()
+    data.profiles[0]!.periods = []
+    data.profiles[0]!.priceInput = { input: 0.3, output: 1.2, cacheRead: 0.03 }
+    const { form: flat } = await formOf(data)
+    flat.adopt('a', 'price.input')
+    expect(flat.touDraft('a')).toEqual({ on: false, label: '', periods: [] })
+    expect(flat.plan()).toEqual([set(['profiles', 'a', 'price'], { input: 0.3, output: 1.2, cacheRead: 0.03 })])
+  })
+
+  it('off: writes a flat price without periods or label', async () => {
+    const { form } = await formOf(onlineData())
+    form.adopt('a', 'price.input')
+    form.setTou('a', false)
+    form.edit('a', 'price.input', '0.098')
+    form.edit('a', 'price.output', '0.294')
+    form.edit('a', 'price.cacheRead', '0.0029')
+    const plan = form.plan() as ProfileOp[]
+    expect(plan).toEqual([set(['profiles', 'a', 'price'], unified)])
+    expect(Object.keys(priceOf(plan, { profiles: [{ id: 'a', route: { provider: 'p', model: 'm1' } }] })).sort()).toEqual(['cacheRead', 'input', 'output'])
+    // Cancelling the price drops the mode with it.
+    form.unstage('a', 'price')
+    expect(form.plan()).toEqual([])
+    expect(form.touDraft('a').on).toBe(true)
+  })
+
+  it('on: edits period prices and windows, adds and removes periods and windows', async () => {
+    const { form } = await formOf(onlineData())
+    form.adopt('a', 'price.input')
+    form.setTouLabel('a', '峰时')
+    form.setPeriod('a', 0, 'label', '夜间')
+    form.setPeriod('a', 0, 'input', '0.05')
+    form.setPeriod('a', 0, 'cacheWrite', '0.07')
+    form.setWindow('a', 0, 0, 'from', '10:00')
+    form.setWindow('a', 0, 0, 'to', '24:00')
+    form.setWindow('a', 0, 0, 'days', 'mon, 2')
+    form.setWindow('a', 0, 0, 'timezone', 'Asia/Shanghai')
+    form.addWindow('a', 0)
+    form.addPeriod('a')
+    form.setPeriod('a', 1, 'label', '整天')
+    form.setWindow('a', 1, 0, 'to', '00:00')
+    form.removeWindow('a', 0, 1)
+    const price = (form.plan() as ProfileOp[])
+    expect(price).toEqual([set(['profiles', 'a', 'price'], {
+      input: 0.3, output: 1.2, cacheRead: 0.03, label: '峰时',
+      periods: [
+        { label: '夜间', input: 0.05, output: 0.6, cacheRead: 0.003, cacheWrite: 0.07, windows: [{ from: '10:00', to: '24:00', days: ['mon', 2], timezone: 'Asia/Shanghai' }] },
+        { label: '整天', input: 0.3, output: 1.2, cacheRead: 0.03, windows: [{ from: '00:00', to: '00:00' }] },
+      ],
+    })])
+    form.removePeriod('a', 0)
+    expect(((form.plan() as ProfileOp[])[0] as { value: { periods: unknown[] } }).value.periods).toHaveLength(1)
+    // The result is a price the plugin reads: windows and weekdays parse, and the schedule has the period.
+    const written = priceOf(form.plan() as ProfileOp[], rawEntry({}))
+    const schedule = scheduleFromInput(written as never)
+    expect(schedule.periods.map(p => p.label)).toEqual(['整天'])
+  })
+
+  it('off then on again keeps what was edited, and the save follows the switch', async () => {
+    const { form } = await formOf(onlineData())
+    form.adopt('a', 'price.input')
+    form.setPeriod('a', 0, 'input', '0.05')
+    form.setTouLabel('a', '峰时')
+    const onPlan = form.plan()
+    form.setTou('a', false)
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'price'], { input: 0.3, output: 1.2, cacheRead: 0.03 })])
+    form.setTou('a', true)
+    expect(form.touDraft('a')).toMatchObject({ on: true, label: '峰时', periods: [{ input: '0.05' }] })
+    expect(form.plan()).toEqual(onPlan)
+  })
+
+  it('a hand-written price with periods starts on, shows them as they are, and sends nothing until changed', async () => {
+    const { form } = await formOf(writtenData())
+    const d = form.touDraft('a')
+    expect(d.on).toBe(true)
+    expect(d.periods[0]).toEqual({ label: '白天', input: '0.2', output: '0.7', cacheRead: '', cacheWrite: '', windows: [{ from: '10:00', to: '24:00', days: '1,2,3,4,5', timezone: 'Asia/Shanghai' }] })
+    expect(d.periods[1]!.windows).toEqual([{ from: '00:00', to: '00:00', days: '', timezone: '' }])
+    // Switching off and on again, with nothing edited, is no change.
+    form.setTou('a', false)
+    form.setTou('a', true)
+    expect(form.plan()).toEqual([])
+    form.setPeriod('a', 1, 'output', '0.55')
+    const plan = form.plan() as ProfileOp[]
+    expect(plan).toHaveLength(1)
+    expect(plan[0]).toMatchObject({ op: 'set', path: ['profiles', 'a', 'price', 'periods'] })
+    const price = priceOf(plan, writtenRaw())
+    expect((price.periods as Array<{ output: number }>)[1]!.output).toBe(0.55)
+    expect((price.periods as unknown[])).toHaveLength(2)
+    expect(price.label).toBeUndefined()
+  })
+
+  it('a hand-written price with periods, switched off, loses periods and label on save', async () => {
+    const { form, saved } = await formOf(writtenData())
+    form.setTou('a', false)
+    const plan = form.plan() as ProfileOp[]
+    expect(plan).toEqual([unset(['profiles', 'a', 'price', 'periods']), unset(['profiles', 'a', 'price', 'label'])])
+    const price = priceOf(plan, rawEntry({ ...unified, label: '常规', periods: [low] }))
+    expect(price).toEqual(unified)
+    expect('periods' in price).toBe(false)
+    expect('label' in price).toBe(false)
+    form.edit('a', 'price.input', '0.1')
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'price', 'input'], 0.1), ...plan])
+    expect(await form.save()).toBe(true)
+    expect(saved).toHaveLength(1)
+  })
+
+  it('a hand-written flat price is off, and turning it on adds a period to fill in', async () => {
+    const data = writtenData()
+    data.profiles[0]!.periods = []
+    data.profiles[0]!.priceInput = { ...unified }
+    const { form } = await formOf(data)
+    expect(form.touDraft('a')).toEqual({ on: false, label: '', periods: [] })
+    expect(form.plan()).toEqual([])
+    form.setTou('a', true)
+    expect(form.touDraft('a').periods).toHaveLength(1)
+    expect(form.touDraft('a').periods[0]).toMatchObject({ input: '0.098', output: '0.294', cacheRead: '0.0029' })
+    expect(form.plan()).toEqual([set(['profiles', 'a', 'price', 'periods'], [{ input: 0.098, output: 0.294, cacheRead: 0.0029, windows: [{ from: '00:00', to: '00:00' }] }])])
+    form.setTou('a', false)
+    expect(form.plan()).toEqual([])
+  })
+
+  it('does not save a period or window the plugin would refuse', async () => {
+    const { form } = await formOf(writtenData())
+    for (const [change, ok] of [
+      [() => form.setWindow('a', 0, 0, 'from', '25:00'), false], [() => form.setWindow('a', 0, 0, 'from', '09:30'), true],
+      [() => form.setWindow('a', 0, 0, 'days', 'someday'), false], [() => form.setWindow('a', 0, 0, 'days', ''), true],
+      [() => form.setWindow('a', 0, 0, 'timezone', 'Mars/Base'), false], [() => form.setWindow('a', 0, 0, 'timezone', 'UTC'), true],
+      [() => form.setPeriod('a', 0, 'input', ''), false], [() => form.setPeriod('a', 0, 'input', '0.2'), true],
+      [() => form.setPeriod('a', 0, 'cacheRead', '-1'), false], [() => form.setPeriod('a', 0, 'cacheRead', ''), true],
+      [() => form.removeWindow('a', 0, 0), false],
+    ] as Array<[() => void, boolean]>) {
+      change()
+      expect(form.plan().some(p => p === undefined), String(change)).toBe(!ok)
+    }
+    expect(await form.save()).toBe(false)
+    // With the switch off the periods are not written, so their drafts cannot block the save.
+    form.setTou('a', false)
+    expect(form.plan().some(p => p === undefined)).toBe(false)
+  })
+
+  it('draws the switch and the editor for either mode, in both languages, only for a hand-written price', async () => {
+    const h = React.createElement
+    const P = { SettingsForm: (p: { children: unknown }) => h('form', null, p.children as never), Switch: (p: { label: string; checked: boolean }) => h('button', { 'role': 'switch', 'aria-label': p.label, 'aria-checked': String(p.checked) }) }
+    const { SwarmSettingsPage } = createSettingsPage(React as never, P)
+    const snap: ScopeSnapshot = { status: 'ready', value: Config({} as never), base: Config({} as never), user: {}, writable: true, revision: 1 }
+    const leaf = new LeafForm({ getSnapshot: () => snap, subscribe: () => () => {}, mutate: async (_ops: readonly PathOp[]) => true }, SETTING_FIELDS)
+    const render = (profiles: ProfileForm, lang = 'zh-CN'): string => {
+      const g = globalThis as { document?: unknown }
+      const saved = g.document
+      g.document = { documentElement: { lang } }
+      try { return renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => leaf, getProfiles: () => profiles })) } finally { g.document = saved }
+    }
+    const { form } = await formOf(writtenData())
+    const on = render(form)
+    expect(on).toContain('data-profile-tou="on"')
+    expect(on).toContain('aria-label="分时段计价"')
+    expect(on).toContain('aria-checked="true"')
+    expect(on.match(/data-profile-period=/g)).toHaveLength(2)
+    expect(on.match(/data-profile-window=/g)).toHaveLength(2)
+    expect(on).toContain('value="10:00"')
+    expect(on).toContain('value="24:00"')
+    expect(on).toContain('value="Asia/Shanghai"')
+    expect(render(form, 'en')).toContain('aria-label="Time-of-use pricing"')
+    form.setTou('a', false)
+    const off = render(form)
+    expect(off).toContain('data-profile-tou="off"')
+    expect(off).not.toContain('data-profile-period=')
+    // An automatic price is text with the adopt button: no switch yet.
+    expect(render((await formOf(onlineData())).form)).not.toContain('data-profile-tou')
+  })
+})
+
+// ── hand-written time-of-use price over a flat catalog price ────────────────
+
+describe('hand-written time-of-use price replaces a flat catalog price, through save and reload', () => {
+  const id = 'group-opus-5.5'
+  const routes = [{ provider: 'gw', model: 'group/opus-5.5' }]
+  const url = 'https://prices.example/litellm.json'
+  // One flat entry, with a cache-read price, and no off-peak block.
+  const table = JSON.stringify({ 'claude-opus-5-5': { input_cost_per_token: 0.000005, output_cost_per_token: 0.000025, cache_read_input_token_cost: 0.0000005, mode: 'chat' } })
+  const fetch: FetchLike = (async (u: string) => ({ ok: u === url, status: u === url ? 200 : 404, text: async () => table })) as FetchLike
+  const inside = Date.UTC(2026, 11, 15, 3, 0)
+  const outside = Date.UTC(2026, 11, 15, 12, 0)
+  const ctx = { logger: { info: () => {}, warn: () => {} }, get: (name: string) => name === 'subagentModelSelection' ? { allowedRoutes: () => routes } : undefined } as never
+
+  /** A Swarm over the shared price cache, with the catalog price still enabled. */
+  const swarmOver = (cacheFile: string, profiles?: unknown[]) => {
+    const config = Config({ catalogAutofill: false, ledger: { file: '' }, ...profiles ? { profiles } : {}, prices: { litellm: { enabled: true, url, cacheFile, aliases: { [id]: ['claude-opus-5-5'] } } } } as never) as never
+    return new Swarm(ctx, config, fetch, { now: () => outside })
+  }
+
+  it('keeps the hand-written base price, periods and cache prices, and the catalog one only when nothing was written', async () => {
+    const cacheFile = join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'p.json')
+    const first = swarmOver(cacheFile)
+    await first.loadProfiles({ refreshPrices: true })
+    expect(first.boardOrigins[id]?.price?.source).toBe('litellm')
+    const data = JSON.parse(JSON.stringify(settingsData(first))) as ProfileSettingsData
+    first.dispose()
+    const row = data.profiles.find(p => p.id === id)!
+    expect(row.fields['price.input']).toMatchObject({ value: 5, source: 'litellm', written: false })
+    expect(row.fields['price.cacheRead']).toMatchObject({ value: 0.5, source: 'litellm', written: false })
+    expect(row.periods).toEqual([])
+
+    // The editor starts flat; turn the time-of-use switch on and write a different price and window.
+    const form = new ProfileForm({ load: async () => structuredClone(data), save: async () => ({ ok: true }) }, noWait)
+    await form.refresh()
+    form.adopt(id, 'price.input')
+    expect(form.touDraft(id).on).toBe(false)
+    form.setTou(id, true)
+    expect(form.touDraft(id).periods).toHaveLength(1)
+    form.edit(id, 'price.input', '6')
+    form.edit(id, 'price.output', '30')
+    // Adopting copies the catalog cache price into the draft; the user leaves it empty.
+    form.edit(id, 'price.cacheRead', '')
+    form.setTouLabel(id, '常规')
+    form.setPeriod(id, 0, 'label', '夜间')
+    form.setPeriod(id, 0, 'input', '1.5')
+    form.setPeriod(id, 0, 'output', '7')
+    form.setPeriod(id, 0, 'cacheRead', '')
+    form.setWindow(id, 0, 0, 'from', '02:00')
+    form.setWindow(id, 0, 0, 'to', '04:00')
+    const plan = form.plan() as ProfileOp[]
+    expect(plan.some(op => op === undefined)).toBe(false)
+    const raw = applyProfileOps({}, plan) as { profiles: ProfileInput[] }
+    expect(raw.profiles).toHaveLength(1)
+    expect(raw.profiles[0]!.price).toEqual({ input: 6, output: 30, label: '常规', periods: [{ label: '夜间', input: 1.5, output: 7, windows: [{ from: '02:00', to: '04:00' }] }] })
+
+    // Load it the way the plugin does, with the catalog price still enabled and cached.
+    const again = swarmOver(cacheFile, raw.profiles)
+    await again.loadProfiles({ refreshPrices: false })
+    const p = again.profiles.find(x => x.id === id)!
+    expect(p.provenance.price).toBe('user')
+    expect(again.boardOrigins[id]?.price).toBeUndefined()
+    expect(p.schedule?.source).toBe('user')
+    expect(p.schedule?.base).toEqual({ input: 6, output: 30 })
+    expect(p.schedule?.baseLabel).toBe('常规')
+    expect(p.schedule?.periods).toHaveLength(1)
+    expect(p.schedule?.periods[0]).toEqual({ label: '夜间', price: { input: 1.5, output: 7 }, windows: [{ from: '02:00', to: '04:00' }] })
+    // Neither the base nor the period falls back to the catalog's cache-read price.
+    expect(p.schedule?.base.cacheRead).toBeUndefined()
+    expect(p.schedule?.periods[0]!.price.cacheRead).toBeUndefined()
+    expect(p.price).toEqual({ input: 6, output: 30 })
+    expect(priceAt(p.schedule!, inside).price).toEqual({ input: 1.5, output: 7 })
+    expect(priceAt(p.schedule!, inside).label).toBe('夜间')
+    expect(priceAt(p.schedule!, outside).price).toEqual({ input: 6, output: 30 })
+    expect(priceAt(p.schedule!, outside).label).toBe('常规')
+    again.dispose()
+
+    // Counter-example: the same profile without a hand-written price gets the catalog's flat price.
+    const plain = swarmOver(cacheFile, [{ id, route: routes[0] }])
+    await plain.loadProfiles({ refreshPrices: false })
+    const c = plain.profiles.find(x => x.id === id)!
+    expect(c.provenance.price).toBe('online')
+    expect(plain.boardOrigins[id]?.price?.source).toBe('litellm')
+    expect(c.schedule?.periods).toEqual([])
+    expect(c.schedule?.base).toEqual({ input: 5, output: 25, cacheRead: 0.5 })
+    expect(priceAt(c.schedule!, inside).price).toEqual({ input: 5, output: 25, cacheRead: 0.5 })
+    plain.dispose()
   })
 })

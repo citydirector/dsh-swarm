@@ -8,6 +8,7 @@
  */
 import { PRICE_KEYS, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, WATCH_PATH, fieldKind, formatField, parseField } from '../src/profile-fields.ts'
 import type { FieldState, PriceKey, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from '../src/profile-fields.ts'
+import type { ProfilePriceInput } from '../src/types.ts'
 
 export type SaveReply = { ok: true } | { ok: false; error: string }
 
@@ -57,12 +58,102 @@ export interface ProfileShell {
 
 export type Notice = 'copied' | 'copy-failed' | 'opened' | 'open-failed'
 
-interface Staged { clear: boolean; text: string; value?: RouteValue }
+interface Staged { clear: boolean; text: string; value?: RouteValue; tou?: TouDraft }
+
+/** One time window of a period, as text the user types. `days` is a list such as `1,2,3` or `mon,tue`; empty = every day. */
+export interface WindowDraft { from: string; to: string; days: string; timezone: string }
+export interface PeriodDraft { label: string; input: string; output: string; cacheRead: string; cacheWrite: string; windows: WindowDraft[] }
+/** The hand-written price mode: `on` writes the base label and periods, off writes a flat price. Both are kept while the switch moves. */
+export interface TouDraft { on: boolean; label: string; periods: PeriodDraft[] }
+
+type PeriodOut = { label?: string; input: number; output: number; cacheRead?: number; cacheWrite?: number; windows: Array<{ from: string; to: string; days?: Array<number | string>; timezone?: string }> }
+
+const WEEKDAY = /^(mon|tue|wed|thu|fri|sat|sun)/i
+
+/** HH:MM from 00:00 to 24:00, as pricing.ts reads it. */
+export function clockOk(text: string): boolean {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim())
+  return m !== null && Number(m[2]) <= 59 && Number(m[1]) * 60 + Number(m[2]) <= 1440
+}
+
+/** Weekdays of a window: ISO numbers 1–7 or mon…sun, separated by commas or spaces. Empty = no restriction; `undefined` = not acceptable. */
+export function parseDays(text: string): Array<number | string> | undefined | null {
+  const tokens = text.split(/[\s,，、]+/).filter(s => s.length > 0)
+  const out: Array<number | string> = []
+  for (const tok of tokens) {
+    if (/^[1-7]$/.test(tok)) out.push(Number(tok))
+    else if (WEEKDAY.test(tok)) out.push(tok.toLowerCase())
+    else return null
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function zoneOk(text: string): boolean {
+  const t = text.trim()
+  if (t === '') return true
+  try { new Intl.DateTimeFormat('en-US', { timeZone: t }); return true } catch { return false }
+}
+
+const priceText = (text: string, required: boolean): boolean => {
+  const p = parseField('number', text)
+  return p === undefined ? false : p === 'clear' ? !required : true
+}
+
+export const windowOk = (w: WindowDraft): { from: boolean; to: boolean; days: boolean; timezone: boolean } =>
+  ({ from: clockOk(w.from), to: clockOk(w.to), days: parseDays(w.days) !== null, timezone: zoneOk(w.timezone) })
+
+export const periodOk = (p: PeriodDraft): { input: boolean; output: boolean; cacheRead: boolean; cacheWrite: boolean; windows: boolean } => ({
+  input: priceText(p.input, true), output: priceText(p.output, true), cacheRead: priceText(p.cacheRead, false), cacheWrite: priceText(p.cacheWrite, false),
+  windows: p.windows.length > 0,
+})
+
+/** The periods in the shape `price.periods` takes; `undefined` = a draft is not acceptable. */
+function buildPeriods(d: TouDraft): PeriodOut[] | undefined {
+  const out: PeriodOut[] = []
+  for (const p of d.periods) {
+    const ok = periodOk(p)
+    if (!ok.input || !ok.output || !ok.cacheRead || !ok.cacheWrite || !ok.windows) return undefined
+    const num = (text: string): number | undefined => { const v = parseField('number', text); return v === undefined || v === 'clear' ? undefined : v.value as number }
+    const windows: PeriodOut['windows'] = []
+    for (const w of p.windows) {
+      const wk = windowOk(w)
+      if (!wk.from || !wk.to || !wk.days || !wk.timezone) return undefined
+      const days = parseDays(w.days)
+      windows.push({ from: w.from.trim(), to: w.to.trim(), ...days ? { days } : {}, ...w.timezone.trim() ? { timezone: w.timezone.trim() } : {} })
+    }
+    const cacheRead = num(p.cacheRead)
+    const cacheWrite = num(p.cacheWrite)
+    out.push({ ...p.label.trim() ? { label: p.label.trim() } : {}, input: num(p.input)!, output: num(p.output)!, ...cacheRead !== undefined ? { cacheRead } : {}, ...cacheWrite !== undefined ? { cacheWrite } : {}, windows })
+  }
+  return out
+}
+
+/** Key-order independent text of a value, to tell whether the periods changed. */
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`
+  if (v !== null && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}`
+  return JSON.stringify(v)
+}
+
+const numText = (v: unknown): string => typeof v === 'number' ? String(v) : ''
+
+/** The editor's starting point: the label and periods of a price, the mode being on when it has periods. */
+export function touDraftOf(price: ProfilePriceInput | undefined): TouDraft {
+  const periods: PeriodDraft[] = (price?.periods ?? []).map(p => ({
+    label: p.label ?? '', input: numText(p.input), output: numText(p.output), cacheRead: numText(p.cacheRead), cacheWrite: numText(p.cacheWrite),
+    windows: p.windows.map(w => ({ from: w.from, to: w.to, days: (w.days ?? []).join(','), timezone: w.timezone ?? '' })),
+  }))
+  return { on: periods.length > 0, label: price?.label ?? '', periods }
+}
+
+const cloneTou = (d: TouDraft): TouDraft => ({ on: d.on, label: d.label, periods: d.periods.map(p => ({ ...p, windows: p.windows.map(w => ({ ...w })) })) })
 
 /** Waits after a save or a config change before reading again: the plugin reloads and its routes return shortly after. */
 export const RELOAD_DELAYS: readonly number[] = [400, 1000, 2000, 4000]
 const NOTICE_MS = 2000
 const REQUIRED_PRICE: readonly PriceKey[] = ['input', 'output']
+/** Draft key of the time-of-use editor. Under `price.` so it is staged, cancelled and reset together with the prices. */
+const TOU = 'price.tou'
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
@@ -231,17 +322,80 @@ export class ProfileForm {
       if (current) this.edit(id, 'route', current)
       return
     }
-    const keys = key.startsWith('price.') ? PRICE_KEYS.map(k => `price.${k}`) : [key]
-    const drafts = this.drafts(id)
-    if (key.startsWith('price.')) drafts.delete('price')
-    for (const k of keys) {
-      const kind = fieldKind(k)
-      if (kind === undefined || kind === 'route') continue
-      drafts.set(k, { clear: false, text: formatField(kind, this.state(row, k).value) })
-    }
+    if (key.startsWith('price.')) { this.stagePrice(row); return }
+    const kind = fieldKind(key)
+    if (kind !== undefined && kind !== 'route') this.drafts(id).set(key, { clear: false, text: formatField(kind, this.state(row, key).value) })
     this.error = undefined
     this.bump()
   }
+
+  /** Stage the four current prices and the time-of-use editor as drafts, which makes the price hand-written on save. */
+  private stagePrice(row: ProfileRow): void {
+    const drafts = this.drafts(row.id)
+    drafts.delete('price')
+    for (const k of PRICE_KEYS) drafts.set(`price.${k}`, { clear: false, text: formatField('number', this.state(row, `price.${k}`).value) })
+    // The mode starts as the automatic price has it: periods in the price put the switch on, with the periods in the editor.
+    drafts.set(TOU, { clear: false, text: '', tou: touDraftOf(row.priceInput) })
+    this.error = undefined
+    this.bump()
+  }
+
+  // ── time-of-use mode ──────────────────────────────────────────────────────
+
+  /**
+   * The editor state of a price: the staged draft, else what the card's price has now (a written price
+   * is on when it has periods). Not stored until the first edit.
+   */
+  touDraft(id: string): TouDraft {
+    const staged = this.staged.get(id)?.get(TOU)?.tou
+    return cloneTou(staged ?? touDraftOf(this.row(id)?.priceInput))
+  }
+
+  private editTou(id: string, change: (d: TouDraft) => void): void {
+    if (!this.row(id)) return
+    const d = this.touDraft(id)
+    change(d)
+    this.drafts(id).delete('price')
+    this.stage(id, TOU, { clear: false, text: '', tou: d })
+  }
+
+  /** A period for the editor, priced like the base price shown now and open all day. */
+  private newPeriod(id: string): PeriodDraft {
+    const text = (k: PriceKey): string => this.view(id, `price.${k}`).text
+    return { label: '', input: text('input'), output: text('output'), cacheRead: text('cacheRead'), cacheWrite: text('cacheWrite'), windows: [{ from: '00:00', to: '00:00', days: '', timezone: '' }] }
+  }
+
+  /**
+   * Switch between a flat hand-written price (off) and one with periods (on). The periods stay in the draft
+   * while it is off, so switching back loses nothing; saving writes what the switch says then.
+   */
+  setTou(id: string, on: boolean): void {
+    const fresh = on && this.touDraft(id).periods.length === 0 ? this.newPeriod(id) : undefined
+    this.editTou(id, (d) => { d.on = on; if (fresh) d.periods.push(fresh) })
+  }
+
+  setTouLabel(id: string, text: string): void { this.editTou(id, (d) => { d.label = text }) }
+
+  setPeriod(id: string, i: number, key: 'label' | 'input' | 'output' | 'cacheRead' | 'cacheWrite', text: string): void {
+    this.editTou(id, (d) => { const p = d.periods[i]; if (p) p[key] = text })
+  }
+
+  addPeriod(id: string): void {
+    const fresh = this.newPeriod(id)
+    this.editTou(id, (d) => { d.periods.push(fresh) })
+  }
+
+  removePeriod(id: string, i: number): void { this.editTou(id, (d) => { d.periods.splice(i, 1) }) }
+
+  setWindow(id: string, i: number, j: number, key: keyof WindowDraft, text: string): void {
+    this.editTou(id, (d) => { const w = d.periods[i]?.windows[j]; if (w) w[key] = text })
+  }
+
+  addWindow(id: string, i: number): void {
+    this.editTou(id, (d) => { d.periods[i]?.windows.push({ from: '00:00', to: '00:00', days: '', timezone: '' }) })
+  }
+
+  removeWindow(id: string, i: number, j: number): void { this.editTou(id, (d) => { d.periods[i]?.windows.splice(j, 1) }) }
 
   /**
    * Stage the removal of a hand-written key, so its automatic value returns. `price.input` and
@@ -253,6 +407,7 @@ export class ProfileForm {
     const priceKey = key.startsWith('price.') ? key.slice('price.'.length) : undefined
     if (key === 'price' || (priceKey !== undefined && (REQUIRED_PRICE as readonly string[]).includes(priceKey))) {
       for (const k of PRICE_KEYS) drafts.delete(`price.${k}`)
+      drafts.delete(TOU)
       this.stage(id, 'price', { clear: true, text: '' })
     } else if (key === 'watch') {
       drafts.delete('watch.family')
@@ -320,9 +475,38 @@ export class ProfileForm {
       }
       price[k] = parsed.value
     }
-    // Label and periods of the schedule in effect come along, so adopting an online price keeps its off-peak periods.
-    for (const [k, v] of Object.entries(row.priceInput ?? {})) if (!(PRICE_KEYS as readonly string[]).includes(k)) price[k] = v
+    // The label and periods of the editor come along when the mode is on, so adopting an online price keeps its off-peak periods.
+    const tou = drafts.get(TOU)?.tou ?? touDraftOf(row.priceInput)
+    if (tou.on) {
+      const periods = buildPeriods(tou)
+      if (periods === undefined) return undefined
+      if (periods.length > 0) {
+        if (tou.label.trim()) price.label = tou.label.trim()
+        price.periods = periods
+      }
+    }
     return price
+  }
+
+  /**
+   * Edits of `label` and `periods` inside a hand-written price, only where the editor differs from the
+   * config. Mode off, or on without periods, removes both keys: a missing `periods` is what makes a price flat.
+   */
+  private touOps(row: ProfileRow, d: TouDraft, path: readonly string[]): Array<ProfileOp | undefined> {
+    const was = row.priceInput?.periods ?? []
+    const wasLabel = row.priceInput?.label
+    const periods = d.on ? buildPeriods(d) : []
+    if (periods === undefined) return [undefined]
+    const ops: Array<ProfileOp | undefined> = []
+    if (periods.length === 0) {
+      if (was.length > 0) ops.push({ op: 'unset', path: [...path, 'periods'] })
+      if (wasLabel !== undefined) ops.push({ op: 'unset', path: [...path, 'label'] })
+      return ops
+    }
+    if (canon(periods) !== canon(was)) ops.push({ op: 'set', path: [...path, 'periods'], value: periods })
+    const label = d.label.trim()
+    if (label !== (wasLabel ?? '')) ops.push(label ? { op: 'set', path: [...path, 'label'], value: label } : { op: 'unset', path: [...path, 'label'] })
+    return ops
   }
 
   private priceOps(row: ProfileRow, drafts: ReadonlyMap<string, Staged>): Array<ProfileOp | undefined> {
@@ -330,8 +514,13 @@ export class ProfileForm {
     const path = ['profiles', row.id, 'price']
     if (drafts.get('price')?.clear) return written ? [{ op: 'unset', path }] : []
     const leaves = PRICE_KEYS.filter(k => drafts.has(`price.${k}`))
-    if (leaves.length === 0) return []
-    if (written) return leaves.flatMap(k => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`)!, REQUIRED_PRICE.includes(k)))
+    const tou = drafts.get(TOU)?.tou
+    if (leaves.length === 0 && !tou) return []
+    if (written) {
+      const ops = leaves.flatMap(k => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`)!, REQUIRED_PRICE.includes(k)))
+      if (tou) ops.push(...this.touOps(row, tou, path))
+      return ops
+    }
     const price = this.buildPrice(row, drafts)
     return [price === undefined ? undefined : { op: 'set', path, value: price }]
   }

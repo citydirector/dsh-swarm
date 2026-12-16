@@ -3217,9 +3217,87 @@ window.__ModuleLoader__.load({
       var WATCH_PATH = ["leaderboards", "versions", "watch"];
     
       // client-src/profile-model.ts
+      var WEEKDAY = /^(mon|tue|wed|thu|fri|sat|sun)/i;
+      function clockOk(text) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+        return m !== null && Number(m[2]) <= 59 && Number(m[1]) * 60 + Number(m[2]) <= 1440;
+      }
+      function parseDays(text) {
+        const tokens = text.split(/[\s,，、]+/).filter((s) => s.length > 0);
+        const out = [];
+        for (const tok of tokens) {
+          if (/^[1-7]$/.test(tok)) out.push(Number(tok));
+          else if (WEEKDAY.test(tok)) out.push(tok.toLowerCase());
+          else return null;
+        }
+        return out.length > 0 ? out : void 0;
+      }
+      function zoneOk(text) {
+        const t = text.trim();
+        if (t === "") return true;
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: t });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      var priceText = (text, required) => {
+        const p = parseField("number", text);
+        return p === void 0 ? false : p === "clear" ? !required : true;
+      };
+      var windowOk = (w) => ({ from: clockOk(w.from), to: clockOk(w.to), days: parseDays(w.days) !== null, timezone: zoneOk(w.timezone) });
+      var periodOk = (p) => ({
+        input: priceText(p.input, true),
+        output: priceText(p.output, true),
+        cacheRead: priceText(p.cacheRead, false),
+        cacheWrite: priceText(p.cacheWrite, false),
+        windows: p.windows.length > 0
+      });
+      function buildPeriods(d) {
+        const out = [];
+        for (const p of d.periods) {
+          const ok = periodOk(p);
+          if (!ok.input || !ok.output || !ok.cacheRead || !ok.cacheWrite || !ok.windows) return void 0;
+          const num2 = (text) => {
+            const v = parseField("number", text);
+            return v === void 0 || v === "clear" ? void 0 : v.value;
+          };
+          const windows = [];
+          for (const w of p.windows) {
+            const wk = windowOk(w);
+            if (!wk.from || !wk.to || !wk.days || !wk.timezone) return void 0;
+            const days = parseDays(w.days);
+            windows.push({ from: w.from.trim(), to: w.to.trim(), ...days ? { days } : {}, ...w.timezone.trim() ? { timezone: w.timezone.trim() } : {} });
+          }
+          const cacheRead = num2(p.cacheRead);
+          const cacheWrite = num2(p.cacheWrite);
+          out.push({ ...p.label.trim() ? { label: p.label.trim() } : {}, input: num2(p.input), output: num2(p.output), ...cacheRead !== void 0 ? { cacheRead } : {}, ...cacheWrite !== void 0 ? { cacheWrite } : {}, windows });
+        }
+        return out;
+      }
+      function canon(v) {
+        if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+        if (v !== null && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`;
+        return JSON.stringify(v);
+      }
+      var numText = (v) => typeof v === "number" ? String(v) : "";
+      function touDraftOf(price) {
+        const periods = (price?.periods ?? []).map((p) => ({
+          label: p.label ?? "",
+          input: numText(p.input),
+          output: numText(p.output),
+          cacheRead: numText(p.cacheRead),
+          cacheWrite: numText(p.cacheWrite),
+          windows: p.windows.map((w) => ({ from: w.from, to: w.to, days: (w.days ?? []).join(","), timezone: w.timezone ?? "" }))
+        }));
+        return { on: periods.length > 0, label: price?.label ?? "", periods };
+      }
+      var cloneTou = (d) => ({ on: d.on, label: d.label, periods: d.periods.map((p) => ({ ...p, windows: p.windows.map((w) => ({ ...w })) })) });
       var RELOAD_DELAYS = [400, 1e3, 2e3, 4e3];
       var NOTICE_MS = 2e3;
       var REQUIRED_PRICE = ["input", "output"];
+      var TOU = "price.tou";
       var same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       function keyPath(key) {
         for (const head of ["price", "strengths"]) if (key.startsWith(`${head}.`)) return [head, key.slice(head.length + 1)];
@@ -3377,16 +3455,93 @@ window.__ModuleLoader__.load({
             if (current) this.edit(id, "route", current);
             return;
           }
-          const keys = key.startsWith("price.") ? PRICE_KEYS.map((k) => `price.${k}`) : [key];
-          const drafts = this.drafts(id);
-          if (key.startsWith("price.")) drafts.delete("price");
-          for (const k of keys) {
-            const kind = fieldKind(k);
-            if (kind === void 0 || kind === "route") continue;
-            drafts.set(k, { clear: false, text: formatField(kind, this.state(row, k).value) });
+          if (key.startsWith("price.")) {
+            this.stagePrice(row);
+            return;
           }
+          const kind = fieldKind(key);
+          if (kind !== void 0 && kind !== "route") this.drafts(id).set(key, { clear: false, text: formatField(kind, this.state(row, key).value) });
           this.error = void 0;
           this.bump();
+        }
+        /** Stage the four current prices and the time-of-use editor as drafts, which makes the price hand-written on save. */
+        stagePrice(row) {
+          const drafts = this.drafts(row.id);
+          drafts.delete("price");
+          for (const k of PRICE_KEYS) drafts.set(`price.${k}`, { clear: false, text: formatField("number", this.state(row, `price.${k}`).value) });
+          drafts.set(TOU, { clear: false, text: "", tou: touDraftOf(row.priceInput) });
+          this.error = void 0;
+          this.bump();
+        }
+        // ── time-of-use mode ──────────────────────────────────────────────────────
+        /**
+         * The editor state of a price: the staged draft, else what the card's price has now (a written price
+         * is on when it has periods). Not stored until the first edit.
+         */
+        touDraft(id) {
+          const staged = this.staged.get(id)?.get(TOU)?.tou;
+          return cloneTou(staged ?? touDraftOf(this.row(id)?.priceInput));
+        }
+        editTou(id, change) {
+          if (!this.row(id)) return;
+          const d = this.touDraft(id);
+          change(d);
+          this.drafts(id).delete("price");
+          this.stage(id, TOU, { clear: false, text: "", tou: d });
+        }
+        /** A period for the editor, priced like the base price shown now and open all day. */
+        newPeriod(id) {
+          const text = (k) => this.view(id, `price.${k}`).text;
+          return { label: "", input: text("input"), output: text("output"), cacheRead: text("cacheRead"), cacheWrite: text("cacheWrite"), windows: [{ from: "00:00", to: "00:00", days: "", timezone: "" }] };
+        }
+        /**
+         * Switch between a flat hand-written price (off) and one with periods (on). The periods stay in the draft
+         * while it is off, so switching back loses nothing; saving writes what the switch says then.
+         */
+        setTou(id, on) {
+          const fresh = on && this.touDraft(id).periods.length === 0 ? this.newPeriod(id) : void 0;
+          this.editTou(id, (d) => {
+            d.on = on;
+            if (fresh) d.periods.push(fresh);
+          });
+        }
+        setTouLabel(id, text) {
+          this.editTou(id, (d) => {
+            d.label = text;
+          });
+        }
+        setPeriod(id, i, key, text) {
+          this.editTou(id, (d) => {
+            const p = d.periods[i];
+            if (p) p[key] = text;
+          });
+        }
+        addPeriod(id) {
+          const fresh = this.newPeriod(id);
+          this.editTou(id, (d) => {
+            d.periods.push(fresh);
+          });
+        }
+        removePeriod(id, i) {
+          this.editTou(id, (d) => {
+            d.periods.splice(i, 1);
+          });
+        }
+        setWindow(id, i, j, key, text) {
+          this.editTou(id, (d) => {
+            const w = d.periods[i]?.windows[j];
+            if (w) w[key] = text;
+          });
+        }
+        addWindow(id, i) {
+          this.editTou(id, (d) => {
+            d.periods[i]?.windows.push({ from: "00:00", to: "00:00", days: "", timezone: "" });
+          });
+        }
+        removeWindow(id, i, j) {
+          this.editTou(id, (d) => {
+            d.periods[i]?.windows.splice(j, 1);
+          });
         }
         /**
          * Stage the removal of a hand-written key, so its automatic value returns. `price.input` and
@@ -3398,6 +3553,7 @@ window.__ModuleLoader__.load({
           const priceKey = key.startsWith("price.") ? key.slice("price.".length) : void 0;
           if (key === "price" || priceKey !== void 0 && REQUIRED_PRICE.includes(priceKey)) {
             for (const k of PRICE_KEYS) drafts.delete(`price.${k}`);
+            drafts.delete(TOU);
             this.stage(id, "price", { clear: true, text: "" });
           } else if (key === "watch") {
             drafts.delete("watch.family");
@@ -3456,16 +3612,49 @@ window.__ModuleLoader__.load({
             }
             price[k] = parsed.value;
           }
-          for (const [k, v] of Object.entries(row.priceInput ?? {})) if (!PRICE_KEYS.includes(k)) price[k] = v;
+          const tou = drafts.get(TOU)?.tou ?? touDraftOf(row.priceInput);
+          if (tou.on) {
+            const periods = buildPeriods(tou);
+            if (periods === void 0) return void 0;
+            if (periods.length > 0) {
+              if (tou.label.trim()) price.label = tou.label.trim();
+              price.periods = periods;
+            }
+          }
           return price;
+        }
+        /**
+         * Edits of `label` and `periods` inside a hand-written price, only where the editor differs from the
+         * config. Mode off, or on without periods, removes both keys: a missing `periods` is what makes a price flat.
+         */
+        touOps(row, d, path) {
+          const was = row.priceInput?.periods ?? [];
+          const wasLabel = row.priceInput?.label;
+          const periods = d.on ? buildPeriods(d) : [];
+          if (periods === void 0) return [void 0];
+          const ops = [];
+          if (periods.length === 0) {
+            if (was.length > 0) ops.push({ op: "unset", path: [...path, "periods"] });
+            if (wasLabel !== void 0) ops.push({ op: "unset", path: [...path, "label"] });
+            return ops;
+          }
+          if (canon(periods) !== canon(was)) ops.push({ op: "set", path: [...path, "periods"], value: periods });
+          const label = d.label.trim();
+          if (label !== (wasLabel ?? "")) ops.push(label ? { op: "set", path: [...path, "label"], value: label } : { op: "unset", path: [...path, "label"] });
+          return ops;
         }
         priceOps(row, drafts) {
           const written = this.priceWritten(row);
           const path = ["profiles", row.id, "price"];
           if (drafts.get("price")?.clear) return written ? [{ op: "unset", path }] : [];
           const leaves = PRICE_KEYS.filter((k) => drafts.has(`price.${k}`));
-          if (leaves.length === 0) return [];
-          if (written) return leaves.flatMap((k) => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`), REQUIRED_PRICE.includes(k)));
+          const tou = drafts.get(TOU)?.tou;
+          if (leaves.length === 0 && !tou) return [];
+          if (written) {
+            const ops = leaves.flatMap((k) => this.leafOps(row, `price.${k}`, drafts.get(`price.${k}`), REQUIRED_PRICE.includes(k)));
+            if (tou) ops.push(...this.touOps(row, tou, path));
+            return ops;
+          }
           const price = this.buildPrice(row, drafts);
           return [price === void 0 ? void 0 : { op: "set", path, value: price }];
         }
@@ -3711,9 +3900,25 @@ window.__ModuleLoader__.load({
           calls: (n) => `${n} 次调用`,
           effective: (pct2, tier, cost) => `按缓存命中率 ${pct2} 折算后：${tier} · ${cost}（选路用这个）`,
           unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
-          periods: "峰谷时段（只读；价格改为手写时一并写入，之后在配置文件里改）",
+          periods: "峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）",
           now: "当前时段",
           priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
+          tou: "分时段计价",
+          touOn: "开：手写峰谷价。基础价是所有时段之外的价格，下面的时段各有自己的价格和时间窗。",
+          touOff: "关：手写统一价，全天一个价格；保存时不写 periods 和 label，已有的会被删掉。",
+          baseLabel: "基础价名称（label）",
+          periodLabel: "时段名称",
+          period: "时段",
+          addPeriod: "添加时段",
+          removePeriod: "删除时段",
+          windows: "时间窗",
+          addWindow: "添加时间窗",
+          removeWindow: "删除",
+          from: "开始 HH:MM",
+          to: "结束 HH:MM",
+          days: "星期：1–7 或 mon…sun，空 = 每天",
+          zone: "时区，空 = UTC",
+          noWindow: "每个时段至少要有一个时间窗。",
           routeReadOnly: "宿主没有提供子代理模型白名单，路由请在配置文件里改。",
           routeOutside: "（不在白名单里）",
           addStrength: "添加能力分…",
@@ -3775,9 +3980,25 @@ window.__ModuleLoader__.load({
           calls: (n) => `${n} calls`,
           effective: (pct2, tier, cost) => `Folded at cache hit ratio ${pct2}: ${tier} · ${cost} (routing uses this)`,
           unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
-          periods: "Time-of-use periods (read only; written along when the price is made hand-written, then edited in the config file)",
+          periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)',
           now: "Now",
           priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
+          tou: "Time-of-use pricing",
+          touOn: "On: a hand-written price with periods. The base price applies outside every period; each period below has its own prices and time windows.",
+          touOff: "Off: one hand-written price all day; saving writes no periods or label and removes any that exist.",
+          baseLabel: "Base price name (label)",
+          periodLabel: "Period name",
+          period: "Period",
+          addPeriod: "Add period",
+          removePeriod: "Remove period",
+          windows: "Time windows",
+          addWindow: "Add time window",
+          removeWindow: "Remove",
+          from: "From HH:MM",
+          to: "To HH:MM",
+          days: "Weekdays: 1–7 or mon…sun, empty = every day",
+          zone: "Time zone, empty = UTC",
+          noWindow: "Each period needs at least one time window.",
           routeReadOnly: "The Host reports no subagent model whitelist; change the route in the config file.",
           routeOutside: " (not in the whitelist)",
           addStrength: "Add a strength…",
@@ -3943,6 +4164,50 @@ window.__ModuleLoader__.load({
             routes === null ? h("div", { key: "hint", style: S2.hint }, t.routeReadOnly) : null
           );
         }
+        function touEditor(form, row, _l, t) {
+          const id = row.id;
+          const d = form.touDraft(id);
+          const dom = (...parts) => ["dsh-swarm-profile", id, "tou", ...parts].join("-").replace(/[^A-Za-z0-9_-]+/g, "-");
+          const text = (key, label, value, ok, onChange, style = S2.input) => h("input", { key, id: dom(key), type: "text", "aria-label": label, title: label, placeholder: label, style, value, spellCheck: false, "aria-invalid": ok ? void 0 : true, onChange: (e) => onChange(e.target.value) });
+          const link = (key, label, onClick) => h("button", { key, type: "button", style: S2.link, onClick }, label);
+          const body = !d.on ? [h("div", { key: "off", style: S2.hint }, t.touOff)] : [
+            h("div", { key: "on", style: S2.hint }, t.touOn),
+            h("div", { key: "base", style: S2.row }, h("span", { key: "name", style: S2.sub }, t.baseLabel), text("base", t.baseLabel, d.label, true, (v) => form.setTouLabel(id, v))),
+            ...d.periods.map((p, i) => {
+              const ok = periodOk(p);
+              return h(
+                "div",
+                { key: `period-${i}`, style: S2.row, "data-profile-period": String(i) },
+                h("span", { key: "name", style: S2.sub }, `${t.period} ${i + 1}`),
+                text("label", t.periodLabel, p.label, true, (v) => form.setPeriod(id, i, "label", v), S2.wide),
+                ...PRICE_KEYS.flatMap((k) => [h("span", { key: `${k}-name`, style: S2.sub }, t.priceKeys[k]), text(k, `${t.period} ${i + 1} ${t.priceKeys[k]}`, p[k], ok[k], (v) => form.setPeriod(id, i, k, v))]),
+                link("remove", t.removePeriod, () => form.removePeriod(id, i)),
+                ...p.windows.map((w, j) => {
+                  const wk = windowOk(w);
+                  return h(
+                    "div",
+                    { key: `window-${j}`, style: S2.row, "data-profile-window": `${i}-${j}` },
+                    h("span", { key: "name", style: S2.indent }, `${t.windows} ${j + 1}`),
+                    text("from", t.from, w.from, wk.from, (v) => form.setWindow(id, i, j, "from", v)),
+                    text("to", t.to, w.to, wk.to, (v) => form.setWindow(id, i, j, "to", v)),
+                    text("days", t.days, w.days, wk.days, (v) => form.setWindow(id, i, j, "days", v)),
+                    text("zone", t.zone, w.timezone, wk.timezone, (v) => form.setWindow(id, i, j, "timezone", v)),
+                    link("remove", t.removeWindow, () => form.removeWindow(id, i, j))
+                  );
+                }),
+                !ok.windows ? h("span", { key: "no-window", style: S2.warn }, t.noWindow) : null,
+                link("add-window", t.addWindow, () => form.addWindow(id, i))
+              );
+            }),
+            h("div", { key: "add", style: S2.row }, link("add-period", t.addPeriod, () => form.addPeriod(id)))
+          ];
+          return h(
+            "div",
+            { key: "tou", style: S2.row, "data-profile-tou": d.on ? "on" : "off" },
+            h(tokens.Switch, { key: "switch", label: t.tou, checked: d.on, disabled: false, onChange: (on) => form.setTou(id, on) }),
+            ...body
+          );
+        }
         function priceRow(form, row, disabled, l, t) {
           const views = PRICE_KEYS.map((k) => ({ k, v: form.view(row.id, `price.${k}`) }));
           const first = views[0].v;
@@ -3963,7 +4228,8 @@ window.__ModuleLoader__.load({
             !disabled && form.hasDraft(row.id, "price") ? h("button", { key: "cancel", type: "button", style: S2.link, onClick: () => form.unstage(row.id, "price") }, t.cancel) : null,
             !disabled && !first.editable && !first.resetting && form.canAdopt(row.id, "price.input") ? h("button", { key: "adopt", type: "button", style: S2.link, "data-adopt": "price", onClick: () => form.adopt(row.id, "price.input") }, t.adopt) : null,
             invalid ? h("span", { key: "invalid", style: S2.warn }, t.invalid.number) : null,
-            periods.length > 0 ? h("div", { key: "periods", style: S2.hint, "data-profile-periods": "" }, `${t.periods}：${row.baseLabel ?? ""} ${shown("number", row.fields["price.input"]?.value, t)}/${shown("number", row.fields["price.output"]?.value, t)}；${periods.join("；")}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ""}`) : null,
+            periods.length > 0 && !(first.editable && !first.resetting && !disabled) ? h("div", { key: "periods", style: S2.hint, "data-profile-periods": "" }, `${t.periods}：${row.baseLabel ?? ""} ${shown("number", row.fields["price.input"]?.value, t)}/${shown("number", row.fields["price.output"]?.value, t)}；${periods.join("；")}${row.now ? `。${t.now}：${row.now.label} ${row.now.input}/${row.now.output}` : ""}`) : null,
+            !disabled && first.editable && !first.resetting ? touEditor(form, row, l, t) : null,
             row.priceBlocked ? h("div", { key: "blocked", style: S2.hint }, t.priceBlocked) : null
           );
         }
