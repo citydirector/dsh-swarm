@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
 
 为 DeepSeek Harness 提供自动委派。主代理自己判断什么时候拆分任务、每一块需要什么样的模型。委派时只给**任务类型、难度和理由**，不写模型名；插件按你的模型档案、成本档位和并发上限选出具体路由。
 
@@ -162,4 +162,4 @@ npm run mutate     # 对选路和成本规则做反向验证（mutation）
 
 ## 许可证
 
-[MIT](LICENSE)。Epoch AI 的能力数据按 CC BY 4.0 使用：Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks。`tests/fixtures/` 里的第三方数据仍遵循各自来源的条款。
+[Apache License 2.0](LICENSE)，另见 [NOTICE](NOTICE)。提交 `3fd6a13` 及以前的版本按 MIT 协议发布，这些版本仍可按 MIT 使用。Epoch AI 的能力数据按 CC BY 4.0 使用：Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks。`tests/fixtures/` 里的第三方数据仍遵循各自来源的条款。

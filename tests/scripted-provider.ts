@@ -1,4 +1,5 @@
-// Copied from deepseek-harness 0.3.0-rc.1 (bb6cdc3826) packages/subagent/*/tests, MIT. Test fixture only.
+// Copied from deepseek-harness 0.3.0-rc.1 (bb6cdc3826) packages/subagent/*/tests. Test fixture only.
+// Copyright (c) 2026 DeepSeek. MIT License; see licenses/LICENSE-deepseek-harness.
 /** Package-local scripted child boundary for deterministic tool-subagent tests. */
 
 import type { Context } from '@deepseek-ai/cordis'

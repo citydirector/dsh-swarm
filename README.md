@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
 
 Automatic subagent delegation for DeepSeek Harness. The root agent decides on its own when to split work and which kind of model each part needs. It asks for a **task type, a difficulty and a reason**, never a model name; the plugin picks the route from your model profiles, cost tiers and concurrency limits.
 
@@ -162,4 +162,4 @@ npm run mutate     # mutation check of routing and cost rules
 
 ## License
 
-[MIT](LICENSE). Capability data from Epoch AI is used under CC BY 4.0: Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks. Third-party data in `tests/fixtures/` stays under its sources' terms.
+[Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). Releases up to and including commit `3fd6a13` were published under the MIT License and remain available under it. Capability data from Epoch AI is used under CC BY 4.0: Epoch AI, ‘Capabilities & benchmarking’, https://epoch.ai/benchmarks. Third-party data in `tests/fixtures/` stays under its sources' terms.

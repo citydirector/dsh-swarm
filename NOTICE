@@ -1,0 +1,11 @@
+dsh-swarm
+Copyright 2026 citydirector
+
+This product includes software developed by citydirector
+(https://github.com/citydirector/dsh-swarm).
+
+Third-party code
+
+tests/scripted-provider.ts and tests/working-directory-fixture.ts are copied
+from DeepSeek Harness 0.3.0-rc.1. Copyright (c) 2026 DeepSeek, MIT License;
+the full text is in licenses/LICENSE-deepseek-harness.

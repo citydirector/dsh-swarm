@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "DSH plugin prototype: automatic delegation policy, vendor-neutral model capability profiles and cost tiers, depth awareness, optional worktree isolation and serial merge, and a per-session swarm panel.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./client/index.js",
@@ -23,7 +23,8 @@
     "docs",
     "README.md",
     "README.zh-CN.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "dsh": {
     "bundle": {
