@@ -16,7 +16,7 @@ dsh-swarm 的档位与供应商无关。Gemini 恰好有一套对应得很整齐
 几条通用原则：
 
 - **先选档，再选强度。** 档位决定模型的能力上限，强度决定在这个上限内想多深。「便宜档 + 高强度」常常不如「标准档 + 中强度」。
-- **有效成本 = 档案成本 × 强度系数。** dsh-swarm 用它参与选路和档位占用（见 REPORT.md 第 11 节）。思考 token 按输出计费，所以输出价高的模型，强度系数也更陡。
+- **有效成本 = 档案成本 × 强度系数。** dsh-swarm 用它参与选路和档位占用。思考 token 按输出计费，所以输出价高的模型，强度系数也更陡。
 - **并发上限**可以照这个比例设：strong 少（例如 2）、standard 中（例如 4）、cheap 多（例如 6）。这正是 dsh-swarm 的默认值。
 - **新系列出来时**，只需要按「最强 / 主力 / 便宜」重新对号入座，把档案里的 route 换成 `list_subagent_models` 列出的新 id，档位和策略不用改。
 
@@ -62,4 +62,4 @@ dsh-swarm 的档位与供应商无关。Gemini 恰好有一套对应得很整齐
 1. 用 `list_subagent_models` 查到真实的 provider id、model id 和 efforts；
 2. 按第 1 节把它们分到 strong / standard / cheap；
 3. 按第 2 节的「坑」确认强度会生效；
-4. 字段写法参考 `examples/mixed.patch.yml`（多家混用的示例）和 REPORT.md 第 3、11 节。
+4. 字段写法参考 `examples/mixed.patch.yml`（多家混用的示例）。

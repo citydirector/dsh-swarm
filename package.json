@@ -22,7 +22,7 @@
     "examples",
     "docs",
     "README.md",
-    "REPORT.md"
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
