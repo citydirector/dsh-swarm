@@ -162,12 +162,20 @@ export interface CatalogFailure {
 }
 
 /**
+ * The Host subagent model allowlist as one state. `off`: the setting is off (or the Host has no such service), so
+ * any model may be named. `invalid`: the setting is on but the Host cannot produce a list (it throws, or the list is
+ * empty); the Host then rejects every dispatch that names a model.
+ */
+export type AllowlistState = { kind: 'off' } | { kind: 'routes'; routes: Route[] } | { kind: 'invalid'; error: string }
+
+/**
  * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds
- * on every load. Without a non-empty allowlist nothing is reported. The suggestion is an allowlist entry with
+ * on every load. Only a `routes` allowlist reports anything. The suggestion is an allowlist entry with
  * the same model under another provider.
  */
-export function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowed: readonly Route[] | undefined): Extract<RouteNotice, { kind: 'allowlist' }>[] {
-  if (!allowed || allowed.length === 0) return []
+export function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowlist: AllowlistState): Extract<RouteNotice, { kind: 'allowlist' }>[] {
+  if (allowlist.kind !== 'routes') return []
+  const allowed = allowlist.routes
   return profiles.filter(p => !allowed.some(a => a.provider === p.route.provider && a.model === p.route.model)).map((p) => {
     const same = allowed.find(a => a.model === p.route.model)
     return { kind: 'allowlist' as const, profile: p.id, route: { provider: p.route.provider, model: p.route.model }, ...same ? { suggest: { provider: same.provider, model: same.model } } : {} }
@@ -182,6 +190,13 @@ export function allowlistText(n: Extract<RouteNotice, { kind: 'allowlist' }>, la
     ? L(`白名单里有 ${routeKey(n.suggest)}，把这个档案的 provider 改成 ${n.suggest.provider}。`, `The allowlist has ${routeKey(n.suggest)}; change this profile's provider to ${n.suggest.provider}.`)
     : L(`把 ${route} 加进 DSH 子代理模型白名单，或删掉这个档案。`, `Add ${route} to the DSH subagent model allowlist, or remove this profile.`)
   return L(`档案 ${n.profile} 的路由 ${route} 不在 DSH 子代理模型白名单里，派发时会被跳过，任务会落到其他档案。${fix}`, `Profile ${n.profile}: route ${route} is not in the DSH subagent model allowlist, so dispatch skips it and tasks go to other profiles. ${fix}`)
+}
+
+/** What dispatch tells the caller, and the Host log, when the allowlist is `invalid`. */
+export function allowlistInvalidText(error: string, language: Lang = 'zh'): string {
+  return tr(language)(
+    `DSH 子代理模型白名单设置已开启但无效：${error}。指定模型的子代理都会被 DSH 拒绝，dsh-swarm 不会派发。请在 DSH 的子代理设置里至少加一个允许的模型，或关闭模型选择。`,
+    `The DSH subagent model allowlist setting is on but invalid: ${error}. DSH rejects every subagent that names a model, so dsh-swarm does not dispatch. In the DSH subagent settings, allow at least one model or turn model selection off.`)
 }
 
 /**

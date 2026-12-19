@@ -56,17 +56,22 @@ function fakeLlm(script: Record<string, boolean[]> = {}, rest: Record<string, bo
   return { llm, calls }
 }
 
-function setup(opts: { allowed?: Route[] | undefined; profiles: unknown[]; llm?: CatalogReader }) {
+/** `allowed` as the Host service answers it: a list, undefined (setting off), or an error it throws (setting on but unusable). */
+function setup(opts: { allowed?: readonly Route[] | Error | undefined; profiles: unknown[]; llm?: CatalogReader }) {
   const logs = { info: [] as string[], warn: [] as string[] }
-  const state = { allowed: opts.allowed }
+  const state: { allowed: readonly Route[] | Error | undefined } = { allowed: opts.allowed }
+  const allowedRoutes = (): Route[] | undefined => { if (state.allowed instanceof Error) throw state.allowed; return state.allowed && [...state.allowed] }
+  // A start that fails on purpose: a test counts the calls and does not need a running child.
+  const startActivation = vi.fn(async () => { throw new Error('stop here') })
   const ctx = {
     logger: { info: (m: string) => { logs.info.push(m) }, warn: (m: string) => { logs.warn.push(m) } },
-    get: (name: string) => name === 'subagentModelSelection' ? { allowedRoutes: () => state.allowed } : name === 'llm' ? opts.llm : undefined,
+    subagents: { startActivation },
+    get: (name: string) => name === 'subagentModelSelection' ? { allowedRoutes } : name === 'llm' ? opts.llm : undefined,
   } as never
   const config = Config({ language: 'en', catalogAutofill: true, ledger: { file: '' }, log: { file: '' }, profiles: opts.profiles } as never) as never
   const swarm = new Swarm(ctx, config, undefined, { now: () => Date.now() })
   const load = () => swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
-  return { swarm, logs, state, load }
+  return { swarm, logs, state, load, startActivation }
 }
 
 const profile = (id: string, route: { provider: string; model: string }) => ({ id, route, tier: 'strong', strengths: { coding: 3 } })
@@ -91,8 +96,8 @@ describe('route notice A: route outside the Host allowlist', () => {
     swarm.dispose()
   })
 
-  it('reports nothing when the route is in the allowlist, and when there is no allowlist or it is empty', async () => {
-    for (const allowed of [[OLD, NEW], undefined, []] as Array<Route[] | undefined>) {
+  it('reports nothing when the route is in the allowlist, and when the allowlist is off', async () => {
+    for (const allowed of [[OLD, NEW], undefined] as Array<Route[] | undefined>) {
       const { swarm, logs, load } = setup({ allowed, profiles: [profile('opus', OLD)], llm: fakeLlm().llm })
       await load()
       expect(swarm.routeNotices).toEqual([])
@@ -138,8 +143,85 @@ describe('route notice A: route outside the Host allowlist', () => {
     expect(allowlistText(withFix, 'zh')).toContain('白名单里有 magpie/group/opus-5.5，把这个档案的 provider 改成 magpie')
     expect(allowlistText(withFix, 'en')).toContain('The allowlist has magpie/group/opus-5.5; change this profile\'s provider to magpie')
     expect(allowlistText({ kind: 'allowlist', profile: 'opus', route: OLD }, 'zh')).toContain('把 magpie-anthropic/group/opus-5.5 加进 DSH 子代理模型白名单')
-    expect(allowlistNotices([{ id: 'x', route: OLD }], undefined)).toEqual([])
+    expect(allowlistNotices([{ id: 'x', route: OLD }], { kind: 'off' })).toEqual([])
+    expect(allowlistNotices([{ id: 'x', route: OLD }], { kind: 'invalid', error: 'e' })).toEqual([])
+    expect(allowlistNotices([{ id: 'x', route: OLD }], { kind: 'routes', routes: [NEW] })).toHaveLength(1)
   })
+})
+
+// ── C: the allowlist setting is on but the Host cannot produce a list ───────
+
+describe('route notice C: invalid Host allowlist setting', () => {
+  const HOST_ERROR = Object.assign(new Error('subagent.modelSelection.allowedModels is empty'), { code: 'INVALID_MODEL_SELECTION_SETTINGS' })
+  const EMPTY_ERROR = 'the allowlist setting is on but the list is empty'
+  // The test profile is strong, so the task asks for strong: a lower request would not reach it and fail for that reason instead.
+  const ARGS = { description: 'x', prompt: 'x', task_type: 'design', reason: 'cross-module design that needs the strongest tier' }
+  const parent = { id: 'root', options: {} } as never
+  const dispatch = (swarm: Swarm) => swarm.delegate(ARGS as never, parent, new AbortController().signal)
+
+  for (const [name, allowed, error] of [['throws', HOST_ERROR, HOST_ERROR.message], ['returns an empty list', [], EMPTY_ERROR]] as const) {
+    it(`when allowedRoutes ${name}: one notice, one log line, no dispatch, one ledger record`, async () => {
+      const { swarm, logs, load, startActivation } = setup({ allowed, profiles: [profile('opus', OLD)], llm: fakeLlm().llm })
+      await load()
+      await load()
+      expect(swarm.routeNotices).toEqual([{ kind: 'allowlist-invalid', error }])
+      expect(logs.warn).toHaveLength(1)
+      expect(logs.warn[0]).toContain(error)
+      await expect(dispatch(swarm)).rejects.toThrow(`Not dispatched: ${logs.warn[0]!.replace('dsh-swarm: ', '')}`)
+      expect(startActivation).toHaveBeenCalledTimes(0)
+      expect(swarm.ledger.records.map(r => r.outcome)).toEqual(['rejected'])
+      swarm.dispose()
+    })
+  }
+
+  it('does not generate profiles from an unusable allowlist, and does not blame the generated-profile warning on it', async () => {
+    const { swarm, load } = setup({ allowed: HOST_ERROR, profiles: [], llm: fakeLlm().llm })
+    const warnings = await load()
+    expect(swarm.profiles).toEqual([])
+    expect(warnings.filter(w => w.includes('allowlist is empty'))).toEqual([])
+    swarm.dispose()
+  })
+
+  it('shows the invalid state to the settings page as the first notice, with the route list unknown', async () => {
+    const { swarm, load } = setup({ allowed: HOST_ERROR, profiles: [profile('opus', OLD)], llm: fakeLlm({}, { 'magpie-anthropic/group/opus-5.5': false }).llm })
+    await load()
+    const data = JSON.parse(JSON.stringify(settingsData(swarm))) as ProfileSettingsData
+    expect(data.routes).toBeNull()
+    expect(data.routeNotices?.map(n => n.kind)).toEqual(['allowlist-invalid', 'catalog'])
+    swarm.dispose()
+  })
+
+  it('judges against the setting as it is now: fixing it clears the notice, breaking it again brings it back', async () => {
+    const { swarm, state, load } = setup({ allowed: HOST_ERROR, profiles: [profile('opus', OLD)], llm: fakeLlm().llm })
+    await load()
+    expect(swarm.routeNotices).toHaveLength(1)
+    state.allowed = [OLD]
+    expect(swarm.routeNotices).toEqual([])
+    state.allowed = []
+    expect(swarm.routeNotices).toEqual([{ kind: 'allowlist-invalid', error: EMPTY_ERROR }])
+    swarm.dispose()
+  })
+
+  it('logs again when the error changes after having been logged', async () => {
+    const { swarm, logs, state, load } = setup({ allowed: HOST_ERROR, profiles: [profile('opus', OLD)], llm: fakeLlm().llm })
+    await load()
+    state.allowed = []
+    await load()
+    expect(logs.warn).toHaveLength(2)
+    swarm.dispose()
+  })
+
+  for (const [name, allowed] of [['off (undefined)', undefined], ['a list with the route', [OLD]]] as const) {
+    it(`counter-example, allowlist ${name}: no notice, and dispatch reaches the Host`, async () => {
+      const { swarm, load, startActivation } = setup({ allowed, profiles: [profile('opus', OLD)], llm: fakeLlm().llm })
+      await load()
+      expect(swarm.routeNotices).toEqual([])
+      await expect(dispatch(swarm)).rejects.toThrow('stop here')
+      expect(startActivation).toHaveBeenCalledTimes(1)
+      expect(swarm.ledger.records.some(r => r.outcome === 'rejected')).toBe(false)
+      swarm.dispose()
+    })
+  }
 })
 
 // ── B: the catalog cannot resolve the route for now ─────────────────────────
@@ -345,6 +427,18 @@ describe('route notices on the settings page', () => {
     expect(formatClock(at)).toBe(clock(at))
   })
 
+  it('words the invalid allowlist in Chinese and English', () => {
+    const invalid: RouteNotice = { kind: 'allowlist-invalid', error: 'allowedModels is empty' }
+    expect(routeNoticeLines(invalid, 'zh')).toEqual({
+      what: 'DSH 子代理模型白名单设置已开启但无效：allowedModels is empty。dsh-swarm 不会派发子代理，派发会直接报错。',
+      advice: '建议：在 DSH 的子代理设置里至少加一个允许的模型，或关闭模型选择；改完后插件会自动重新加载。',
+    })
+    expect(routeNoticeLines(invalid, 'en')).toEqual({
+      what: 'The DSH subagent model allowlist setting is on but invalid: allowedModels is empty. dsh-swarm will not dispatch subagents; dispatching fails right away.',
+      advice: 'Suggestion: in the DSH subagent settings, allow at least one model or turn model selection off; the plugin reloads by itself afterwards.',
+    })
+  })
+
   it('draws the warning box at the top of the profiles block with a title badge, and nothing when there are no notices', async () => {
     const h = React.createElement
     const P = {
@@ -372,6 +466,12 @@ describe('route notices on the settings page', () => {
     expect(zh.indexOf('data-route-notices')).toBeLessThan(zh.indexOf('data-profile-cards'))
     expect(zh.indexOf('data-route-notices')).toBeGreaterThan(zh.indexOf('data-swarm-section="profiles"'))
     expect(await render([gaveUp], 'en')).toContain('Still failing after 5 retries.')
+    // The invalid-allowlist notice belongs to no profile, so it draws without the profile attribute, and first.
+    const invalid = await render([{ kind: 'allowlist-invalid', error: 'E' }, allowlist], 'en')
+    expect(invalid).toContain('data-route-notice="allowlist-invalid"')
+    expect(invalid.match(/data-route-notice-profile=/g)).toHaveLength(1)
+    expect(invalid.indexOf('data-route-notice="allowlist-invalid"')).toBeLessThan(invalid.indexOf('data-route-notice="allowlist"'))
+    expect(invalid).toContain('The DSH subagent model allowlist setting is on but invalid: E.')
     const none = await render([], 'zh-CN')
     expect(none).not.toContain('data-route-notices')
     expect(none).not.toContain('路由问题')

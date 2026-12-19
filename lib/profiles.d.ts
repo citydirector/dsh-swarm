@@ -66,17 +66,33 @@ export interface CatalogFailure {
     message: string;
 }
 /**
+ * The Host subagent model allowlist as one state. `off`: the setting is off (or the Host has no such service), so
+ * any model may be named. `invalid`: the setting is on but the Host cannot produce a list (it throws, or the list is
+ * empty); the Host then rejects every dispatch that names a model.
+ */
+export type AllowlistState = {
+    kind: 'off';
+} | {
+    kind: 'routes';
+    routes: Route[];
+} | {
+    kind: 'invalid';
+    error: string;
+};
+/**
  * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds
- * on every load. Without a non-empty allowlist nothing is reported. The suggestion is an allowlist entry with
+ * on every load. Only a `routes` allowlist reports anything. The suggestion is an allowlist entry with
  * the same model under another provider.
  */
-export declare function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowed: readonly Route[] | undefined): Extract<RouteNotice, {
+export declare function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowlist: AllowlistState): Extract<RouteNotice, {
     kind: 'allowlist';
 }>[];
 /** Host-log text of an `allowlist` notice, with the fix. */
 export declare function allowlistText(n: Extract<RouteNotice, {
     kind: 'allowlist';
 }>, language?: Lang): string;
+/** What dispatch tells the caller, and the Host log, when the allowlist is `invalid`. */
+export declare function allowlistInvalidText(error: string, language?: Lang): string;
 /**
  * Fill context window and vision from the DSH model catalog. The catalog has
  * no prices (llm-pi-ai zeroes pi-ai cost metadata), so price is left to the

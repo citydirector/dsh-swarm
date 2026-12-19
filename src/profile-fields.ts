@@ -186,11 +186,14 @@ export interface LogView {
  * - `allowlist`: the route is not in the Host subagent model allowlist (a config problem; no retry). A profile
  *   generated from the allowlist is never in this state, so the profile was written in the dsh-swarm config.
  *   `suggest`: an allowlist entry with the same model under another provider.
+ * - `allowlist-invalid`: the Host allowlist setting is on but unusable (`error` is the Host's message), so no
+ *   dispatch can name a model; it stands for the whole setup, not for one profile.
  * - `catalog`: the model catalog could not resolve the route (may be transient). `attempt` retries are done of
  *   `max`; `nextAt` (ms since epoch) is the next one, absent while one is running; `gaveUp` = all `max` used.
  */
 export type RouteNotice =
   | { kind: 'allowlist'; profile: string; route: Pick<Route, 'provider' | 'model'>; suggest?: Pick<Route, 'provider' | 'model'> }
+  | { kind: 'allowlist-invalid'; error: string }
   | { kind: 'catalog'; profile: string; route: Pick<Route, 'provider' | 'model'>; error: string; attempt: number; max: number; nextAt?: number; gaveUp: boolean }
 
 export interface ProfileSettingsData {

@@ -139,6 +139,8 @@ export const PROFILE_COPY = {
       allowlist: (id: string, route: string) => `档案 ${id}（写在 dsh-swarm 配置里）的路由 ${route} 不在 DSH 子代理模型白名单里，派发时会被跳过，所有任务落到其他档案。`,
       allowlistSuggest: (to: string, provider: string) => `建议：白名单里有 ${to}，把这个档案的 provider 改成 ${provider}（在下面的卡片里改路由并保存，插件会自动重新加载）。`,
       allowlistAdd: (route: string) => `建议：把 ${route} 加进 DSH 子代理模型白名单，或在配置里删掉这个档案。`,
+      allowlistInvalid: (error: string) => `DSH 子代理模型白名单设置已开启但无效：${error}。dsh-swarm 不会派发子代理，派发会直接报错。`,
+      allowlistInvalidAdvice: '建议：在 DSH 的子代理设置里至少加一个允许的模型，或关闭模型选择；改完后插件会自动重新加载。',
       catalog: (id: string, route: string, error: string) => `档案 ${id}（${route}）在模型目录里查不到：${error}。思考强度、上下文长度暂按未知处理，派发时不传强度参数。`,
       retrying: (k: number, max: number, at: string | undefined) => `第 ${k}/${max} 次重试${at === undefined ? '进行中' : `在 ${at}`}。`,
       gaveUp: (n: number) => `已重试 ${n} 次仍失败。`,
@@ -237,6 +239,8 @@ export const PROFILE_COPY = {
       allowlist: (id: string, route: string) => `Profile ${id} (written in the dsh-swarm config) has route ${route}, which is not in the DSH subagent model allowlist. Dispatch skips it, so every task goes to other profiles.`,
       allowlistSuggest: (to: string, provider: string) => `Suggestion: the allowlist has ${to}; change this profile's provider to ${provider} (change the route in the card below and save; the plugin reloads by itself).`,
       allowlistAdd: (route: string) => `Suggestion: add ${route} to the DSH subagent model allowlist, or remove this profile in the config.`,
+      allowlistInvalid: (error: string) => `The DSH subagent model allowlist setting is on but invalid: ${error}. dsh-swarm will not dispatch subagents; dispatching fails right away.`,
+      allowlistInvalidAdvice: 'Suggestion: in the DSH subagent settings, allow at least one model or turn model selection off; the plugin reloads by itself afterwards.',
       catalog: (id: string, route: string, error: string) => `Profile ${id} (${route}) cannot be resolved in the model catalog: ${error}. Reasoning efforts and context length are treated as unknown for now, and no effort is passed when dispatching.`,
       retrying: (k: number, max: number, at: string | undefined) => `Retry ${k}/${max} ${at === undefined ? 'is running' : `at ${at}`}.`,
       gaveUp: (n: number) => `Still failing after ${n} retries.`,
@@ -287,6 +291,7 @@ export function formatClock(ms: number): string {
 /** What a route notice says and what to do about it, in the page language. */
 export function routeNoticeLines(n: RouteNotice, l: Lang): { what: string; advice: string } {
   const t = PROFILE_COPY[l].notice
+  if (n.kind === 'allowlist-invalid') return { what: t.allowlistInvalid(n.error), advice: t.allowlistInvalidAdvice }
   const route = routeText(n.route)
   if (n.kind === 'allowlist') return { what: t.allowlist(n.profile, route), advice: n.suggest ? t.allowlistSuggest(routeText(n.suggest), n.suggest.provider) : t.allowlistAdd(route) }
   const state = n.gaveUp ? t.gaveUp(n.attempt) : t.retrying(n.attempt + 1, n.max, n.nextAt === undefined ? undefined : formatClock(n.nextAt))
@@ -595,7 +600,7 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     const noticeBox = notices.length === 0 ? null : h('div', { key: 'route-notices', style: S.notice, role: 'status', 'data-route-notices': '' },
       ...notices.map((n, i) => {
         const lines = routeNoticeLines(n, l)
-        return h('div', { key: i, style: S.noticeItem, 'data-route-notice': n.kind, 'data-route-notice-profile': n.profile },
+        return h('div', { key: i, style: S.noticeItem, 'data-route-notice': n.kind, 'data-route-notice-profile': 'profile' in n ? n.profile : undefined },
           h('div', { key: 'what', style: S.noticeWhat }, lines.what),
           h('div', { key: 'advice', style: S.noticeAdvice }, lines.advice))
       }))

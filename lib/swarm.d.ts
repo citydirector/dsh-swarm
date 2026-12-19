@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SubagentRunEndInfo, SubagentRunInfo } from '@deepseek-ai/dsh-subagent';
 import type { Config } from './config.ts';
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts';
+import type { AllowlistState } from './profiles.ts';
 import type { EffortPolicy } from './effort.ts';
 import { HealthBook, Ledger, LoadTracker } from './state.ts';
 import { PluginLog } from './plugin-log.ts';
@@ -244,6 +245,12 @@ export declare class Swarm {
     status(root: string): SwarmStatus;
     /** Working directory of the tree's root agent: where a relative ledger path is resolved. */
     ledgerCwd(agent: Agent | undefined): string | undefined;
+    /**
+     * The Host allowlist as it is now. The Host service never returns an empty list: it throws when the setting is on
+     * but the list is empty or malformed, so an empty list is treated the same way.
+     */
+    allowlist(): AllowlistState;
+    /** The allowlist routes, or undefined when there is none to apply (setting off or invalid). */
     allowedRoutes(): Route[] | undefined;
     profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined;
     /**

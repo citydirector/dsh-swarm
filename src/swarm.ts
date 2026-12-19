@@ -23,8 +23,8 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
-import { allowlistNotices, allowlistText, autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
-import type { CatalogFailure, CatalogReader } from './profiles.ts'
+import { allowlistInvalidText, allowlistNotices, allowlistText, autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
+import type { AllowlistState, CatalogFailure, CatalogReader } from './profiles.ts'
 import { composeName } from './naming.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
@@ -278,13 +278,13 @@ export class Swarm {
     const warn = (text: string, needsAttention = false): void => { if (needsAttention) attention.add(text); warnings.push(text) }
     for (const w of this.routingWarnings) warn(w, true)
     const origins: Record<string, Record<string, FieldOrigin>> = {}
+    const allowlist = this.allowlist()
     let inputs = this.config.profiles
     if (inputs.length === 0) {
-      const routes = this.allowedRoutes()
-      if (routes && routes.length > 0) {
-        inputs = profilesFromRoutes(routes)
+      if (allowlist.kind === 'routes') {
+        inputs = profilesFromRoutes(allowlist.routes)
         warn(L('没有配置模型档案；已从 Host 子代理模型白名单生成中性档案。档位先按 standard，启用价格源（prices.litellm）后按价格定档；也可以在 dsh-swarm 配置里手写 tier/price/strengths。', 'No model profiles are configured; neutral profiles were generated from the Host subagent model allowlist. Tiers start at standard and follow the price once a price source (prices.litellm) is enabled; you can also write tier/price/strengths by hand in the dsh-swarm config.'))
-      } else {
+      } else if (allowlist.kind === 'off') {
         warn(L('没有配置模型档案，Host 白名单也为空；swarm_delegate 不选模型，子代理继承父级模型。', 'No model profiles are configured and the Host allowlist is empty; swarm_delegate does not pick a model and subagents inherit the parent model.'))
       }
     }
@@ -387,8 +387,9 @@ export class Swarm {
     warnings.push(...defaultTierWarnings(normalized.profiles, new Set(inputs.filter(i => i.origin === 'host-whitelist').map(i => i.id)), language))
     warnings.push(...coverageWarnings(normalized.profiles, this.config.selection, { prices: this.config.catalogAutofill, language }))
     // A route outside the allowlist is a config problem the catalog cannot fix, so it is not retried.
-    const unlisted = allowlistNotices(normalized.profiles, this.allowedRoutes())
-    const unlistedTexts = unlisted.map(n => allowlistText(n, language))
+    // An invalid allowlist is one problem for the whole setup, so profiles are not also reported one by one.
+    const unlisted = allowlistNotices(normalized.profiles, allowlist)
+    const unlistedTexts = allowlist.kind === 'invalid' ? [allowlistInvalidText(allowlist.error, language)] : unlisted.map(n => allowlistText(n, language))
     for (const text of unlistedTexts) warn(text, true)
     if (this.disposed) return warnings
     const resolvedBefore = new Set(this.unresolved.map(f => f.id))
@@ -419,8 +420,9 @@ export class Swarm {
    * allowlist as it is now, which the Host can change without a reload), then catalog failures with the retry state.
    */
   get routeNotices(): RouteNotice[] {
+    const allowlist = this.allowlist()
     return [
-      ...allowlistNotices(this.profiles, this.allowedRoutes()),
+      ...allowlist.kind === 'invalid' ? [{ kind: 'allowlist-invalid' as const, error: allowlist.error }] : allowlistNotices(this.profiles, allowlist),
       ...this.unresolved.map((f): RouteNotice => ({
         kind: 'catalog', profile: f.id, route: f.route, error: f.message, attempt: this.retriesDone, max: CATALOG_RETRY_MS.length,
         ...this.retryAt !== undefined ? { nextAt: this.retryAt } : {}, gaveUp: this.retryGaveUp,
@@ -768,10 +770,25 @@ export class Swarm {
     try { return this.cwdOf(root) } catch { return undefined }
   }
 
-  allowedRoutes(): Route[] | undefined {
+  /**
+   * The Host allowlist as it is now. The Host service never returns an empty list: it throws when the setting is on
+   * but the list is empty or malformed, so an empty list is treated the same way.
+   */
+  allowlist(): AllowlistState {
     try {
-      return (this.ctx.get('subagentModelSelection') as { allowedRoutes(): Route[] | undefined } | undefined)?.allowedRoutes()
-    } catch { return undefined }
+      const routes = (this.ctx.get('subagentModelSelection') as { allowedRoutes(): Route[] | undefined } | undefined)?.allowedRoutes()
+      if (!routes) return { kind: 'off' }
+      if (routes.length === 0) return { kind: 'invalid', error: tr(this.config.language)('白名单设置已开启但列表为空', 'the allowlist setting is on but the list is empty') }
+      return { kind: 'routes', routes }
+    } catch (error) {
+      return { kind: 'invalid', error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** The allowlist routes, or undefined when there is none to apply (setting off or invalid). */
+  allowedRoutes(): Route[] | undefined {
+    const allowlist = this.allowlist()
+    return allowlist.kind === 'routes' ? allowlist.routes : undefined
   }
 
   profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined {
@@ -979,7 +996,10 @@ export class Swarm {
     this.ensurePrices()
     // Synchronous: callers that can await fold running children first (delegate, act retry). The queue drain
     // and the settlement auto-retry run synchronously and use the windows as last folded.
-    const allowed = this.allowedRoutes()
+    const allowlist = this.allowlist()
+    // The Host rejects every dispatch that names a model while the setting is invalid; do not fall back to inheriting the parent's model, which would bypass the tiers.
+    if (allowlist.kind === 'invalid') return { kind: 'reject', notes: [allowlistInvalidText(allowlist.error, this.config.language)] }
+    const allowed = allowlist.kind === 'routes' ? allowlist.routes : undefined
     // With queuing off there is nothing to wait in, so queue-then-downgrade downgrades at once.
     const downgrade = allowDowngrade || !this.config.queue.enabled
     return select({ taskType: args.task_type, difficulty: args.difficulty ?? 'medium', reason: args.reason ?? '', ...args.profile ? { profile: args.profile } : {}, ...args.reasoning_effort ? { effort: args.reasoning_effort } : {}, ...downgrade ? { allowDowngrade: true } : {} }, {

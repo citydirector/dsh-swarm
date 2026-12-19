@@ -1470,6 +1470,8 @@ window.__ModuleLoader__.load({
             allowlist: (id, route) => `档案 ${id}（写在 dsh-swarm 配置里）的路由 ${route} 不在 DSH 子代理模型白名单里，派发时会被跳过，所有任务落到其他档案。`,
             allowlistSuggest: (to, provider) => `建议：白名单里有 ${to}，把这个档案的 provider 改成 ${provider}（在下面的卡片里改路由并保存，插件会自动重新加载）。`,
             allowlistAdd: (route) => `建议：把 ${route} 加进 DSH 子代理模型白名单，或在配置里删掉这个档案。`,
+            allowlistInvalid: (error) => `DSH 子代理模型白名单设置已开启但无效：${error}。dsh-swarm 不会派发子代理，派发会直接报错。`,
+            allowlistInvalidAdvice: "建议：在 DSH 的子代理设置里至少加一个允许的模型，或关闭模型选择；改完后插件会自动重新加载。",
             catalog: (id, route, error) => `档案 ${id}（${route}）在模型目录里查不到：${error}。思考强度、上下文长度暂按未知处理，派发时不传强度参数。`,
             retrying: (k, max, at) => `第 ${k}/${max} 次重试${at === void 0 ? "进行中" : `在 ${at}`}。`,
             gaveUp: (n) => `已重试 ${n} 次仍失败。`,
@@ -1637,6 +1639,8 @@ window.__ModuleLoader__.load({
             allowlist: (id, route) => `Profile ${id} (written in the dsh-swarm config) has route ${route}, which is not in the DSH subagent model allowlist. Dispatch skips it, so every task goes to other profiles.`,
             allowlistSuggest: (to, provider) => `Suggestion: the allowlist has ${to}; change this profile's provider to ${provider} (change the route in the card below and save; the plugin reloads by itself).`,
             allowlistAdd: (route) => `Suggestion: add ${route} to the DSH subagent model allowlist, or remove this profile in the config.`,
+            allowlistInvalid: (error) => `The DSH subagent model allowlist setting is on but invalid: ${error}. dsh-swarm will not dispatch subagents; dispatching fails right away.`,
+            allowlistInvalidAdvice: "Suggestion: in the DSH subagent settings, allow at least one model or turn model selection off; the plugin reloads by itself afterwards.",
             catalog: (id, route, error) => `Profile ${id} (${route}) cannot be resolved in the model catalog: ${error}. Reasoning efforts and context length are treated as unknown for now, and no effort is passed when dispatching.`,
             retrying: (k, max, at) => `Retry ${k}/${max} ${at === void 0 ? "is running" : `at ${at}`}.`,
             gaveUp: (n) => `Still failing after ${n} retries.`,
@@ -1679,6 +1683,7 @@ window.__ModuleLoader__.load({
       }
       function routeNoticeLines(n, l) {
         const t = PROFILE_COPY[l].notice;
+        if (n.kind === "allowlist-invalid") return { what: t.allowlistInvalid(n.error), advice: t.allowlistInvalidAdvice };
         const route = routeText(n.route);
         if (n.kind === "allowlist") return { what: t.allowlist(n.profile, route), advice: n.suggest ? t.allowlistSuggest(routeText(n.suggest), n.suggest.provider) : t.allowlistAdd(route) };
         const state = n.gaveUp ? t.gaveUp(n.attempt) : t.retrying(n.attempt + 1, n.max, n.nextAt === void 0 ? void 0 : formatClock(n.nextAt));
@@ -2023,7 +2028,7 @@ window.__ModuleLoader__.load({
               const lines = routeNoticeLines(n, l);
               return h(
                 "div",
-                { key: i, style: S2.noticeItem, "data-route-notice": n.kind, "data-route-notice-profile": n.profile },
+                { key: i, style: S2.noticeItem, "data-route-notice": n.kind, "data-route-notice-profile": "profile" in n ? n.profile : void 0 },
                 h("div", { key: "what", style: S2.noticeWhat }, lines.what),
                 h("div", { key: "advice", style: S2.noticeAdvice }, lines.advice)
               );
