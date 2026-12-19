@@ -3,7 +3,7 @@ import type { Profile, ProfileInput, ProfilePriceInput, Route } from './types.ts
 import type { HitChoice, UsageTotals } from './usage.ts';
 import type { EffortPolicy } from './effort.ts';
 import type { PriceSchedule } from './pricing.ts';
-import type { FieldOrigin, FileRow, ProfileRow, ProfileSettingsData } from './profile-fields.ts';
+import type { FieldOrigin, FileRow, ProfileRow, ProfileSettingsData, RouteNotice } from './profile-fields.ts';
 /** How long a read waits for a profile load in progress before answering with the first view. */
 export declare const SETTINGS_WAIT_MS = 3000;
 /** Upper bound on the edits of one save (a page has a few dozen controls per profile). */
@@ -17,6 +17,8 @@ export interface SettingsSource {
     readonly boardOrigins: Readonly<Record<string, Record<string, FieldOrigin>>>;
     /** Effort factors routing folds with the cache hit ratio; without it no folded view (`effective`) is computed. */
     readonly effort?: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>;
+    /** Profiles whose route cannot be used (`Swarm.routeNotices`); a source without it reports none. */
+    readonly routeNotices?: readonly RouteNotice[];
     allowedRoutes(): Route[] | undefined;
     globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice;
     ledgerCwds(): string[];

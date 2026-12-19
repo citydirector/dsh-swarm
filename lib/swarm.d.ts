@@ -16,12 +16,8 @@ import type { FetchLike } from './leaderboard/types.ts';
 import { UsageBook } from './usage.ts';
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts';
 import type { UsageStatus } from './status.ts';
-import type { FieldOrigin } from './profile-fields.ts';
+import type { FieldOrigin, RouteNotice } from './profile-fields.ts';
 import { EscalationBook } from './escalation.ts';
-/**
- * Score boards configured like `leaderboards.epoch`: the config key is the adapter id. Calibration order is
- * LEADERBOARD_ORDER, not the order here.
- */
 declare const SCORE_BOARDS: readonly [{
     readonly id: "epoch";
     readonly label: "Epoch";
@@ -137,6 +133,19 @@ export declare class Swarm {
         changes: PriceChange[];
     } | undefined;
     private disposed;
+    /** Route notice B: profiles the model catalog could not resolve at the last load or retry. */
+    private unresolved;
+    /** The allowlist-mismatch text last written to the log, so an unchanged state is not logged on every load. */
+    private unlistedLogged;
+    private retryTimer;
+    /** Retries made for the current `unresolved`; only a load started by a retry keeps it, any other load starts again at 0. */
+    private retriesDone;
+    private retryAt;
+    private retryGaveUp;
+    /** Bumped when the plan is cancelled, so a probe still running for the old plan does nothing when it ends. */
+    private retryGen;
+    /** Set by the load a retry starts, so that load keeps `retriesDone`. */
+    private retryRebuild;
     /** Measured subagent token usage: per root session (rows, rolling hit windows) and global per profile. */
     readonly usage: UsageBook;
     /** Something was folded since the last save of the global usage file. */
@@ -167,6 +176,21 @@ export declare class Swarm {
         refreshBoards?: Partial<Record<ScoreBoardId, boolean | 'if-stale'>>;
         refreshVersions?: boolean | 'if-stale';
     }): Promise<string[]>;
+    /**
+     * Profiles with an unusable route, for the settings page: allowlist mismatches first (checked against the
+     * allowlist as it is now, which the Host can change without a reload), then catalog failures with the retry state.
+     */
+    get routeNotices(): RouteNotice[];
+    /** After a load: report profiles that recovered since the last one, and plan retries for those still unresolved. */
+    private settleRetries;
+    private cancelRetry;
+    private armRetry;
+    /**
+     * One retry: probe only the profiles still unresolved. When any resolves, rebuild the profiles from the local
+     * caches so efforts, context length, vision score and effective cost come out in the normal order; waiting for
+     * all of them would leave a recovered profile without efforts while another one never resolves.
+     */
+    private retryCatalog;
     /** Replace the panel's version-watch rows. Unchanged texts keep their rows, so a reload publishes nothing new. */
     private setVersionNotices;
     /**

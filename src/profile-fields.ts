@@ -181,9 +181,23 @@ export interface LogView {
   recentWarnings: number
 }
 
+/**
+ * A profile whose route cannot be used. The page words it in its own language from these codes and parameters.
+ * - `allowlist`: the route is not in the Host subagent model allowlist (a config problem; no retry). A profile
+ *   generated from the allowlist is never in this state, so the profile was written in the dsh-swarm config.
+ *   `suggest`: an allowlist entry with the same model under another provider.
+ * - `catalog`: the model catalog could not resolve the route (may be transient). `attempt` retries are done of
+ *   `max`; `nextAt` (ms since epoch) is the next one, absent while one is running; `gaveUp` = all `max` used.
+ */
+export type RouteNotice =
+  | { kind: 'allowlist'; profile: string; route: Pick<Route, 'provider' | 'model'>; suggest?: Pick<Route, 'provider' | 'model'> }
+  | { kind: 'catalog'; profile: string; route: Pick<Route, 'provider' | 'model'>; error: string; attempt: number; max: number; nextAt?: number; gaveUp: boolean }
+
 export interface ProfileSettingsData {
   v: 1
   profiles: ProfileRow[]
+  /** Profiles with an unusable route; absent when there are none or the plugin predates it. */
+  routeNotices?: RouteNotice[]
   /** Host subagent model whitelist; null = the Host reports none (routes are then read only). */
   routes: Route[] | null
   files: FileRow[]

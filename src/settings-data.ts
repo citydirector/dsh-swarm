@@ -17,7 +17,7 @@ import { withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
 import { BOARD_SOURCES, PRICE_KEYS, ProfileOpError, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, logView } from './plugin-log.ts'
-import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from './profile-fields.ts'
+import type { EffectiveRow, FieldOrigin, FieldState, FileId, FileRow, PeriodRow, ProfileOp, ProfileRow, ProfileSettingsData, RouteNotice, SourceId } from './profile-fields.ts'
 
 /** How long a read waits for a profile load in progress before answering with the first view. */
 export const SETTINGS_WAIT_MS = 3000
@@ -33,6 +33,8 @@ export interface SettingsSource {
   readonly boardOrigins: Readonly<Record<string, Record<string, FieldOrigin>>>
   /** Effort factors routing folds with the cache hit ratio; without it no folded view (`effective`) is computed. */
   readonly effort?: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>
+  /** Profiles whose route cannot be used (`Swarm.routeNotices`); a source without it reports none. */
+  readonly routeNotices?: readonly RouteNotice[]
   allowedRoutes(): Route[] | undefined
   globalHit(profile: Pick<Profile, 'id' | 'cacheHitRatio'>): HitChoice
   ledgerCwds(): string[]
@@ -230,6 +232,7 @@ export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | '
   return {
     v: 1,
     profiles: profileRows(view),
+    ...src.routeNotices?.length ? { routeNotices: [...src.routeNotices] } : {},
     routes: routes ? routes.map(r => ({ provider: r.provider, model: r.model })) : null,
     files: fileRows(src.config, { ...env, cwds: src.ledgerCwds() }),
     log: logView(src.config.log?.file ?? DEFAULT_LOG_FILE, src.config.log?.maxBytes ?? DEFAULT_LOG_MAX_BYTES, env.now ? { now: env.now() } : {}),

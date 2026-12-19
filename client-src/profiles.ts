@@ -10,7 +10,7 @@
  */
 import { LOG_LIMIT, PRICE_KEYS, SOURCE_LABELS, fieldKind, formatPercent } from '../src/profile-fields.ts'
 import { FILE_GROUPS, FILE_NOTES, LEGEND_GROUPS, SOURCE_LEGEND } from '../src/settings-layout.ts'
-import type { FileRow, ProfileFieldKind, ProfileRow } from '../src/profile-fields.ts'
+import type { FileRow, ProfileFieldKind, ProfileRow, RouteNotice } from '../src/profile-fields.ts'
 import { TIERS } from '../src/types.ts'
 import { periodOk, windowOk } from './profile-model.ts'
 import type { Notice, ProfileFieldView, ProfileForm, RouteValue } from './profile-model.ts'
@@ -134,6 +134,17 @@ export const PROFILE_COPY = {
       info: '信息', warn: '警告',
       badge: (n: number) => `警告 ${n} 条`,
     },
+    notice: {
+      badge: (n: number) => `路由问题 ${n} 项`,
+      allowlist: (id: string, route: string) => `档案 ${id}（写在 dsh-swarm 配置里）的路由 ${route} 不在 DSH 子代理模型白名单里，派发时会被跳过，所有任务落到其他档案。`,
+      allowlistSuggest: (to: string, provider: string) => `建议：白名单里有 ${to}，把这个档案的 provider 改成 ${provider}（在下面的卡片里改路由并保存，插件会自动重新加载）。`,
+      allowlistAdd: (route: string) => `建议：把 ${route} 加进 DSH 子代理模型白名单，或在配置里删掉这个档案。`,
+      catalog: (id: string, route: string, error: string) => `档案 ${id}（${route}）在模型目录里查不到：${error}。思考强度、上下文长度暂按未知处理，派发时不传强度参数。`,
+      retrying: (k: number, max: number, at: string | undefined) => `第 ${k}/${max} 次重试${at === undefined ? '进行中' : `在 ${at}`}。`,
+      gaveUp: (n: number) => `已重试 ${n} 次仍失败。`,
+      retryAdvice: '通常是 DSH 刚启动或插件刚重新加载，供应商还没就绪，会自动恢复，不需要操作。',
+      gaveUpAdvice: '建议：① 确认对应的供应商插件已启用；② 核对 provider/model 写法与 DSH 模型设置一致；③ 处理后在会话里运行 /swarm-scores 重新加载档案，或重启 DSH。',
+    },
     files: '文件位置', filesIntro: '插件读写的文件。显示的是展开 $DSH_HOME 和 ~ 之后的真实路径。',
     fileNames: { home: 'DSH 数据目录（$DSH_HOME）', patch: '当前 profile 的配置补丁（cordis.patch.yml）', usage: '全局用量累计（usage.json）', ledger: '调度台账', log: '插件日志（plugin.log.jsonl）', litellm: 'LiteLLM 价格缓存', epoch: 'Epoch 缓存', terminalbench: 'Terminal-Bench 缓存', arcprize: 'ARC Prize 缓存', lechmazur: 'lechmazur 写作榜缓存', opencompass: 'OpenCompass 缓存', versions: '版本监测缓存' },
     otherFiles: '其他文件',
@@ -221,6 +232,17 @@ export const PROFILE_COPY = {
       info: 'Info', warn: 'Warning',
       badge: (n: number) => `${n} ${n === 1 ? 'warning' : 'warnings'}`,
     },
+    notice: {
+      badge: (n: number) => `${n} route ${n === 1 ? 'issue' : 'issues'}`,
+      allowlist: (id: string, route: string) => `Profile ${id} (written in the dsh-swarm config) has route ${route}, which is not in the DSH subagent model allowlist. Dispatch skips it, so every task goes to other profiles.`,
+      allowlistSuggest: (to: string, provider: string) => `Suggestion: the allowlist has ${to}; change this profile's provider to ${provider} (change the route in the card below and save; the plugin reloads by itself).`,
+      allowlistAdd: (route: string) => `Suggestion: add ${route} to the DSH subagent model allowlist, or remove this profile in the config.`,
+      catalog: (id: string, route: string, error: string) => `Profile ${id} (${route}) cannot be resolved in the model catalog: ${error}. Reasoning efforts and context length are treated as unknown for now, and no effort is passed when dispatching.`,
+      retrying: (k: number, max: number, at: string | undefined) => `Retry ${k}/${max} ${at === undefined ? 'is running' : `at ${at}`}.`,
+      gaveUp: (n: number) => `Still failing after ${n} retries.`,
+      retryAdvice: 'This usually means DSH has just started or the plugin has just reloaded and the provider is not ready yet. It recovers by itself; nothing to do.',
+      gaveUpAdvice: 'Suggestion: (1) check that the provider plugin is enabled; (2) check that provider/model match the DSH model settings; (3) after fixing, run /swarm-scores in a session to reload the profiles, or restart DSH.',
+    },
     files: 'File locations', filesIntro: 'Files the plugin reads and writes, as real paths with $DSH_HOME and ~ expanded.',
     fileNames: { home: 'DSH data directory ($DSH_HOME)', patch: 'Config patch of the active profile (cordis.patch.yml)', usage: 'Global usage totals (usage.json)', ledger: 'Dispatch ledger', log: 'Plugin log (plugin.log.jsonl)', litellm: 'LiteLLM price cache', epoch: 'Epoch cache', terminalbench: 'Terminal-Bench cache', arcprize: 'ARC Prize cache', lechmazur: 'lechmazur Writing cache', opencompass: 'OpenCompass cache', versions: 'Version-watch cache' },
     otherFiles: 'Other files',
@@ -255,6 +277,22 @@ export function formatBytes(n: number): string {
   return `${n} B`
 }
 
+/** Local time of day to the second, `23:33:08`. */
+export function formatClock(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
+}
+
+/** What a route notice says and what to do about it, in the page language. */
+export function routeNoticeLines(n: RouteNotice, l: Lang): { what: string; advice: string } {
+  const t = PROFILE_COPY[l].notice
+  const route = routeText(n.route)
+  if (n.kind === 'allowlist') return { what: t.allowlist(n.profile, route), advice: n.suggest ? t.allowlistSuggest(routeText(n.suggest), n.suggest.provider) : t.allowlistAdd(route) }
+  const state = n.gaveUp ? t.gaveUp(n.attempt) : t.retrying(n.attempt + 1, n.max, n.nextAt === undefined ? undefined : formatClock(n.nextAt))
+  return { what: `${t.catalog(n.profile, route, n.error)}${l === 'zh' ? '' : ' '}${state}`, advice: n.gaveUp ? t.gaveUpAdvice : t.retryAdvice }
+}
+
 export function createProfileSections(h: H, tokens: SectionTokens) {
   const { C, F, kit } = tokens
   const field = { fontSize: F.body, padding: '2px 6px', borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box' }
@@ -277,6 +315,10 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
     option: { background: C.field, color: C.fieldText },
     hint: { fontSize: F.small, color: C.tertiary, lineHeight: 1.5, flexBasis: '100%' },
     warn: { fontSize: F.small, color: C.warn },
+    notice: { border: `1px solid ${C.warn}`, borderRadius: 8, padding: '8px 12px', margin: '0 0 8px' },
+    noticeItem: { padding: '2px 0' },
+    noticeWhat: { fontSize: F.small, color: C.warn, lineHeight: 1.5 },
+    noticeAdvice: { fontSize: F.small, color: C.secondary, lineHeight: 1.5 },
     path: { fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, wordBreak: 'break-all' },
     actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '16px 0 8px' },
     tabOn: { fontSize: F.small, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.fieldText, fontWeight: 600, textDecoration: 'underline' },
@@ -548,14 +590,24 @@ export function createProfileSections(h: H, tokens: SectionTokens) {
         h('p', { key: 'state', style: S.intro, 'data-profile-state': shell.status }, shell.status === 'loading' ? t.loading : t.unavailable), note] })
     }
     const disabled = shell.saving
+    const notices = data.routeNotices ?? []
+    // At the top of the section: a profile whose route cannot be used changes every dispatch, so it comes before the cards.
+    const noticeBox = notices.length === 0 ? null : h('div', { key: 'route-notices', style: S.notice, role: 'status', 'data-route-notices': '' },
+      ...notices.map((n, i) => {
+        const lines = routeNoticeLines(n, l)
+        return h('div', { key: i, style: S.noticeItem, 'data-route-notice': n.kind, 'data-route-notice-profile': n.profile },
+          h('div', { key: 'what', style: S.noticeWhat }, lines.what),
+          h('div', { key: 'advice', style: S.noticeAdvice }, lines.advice))
+      }))
     const written = data.profiles.reduce((n, row) => n + Object.values(row.fields).filter(x => x.written).length, 0)
     const configured = data.profiles.filter(r => r.configured)
     const generated = data.profiles.filter(r => !r.configured)
     const listing = (key: string, title: string, rows: ProfileRow[], extra?: unknown): unknown => h('div', { key, style: kit.styles.block3, 'data-profile-group': key },
       kit.heading(3, title), extra ?? null, ...rows.map(row => card(form, row, data.routes, data.strengthKeys, disabled, l, t)))
     return kit.fold({
-      key: 'profiles', level: 1, title: t.title, count: written > 0 ? t.changed(written) : undefined, pending: shell.dirty ? t.unsaved : undefined, attrs,
+      key: 'profiles', level: 1, title: t.title, count: written > 0 ? t.changed(written) : undefined, pending: [shell.dirty ? t.unsaved : '', notices.length > 0 ? t.notice.badge(notices.length) : ''].filter(Boolean).join(' · ') || undefined, attrs,
       children: [
+        noticeBox,
         h('p', { key: 'intro', style: S.intro }, t.intro),
         legend(l, t),
         kit.fold({ key: 'cards', level: 2, title: t.cards, attrs: { 'data-profile-cards': '' }, children: [

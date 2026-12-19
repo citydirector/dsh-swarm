@@ -10,6 +10,7 @@ import type { PriceSchedule } from './pricing.ts'
 import { priceOf, scheduleFromInput } from './pricing.ts'
 import type { Lang } from './i18n.ts'
 import { tr } from './i18n.ts'
+import type { RouteNotice } from './profile-fields.ts'
 
 const DEFAULT_COST: Record<Tier, number> = { cheap: 1, standard: 3, strong: 10 }
 
@@ -153,13 +154,46 @@ export interface CatalogReader {
   }>
 }
 
+/** A profile the model catalog could not resolve; collected through `autofillFromCatalog`'s `failures` option. */
+export interface CatalogFailure {
+  id: string
+  route: Pick<Route, 'provider' | 'model'>
+  message: string
+}
+
+/**
+ * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds
+ * on every load. Without a non-empty allowlist nothing is reported. The suggestion is an allowlist entry with
+ * the same model under another provider.
+ */
+export function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowed: readonly Route[] | undefined): Extract<RouteNotice, { kind: 'allowlist' }>[] {
+  if (!allowed || allowed.length === 0) return []
+  return profiles.filter(p => !allowed.some(a => a.provider === p.route.provider && a.model === p.route.model)).map((p) => {
+    const same = allowed.find(a => a.model === p.route.model)
+    return { kind: 'allowlist' as const, profile: p.id, route: { provider: p.route.provider, model: p.route.model }, ...same ? { suggest: { provider: same.provider, model: same.model } } : {} }
+  })
+}
+
+/** Host-log text of an `allowlist` notice, with the fix. */
+export function allowlistText(n: Extract<RouteNotice, { kind: 'allowlist' }>, language: Lang = 'zh'): string {
+  const L = tr(language)
+  const route = routeKey(n.route)
+  const fix = n.suggest
+    ? L(`白名单里有 ${routeKey(n.suggest)}，把这个档案的 provider 改成 ${n.suggest.provider}。`, `The allowlist has ${routeKey(n.suggest)}; change this profile's provider to ${n.suggest.provider}.`)
+    : L(`把 ${route} 加进 DSH 子代理模型白名单，或删掉这个档案。`, `Add ${route} to the DSH subagent model allowlist, or remove this profile.`)
+  return L(`档案 ${n.profile} 的路由 ${route} 不在 DSH 子代理模型白名单里，派发时会被跳过，任务会落到其他档案。${fix}`, `Profile ${n.profile}: route ${route} is not in the DSH subagent model allowlist, so dispatch skips it and tasks go to other profiles. ${fix}`)
+}
+
 /**
  * Fill context window and vision from the DSH model catalog. The catalog has
  * no prices (llm-pi-ai zeroes pi-ai cost metadata), so price is left to the
  * user or to a leaderboard adapter. User values are never overwritten.
  */
-/** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
-export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts: { priceWarning?: boolean; language?: Lang; attention?: Set<string> } = {}): Promise<string[]> {
+/**
+ * `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards).
+ * `failures` collects the profiles that could not be resolved, for callers that retry them.
+ */
+export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts: { priceWarning?: boolean; language?: Lang; attention?: Set<string>; failures?: CatalogFailure[] } = {}): Promise<string[]> {
   const L = tr(opts.language ?? 'zh')
   const warnings: string[] = []
   if (!llm) return [L('没有 llm 服务，跳过模型目录补全。', 'No llm service; skipping model catalog autofill.')]
@@ -199,6 +233,7 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
     } catch (error) {
       const failed = L(`档案 ${profile.id}（${routeKey(profile.route)}）在模型目录里解析失败：${(error as Error).message}`, `Profile ${profile.id} (${routeKey(profile.route)}) could not be resolved in the model catalog: ${(error as Error).message}`)
       opts.attention?.add(failed)
+      opts.failures?.push({ id: profile.id, route: { provider: profile.route.provider, model: profile.route.model }, message: (error as Error).message })
       warnings.push(failed)
     }
   }))

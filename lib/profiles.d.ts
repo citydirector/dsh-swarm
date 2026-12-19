@@ -6,6 +6,7 @@
 import type { Profile, ProfileInput, Route, SelectionPolicy } from './types.ts';
 import type { EffortPolicy } from './effort.ts';
 import type { Lang } from './i18n.ts';
+import type { RouteNotice } from './profile-fields.ts';
 export declare const routeKey: (route: Pick<Route, "provider" | "model">) => string;
 export { blendedPrice, clampHit, costFromPrice, effectiveInput, tierFromCost, tierFromPrice } from './price-tier.ts';
 export interface NormalizeResult {
@@ -58,16 +59,38 @@ export interface CatalogReader {
         };
     }>;
 }
+/** A profile the model catalog could not resolve; collected through `autofillFromCatalog`'s `failures` option. */
+export interface CatalogFailure {
+    id: string;
+    route: Pick<Route, 'provider' | 'model'>;
+    message: string;
+}
+/**
+ * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds
+ * on every load. Without a non-empty allowlist nothing is reported. The suggestion is an allowlist entry with
+ * the same model under another provider.
+ */
+export declare function allowlistNotices(profiles: readonly Pick<Profile, 'id' | 'route'>[], allowed: readonly Route[] | undefined): Extract<RouteNotice, {
+    kind: 'allowlist';
+}>[];
+/** Host-log text of an `allowlist` notice, with the fix. */
+export declare function allowlistText(n: Extract<RouteNotice, {
+    kind: 'allowlist';
+}>, language?: Lang): string;
 /**
  * Fill context window and vision from the DSH model catalog. The catalog has
  * no prices (llm-pi-ai zeroes pi-ai cost metadata), so price is left to the
  * user or to a leaderboard adapter. User values are never overwritten.
  */
-/** `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards). */
+/**
+ * `priceWarning: false` leaves the "no price" warning to `coverageWarnings` (callers that price profiles afterwards).
+ * `failures` collects the profiles that could not be resolved, for callers that retry them.
+ */
 export declare function autofillFromCatalog(profiles: Profile[], llm: CatalogReader | undefined, signal?: AbortSignal, opts?: {
     priceWarning?: boolean;
     language?: Lang;
     attention?: Set<string>;
+    failures?: CatalogFailure[];
 }): Promise<string[]>;
 /**
  * Per-profile effort cost factors. User `effortCost` keys win; with a price and
