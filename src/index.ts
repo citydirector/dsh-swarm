@@ -2,9 +2,9 @@
  * dsh-swarm — Host-level plugin.
  *
  * Install with `dsh plugin --profile <p> add <path>`; the bundle patch inserts
- * one Host row (`dsh-swarm`) and two optional presets. Because every piece is
- * registered at Host level, it works with any preset, Skadi included, without
- * editing that preset.
+ * one Host row (`dsh-swarm`). Because every piece is registered at Host level,
+ * it works with any preset, Skadi included, without editing that preset, so
+ * the plugin ships no presets of its own.
  * @module dsh-swarm
  */
 import { randomUUID } from 'node:crypto'

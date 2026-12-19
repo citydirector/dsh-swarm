@@ -32,7 +32,7 @@ In DSH, open **Plugins → Add plugin**, enter the repository and enable the row
 git+https://github.com/citydirector/dsh-swarm.git
 ```
 
-Append `#<commit>` to pin a version. With the CLI, pass the same target to `dsh plugin --profile <profile> add`. The bundle inserts one Host-level row, `dsh-swarm`, plus two optional presets: **Swarm · Lead** (`swarm-orchestrator`) and **Swarm · Worker** (`swarm-worker`). The plugin works without them.
+Append `#<commit>` to pin a version. With the CLI, pass the same target to `dsh plugin --profile <profile> add`. The bundle inserts one Host-level row, `dsh-swarm`, and no presets: keep using the preset you already have.
 
 Start a new session after installing; the root agent's tool list should include `swarm_delegate`.
 

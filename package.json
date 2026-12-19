@@ -10,14 +10,12 @@
     "./client": "./client/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
-    "./package.json": "./package.json",
-    "./presets/swarm.patch.yml": "./presets/swarm.patch.yml"
+    "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "client",
     "cordis.patch.yml",
-    "presets",
     "locale",
     "examples",
     "docs",
@@ -29,8 +27,7 @@
   "dsh": {
     "bundle": {
       "patch": [
-        "./cordis.patch.yml",
-        "./presets/swarm.patch.yml"
+        "./cordis.patch.yml"
       ]
     },
     "client": {

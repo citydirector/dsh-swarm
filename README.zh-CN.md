@@ -32,7 +32,7 @@ dsh-swarm 注册在 Host 层，对所有预设的代理都生效（官方预设�
 git+https://github.com/citydirector/dsh-swarm.git
 ```
 
-末尾加 `#<commit>` 可以固定版本。用 CLI 时，把同样的地址传给 `dsh plugin --profile <profile> add`。bundle 会插入一个 Host 级的 `dsh-swarm` 行，另带两个可选预设：**蜂群 · 主代理**（`swarm-orchestrator`）和**蜂群 · 执行者**（`swarm-worker`）。不用这两个预设，插件也能正常工作。
+末尾加 `#<commit>` 可以固定版本。用 CLI 时，把同样的地址传给 `dsh plugin --profile <profile> add`。bundle 只插入一个 Host 级的 `dsh-swarm` 行，不带预设，继续用你原来的预设就行。
 
 装好后新建会话，根代理的工具列表里应该有 `swarm_delegate`。
 

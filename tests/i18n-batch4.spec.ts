@@ -1,6 +1,6 @@
 /**
- * Batch 4 of the zh/en work: plugin title and description per language, bilingual preset names, and the
- * log lines that used to be written in one language only.
+ * Batch 4 of the zh/en work: plugin title and description per language, and the log lines that used
+ * to be written in one language only. Also checks that the bundle ships no presets.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -38,18 +38,13 @@ describe('plugin metadata', () => {
   })
 })
 
-describe('presets', () => {
-  it('names and describes both presets in Chinese and English', () => {
-    const text = readFileSync(join(root, 'presets/swarm.patch.yml'), 'utf8')
-    const names = [...text.matchAll(/^ {8}name: '(.*)'$/gm)].map(m => m[1]!)
-    expect(names).toEqual(['蜂群 · 主代理 / Swarm · Lead', '蜂群 · 执行者 / Swarm · Worker'])
-    const descriptions = [...text.matchAll(/^ {8}description: '(.*)'$/gm)].map(m => m[1]!)
-    expect(descriptions).toHaveLength(2)
-    for (const d of descriptions) {
-      const [zh, en] = d.split(' / ')
-      expect(CJK.test(zh!)).toBe(true)
-      expect(en && !CJK.test(en)).toBe(true)
-    }
+describe('bundle', () => {
+  it('patches only the Host row and ships no presets', () => {
+    const pkg = readJson('package.json')
+    expect(pkg.dsh.bundle.patch).toEqual(['./cordis.patch.yml'])
+    expect(Object.keys(pkg.exports).some((k: string) => k.startsWith('./presets'))).toBe(false)
+    expect(pkg.files).not.toContain('presets')
+    expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).not.toMatch(/dsh-agent-preset/)
   })
 })
 
