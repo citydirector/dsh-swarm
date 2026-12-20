@@ -101,7 +101,7 @@ git+https://github.com/citydirector/dsh-swarm.git
 
 完整的配置结构和说明见 [`src/config.ts`](src/config.ts)。
 
-**报告文件。** 开启 `result.reportFile` 后，每个子代理的 prompt 末尾带一个 `<它的工作目录>/.dsh-swarm/reports/` 下的路径（`isolation=worktree` 的子代理在 worktree 里）。派发时只建目录；内容多时由子代理自己写文件，最终回答末尾附分段索引（行号范围、主题、一句摘要）。子代理结算时，主代理另收到一条通知，写明路径和实际行数，按需读相关行即可。worktree 里的报告会被 `swarm_merge` 清理 worktree 时一起删掉。关掉开关就不给路径。结构化回报可用可选的 `report` 字段带同样的路径和索引。
+**报告文件。** 开启 `result.reportFile` 后，每个子代理的 prompt 末尾带一个 `<它的工作目录>/.dsh-swarm/reports/` 下的路径（`isolation=worktree` 的子代理在 worktree 里）。派发时只建目录；内容多时由子代理自己写文件，最终回答末尾附分段索引（行号范围、主题、一句摘要）。子代理结算时，主代理另收到一条通知，写明路径、实际行数和文件里 Markdown 标题所在的行号（行号由插件从文件读出，子代理的索引漏写行号时也有），按需读相关行即可。worktree 里的报告会被 `swarm_merge` 清理 worktree 时一起删掉。关掉开关就不给路径。结构化回报可用可选的 `report` 字段带同样的路径和索引。
 
 **运行时上下文。** 除深度和占用外，还能往下派的代理会多看到一行「你自己」：自己的档案，以及按自己强度算的有效成本（强度未知时写相对成本）。算法和派发结果里的 `effective_cost` 一致，可以直接比较。
 

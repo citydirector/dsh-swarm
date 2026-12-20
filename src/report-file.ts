@@ -20,20 +20,44 @@ export function reportPromptSuffix(language: 'zh' | 'en', path: string): string 
     : `\n\n[dsh-swarm] 报告文件（内容多时才写，不需要就别建）：${path}`
 }
 
-/** Line count of a non-empty file (newlines, plus one for an unterminated last line); undefined when it is missing, empty or unreadable. */
-export async function countLines(path: string): Promise<number | undefined> {
+export interface Heading { line: number; title: string }
+
+/** Most headings listed in a notice; the rest are only counted. */
+export const OUTLINE_MAX = 12
+
+/**
+ * Markdown ATX headings with their 1-based line numbers, skipping fenced code. The line numbers come from the
+ * file itself, so the parent can jump to a section even when the child's own index has none.
+ */
+export function outlineOf(text: string): Heading[] {
+  const out: Heading[] = []
+  let fenced = false
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; return }
+    const m = fenced ? null : /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw)
+    if (m) out.push({ line: i + 1, title: m[1]!.length > 40 ? `${m[1]!.slice(0, 40)}…` : m[1]! })
+  })
+  return out
+}
+
+/** Line count (newlines, plus one for an unterminated last line) and headings; undefined when the file is missing, empty or unreadable. */
+export async function readReport(path: string): Promise<{ lines: number; outline: Heading[] } | undefined> {
   try {
     const bytes = await readFile(path)
     if (bytes.length === 0) return undefined
     const newlines = bytes.reduce((n, b) => n + (b === 10 ? 1 : 0), 0)
-    return bytes[bytes.length - 1] === 10 ? newlines : newlines + 1
+    return { lines: bytes[bytes.length - 1] === 10 ? newlines : newlines + 1, outline: outlineOf(bytes.toString('utf8')) }
   } catch { return undefined }
 }
 
 /** Settlement notice to the parent. `inWorktree`: the file dies with the worktree on `swarm_merge` cleanup. */
-export function reportNotice(language: 'zh' | 'en', name: string, path: string, lines: number, inWorktree: boolean): string {
+export function reportNotice(language: 'zh' | 'en', name: string, path: string, lines: number, inWorktree: boolean, outline: readonly Heading[] = []): string {
+  const shown = outline.slice(0, OUTLINE_MAX).map(h => `L${h.line} ${h.title}`)
+  const more = outline.length - shown.length
   if (language === 'en') {
-    return `[dsh-swarm] Subagent ${name} wrote a report file: ${path} (${lines} lines). Read the lines you need using the section index in its final answer.${inWorktree ? ' It is inside the worktree, which swarm_merge cleanup deletes; read it before merging.' : ''}`
+    const heads = shown.length ? ` Headings: ${shown.join('; ')}${more > 0 ? ` (+${more} more)` : ''}.` : ''
+    return `[dsh-swarm] Subagent ${name} wrote a report file: ${path} (${lines} lines).${heads} Read the lines you need using these line numbers and the section index in its final answer.${inWorktree ? ' It is inside the worktree, which swarm_merge cleanup deletes; read it before merging.' : ''}`
   }
-  return `[dsh-swarm] 子代理 ${name} 写了报告文件：${path}（${lines} 行）。按它最终回答里的分段索引读需要的行。${inWorktree ? '它在 worktree 里，swarm_merge 清理 worktree 时会一起删掉，合并前先读。' : ''}`
+  const heads = shown.length ? `标题位置：${shown.join('；')}${more > 0 ? `（另有 ${more} 个）` : ''}。` : ''
+  return `[dsh-swarm] 子代理 ${name} 写了报告文件：${path}（${lines} 行）。${heads}按这些行号和它最终回答里的分段索引读需要的部分。${inWorktree ? '它在 worktree 里，swarm_merge 清理 worktree 时会一起删掉，合并前先读。' : ''}`
 }

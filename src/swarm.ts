@@ -32,7 +32,7 @@ import type { Decision, EffortChoice, EffortContext } from './select.ts'
 import type { EffortPolicy } from './effort.ts'
 import { canonicalRank, depthCeiling, factorFor, offeredEfforts, rankOf } from './effort.ts'
 import { ensureRunDir, HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
-import { countLines, reportFileName, reportNotice, reportPromptSuffix } from './report-file.ts'
+import { readReport, reportFileName, reportNotice, reportPromptSuffix } from './report-file.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
 import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
@@ -1267,8 +1267,8 @@ export class Swarm {
 
   /** Tell the parent about the report file when the child wrote one; a missing or empty file says nothing. */
   private async announceReport(started: Started, path: string): Promise<void> {
-    const lines = await countLines(path)
-    if (lines !== undefined) this.notify(started.parent, reportNotice(this.config.language, started.name, path, lines, started.worktree !== undefined), false)
+    const report = await readReport(path)
+    if (report !== undefined) this.notify(started.parent, reportNotice(this.config.language, started.name, path, report.lines, started.worktree !== undefined, report.outline), false)
   }
 
   /**

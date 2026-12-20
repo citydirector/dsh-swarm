@@ -2,7 +2,21 @@
 export declare function reportFileName(childName: string | undefined, taskType: string, now?: Date): string;
 /** Appended to the child's prompt. */
 export declare function reportPromptSuffix(language: 'zh' | 'en', path: string): string;
-/** Line count of a non-empty file (newlines, plus one for an unterminated last line); undefined when it is missing, empty or unreadable. */
-export declare function countLines(path: string): Promise<number | undefined>;
+export interface Heading {
+    line: number;
+    title: string;
+}
+/** Most headings listed in a notice; the rest are only counted. */
+export declare const OUTLINE_MAX = 12;
+/**
+ * Markdown ATX headings with their 1-based line numbers, skipping fenced code. The line numbers come from the
+ * file itself, so the parent can jump to a section even when the child's own index has none.
+ */
+export declare function outlineOf(text: string): Heading[];
+/** Line count (newlines, plus one for an unterminated last line) and headings; undefined when the file is missing, empty or unreadable. */
+export declare function readReport(path: string): Promise<{
+    lines: number;
+    outline: Heading[];
+} | undefined>;
 /** Settlement notice to the parent. `inWorktree`: the file dies with the worktree on `swarm_merge` cleanup. */
-export declare function reportNotice(language: 'zh' | 'en', name: string, path: string, lines: number, inWorktree: boolean): string;
+export declare function reportNotice(language: 'zh' | 'en', name: string, path: string, lines: number, inWorktree: boolean, outline?: readonly Heading[]): string;

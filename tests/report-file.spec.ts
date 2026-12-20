@@ -154,6 +154,7 @@ describe('report file at dispatch and settlement', () => {
     await until(() => e.notices.some(n => n.includes(path)))
     const notice = e.notices.find(n => n.includes(path))!
     expect(notice).toMatch(/3 行|3 lines/)
+    expect(notice).not.toMatch(/标题位置|Headings:/)
 
     const none = await setup()
     await delegate(none)
@@ -161,6 +162,31 @@ describe('report file at dispatch and settlement', () => {
     none.release()
     await new Promise(r => setTimeout(r, 100))
     expect(none.notices.some(n => n.includes(missing))).toBe(false)
+  })
+})
+
+describe('report outline', () => {
+  it('headings carry their line numbers; fenced code and long titles are handled', async () => {
+    const { outlineOf, reportNotice, OUTLINE_MAX } = await import('../src/report-file.ts')
+    const o = outlineOf('# Summary\ntext\n```\n# not a heading\n```\n## Findings ##\n#nospace\n### ' + 'x'.repeat(50))
+    expect(o.map(h => [h.line, h.title.slice(0, 8)])).toEqual([[1, 'Summary'], [6, 'Findings'], [8, 'xxxxxxxx']])
+    expect(o[2]!.title.length).toBeLessThan(50)
+    const many = Array.from({ length: OUTLINE_MAX + 3 }, (_, i) => ({ line: i + 1, title: `s${i}` }))
+    expect(reportNotice('zh', 'c', 'p.md', 20, false, many)).toContain('另有 3 个')
+    const en = reportNotice('en', 'c', 'p.md', 20, false, many)
+    expect(en).toContain('+3 more'); expect(en).toContain('L1 s0'); expect(en).not.toMatch(CJK)
+  })
+
+  it('a written file with headings: the settlement notice lists them with their line numbers', async () => {
+    const e = await setup()
+    await delegate(e)
+    const path = pathIn(promptOf(e.starts[0]!))!
+    writeFileSync(path, '# Summary\ntext\n## Findings\n- a\n', 'utf8')
+    e.release()
+    await until(() => e.notices.some(n => n.includes(path)))
+    const notice = e.notices.find(n => n.includes(path))!
+    expect(notice).toContain('L1 Summary')
+    expect(notice).toContain('L3 Findings')
   })
 })
 
