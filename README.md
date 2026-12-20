@@ -91,6 +91,7 @@ Most fields are also on the settings page. Defaults:
 | `panel.enabled` | `true` | The `swarm` conversation tab. |
 | `naming.suffix` | `true` | Child names like `search-sonnet-55-med` (work name, model, effort). |
 | `result.structured` | `false` | Ask children for a structured report when the provider supports `outputSchema`. |
+| `result.reportFile` | `true` | Give each child a report file path under `.dsh-swarm/reports/` (see below). |
 | `escalation.relay` | `true` | Register `swarm_escalate` and relay requests upward. |
 | `usage.cacheHitRatio` | unset | Global cache hit ratio. Unset means measured (`usage.minCalls` 20, `usage.windowCalls` 50). |
 | `prices.litellm.enabled` | `false` | Fill missing prices, including off-peak windows, from the LiteLLM price table. |
@@ -99,6 +100,10 @@ Most fields are also on the settings page. Defaults:
 | `language` | `zh` | Language of prompt text and log messages: `zh` or `en`. |
 
 The full schema with descriptions is in [`src/config.ts`](src/config.ts).
+
+**Report files.** With `result.reportFile` on, each child's prompt ends with a path under `<its working directory>/.dsh-swarm/reports/` (inside the worktree for `isolation=worktree` children). Only the directory is created; the child writes the file when it has a lot to report and ends its final answer with a section index (line range, topic, one-line summary). When the child settles, the lead gets a separate notice with the path and the actual line count, so it reads only the lines it needs. A report inside a worktree is deleted with the worktree by `swarm_merge` cleanup. With the switch off, no path is given. A structured report may carry the same path and index in an optional `report` field.
+
+**Runtime context.** Besides depth and occupancy, an agent that can still delegate sees one line about itself: its profile, and its effective cost at its own effort (relative cost when the effort is unknown). It is computed like the `effective_cost` in a dispatch result, so the two are comparable.
 
 ## Online data sources
 

@@ -185,6 +185,7 @@ export interface Config {
     /** Structured child reports through the subagent `outputSchema` (providers that support it). */
     result: {
         structured: boolean;
+        reportFile: boolean;
     };
     escalation: {
         relay: boolean;

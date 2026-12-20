@@ -168,7 +168,7 @@ export interface Config {
   /** The plugin's own log file, shown on the settings page. */
   log: LogConfig
   /** Structured child reports through the subagent `outputSchema` (providers that support it). */
-  result: { structured: boolean }
+  result: { structured: boolean; reportFile: boolean }
   escalation: { relay: boolean }
   /** Reply language of injected prompt text. */
   language: 'zh' | 'en'
@@ -445,6 +445,7 @@ export const Config: z<Config> = z.object({
   }).default({} as never),
   result: z.object({
     structured: z.boolean().default(false).description('子代理用 structured_output 交结构化结果（status/summary/changes/evidence/unverified/next）。只在子代理提供方支持 outputSchema 时生效，不支持时照常文本回报并在委派结果里注明。'),
+    reportFile: z.boolean().default(true).description('子代理内容多时把完整报告写进 .dsh-swarm/reports/ 下的文件，最终回答只附分段索引；结算时通知上级文件路径和实际行数。关掉后不给文件路径，子代理照常全写在最终回答里。'),
   }).default({} as never),
   escalation: z.object({
     relay: z.boolean().default(true).description('子代理用 swarm_escalate 工具一次登记被拒绝的提权需求；子代理结束时 swarm 把清单逐层并给上级，到主代理发一条带完整清单的提醒。不放宽任何权限，与所用审批插件无关。'),

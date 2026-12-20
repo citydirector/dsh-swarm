@@ -167,6 +167,16 @@ export const MUTANTS = [
   { id: 'stale-empty-board', file: 'src/leaderboard/calibrate.ts', find: "if (snapshot.rows.length === 0) throw new Error('榜单为空')", replace: '', spec: 'tests/stale-cache.spec.ts', rule: 'an empty board does not replace the cache' },
   { id: 'stale-warn-board', file: 'src/swarm.ts', find: "if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? `${board.label}", replace: "if (false) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? `${board.label}", spec: 'tests/stale-cache.spec.ts', rule: 'a failed refetch of a stale board warns in the Host log' },
   { id: 'stale-warn-price', file: 'src/swarm.ts', find: "if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM", replace: "if (false) this.log.warn(`dsh-swarm: ${res.warnings.find(w => w.includes('自动重新拉取失败')) ?? 'LiteLLM", spec: 'tests/stale-cache.spec.ts', rule: 'a failed refetch of a stale price table warns in the Host log' },
+  // Report files: path at dispatch, notice at settlement, prompt text, the runtime-context self line.
+  { id: 'report-switch', file: 'src/swarm.ts', find: 'if (this.config.result?.reportFile !== false) {', replace: 'if (true) {', spec: 'tests/report-file.spec.ts', rule: 'result.reportFile=false gives children no report path' },
+  { id: 'report-suffix', file: 'src/swarm.ts', find: 'prompt += reportPromptSuffix(this.config.language, reportFile)', replace: '', spec: 'tests/report-file.spec.ts', rule: 'the child prompt ends with its report file path' },
+  { id: 'report-gitignore', file: 'src/state.ts', find: 'if (!existsSync(ignore)) writeFileSync(ignore,', replace: 'if (false) writeFileSync(ignore,', spec: 'tests/report-file.spec.ts', rule: 'a .dsh-swarm directory ignores itself' },
+  { id: 'report-notice', file: 'src/swarm.ts', find: 'if (lines !== undefined) this.notify(', replace: 'if (false) this.notify(', spec: 'tests/report-file.spec.ts', rule: 'a written report file is announced to the parent' },
+  { id: 'report-missing-silent', file: 'src/swarm.ts', find: 'if (lines !== undefined) this.notify(', replace: 'if (true) this.notify(', spec: 'tests/report-file.spec.ts', rule: 'a report file the child never wrote is not announced' },
+  { id: 'report-line-count', file: 'src/report-file.ts', find: 'return bytes[bytes.length - 1] === 10 ? newlines : newlines + 1', replace: 'return newlines + 1', spec: 'tests/report-file.spec.ts', rule: 'the announced line count is the real one' },
+  { id: 'report-root-text', file: 'src/prompt.ts', find: "...input.reportFile ? ['子代理要交代的内容多时", replace: "...true ? ['子代理要交代的内容多时", spec: 'tests/report-file.spec.ts', rule: 'the lead hears about report files only when they are on' },
+  { id: 'report-child-text', file: 'src/prompt.ts', find: 'and end with only the conclusion and a section index', replace: 'and end with only the conclusion', spec: 'tests/report-file.spec.ts', rule: 'children are told to end with a section index' },
+  { id: 'self-line', file: 'src/swarm.ts', find: '...profile ? { self:', replace: '...false ? { self:', spec: 'tests/report-file.spec.ts', rule: 'an agent that can delegate sees its own profile and effective cost' },
 ]
 
 function runSpec(spec) {

@@ -116,6 +116,19 @@ export interface LedgerRecord {
   notes: string[]
 }
 
+/**
+ * Create `dir` (with parents). Run data out of the user's repository: a `.dsh-swarm` directory on the path
+ * ignores itself through a `.gitignore` written at its top.
+ */
+export async function ensureRunDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  if (dir.split(/[\\/]/).includes('.dsh-swarm')) {
+    const top = dir.slice(0, dir.lastIndexOf('.dsh-swarm') + '.dsh-swarm'.length)
+    const ignore = join(top, '.gitignore')
+    if (!existsSync(ignore)) writeFileSync(ignore, '# dsh-swarm run data (ledger, worktrees, reports); not for version control\n*\n', 'utf8')
+  }
+}
+
 export class Ledger {
   readonly records: LedgerRecord[] = []
   private writing: Promise<void> = Promise.resolve()
@@ -144,14 +157,7 @@ export class Ledger {
     if (!this.file) return
     const file = Ledger.resolvePath(this.file, cwd)
     this.writing = this.writing.then(async () => {
-      const dir = dirname(file)
-      await mkdir(dir, { recursive: true })
-      // Keep run data out of the user's repository: a `.dsh-swarm` directory ignores itself.
-      if (dir.split(/[\\/]/).includes('.dsh-swarm')) {
-        const top = dir.slice(0, dir.lastIndexOf('.dsh-swarm') + '.dsh-swarm'.length)
-        const ignore = join(top, '.gitignore')
-        if (!existsSync(ignore)) writeFileSync(ignore, '# dsh-swarm run data (ledger, worktrees); not for version control\n*\n', 'utf8')
-      }
+      await ensureRunDir(dirname(file))
       await appendFile(file, `${JSON.stringify(record)}\n`, 'utf8')
     }).catch((error: unknown) => this.warn(tr(this.language)(`dsh-swarm: 台账写入失败：${String(error)}`, `dsh-swarm ledger write failed: ${String(error)}`)))
   }

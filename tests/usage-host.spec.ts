@@ -225,7 +225,7 @@ describe('structured reports (result.structured)', () => {
     const schema = s.starts[0]!.outputSchema as unknown as typeof RESULT_SCHEMA
     expect(schema.required).toEqual(['status', 'summary'])
     expect(schema.properties.status.enum).toEqual(['done', 'partial', 'blocked', 'failed'])
-    expect(Object.keys(schema.properties).sort()).toEqual(['changes', 'escalations', 'evidence', 'next', 'status', 'summary', 'unverified'])
+    expect(Object.keys(schema.properties).sort()).toEqual(['changes', 'escalations', 'evidence', 'next', 'report', 'status', 'summary', 'unverified'])
     expect(text(s.starts[0]!)).toMatch(/find it\n\n\[dsh-swarm\] .*structured_output/s)
     expect(r.structured).toBe(true)
     s.release()

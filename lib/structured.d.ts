@@ -70,6 +70,36 @@ export declare const RESULT_SCHEMA: {
                 };
             };
         };
+        readonly report: {
+            readonly type: "object";
+            readonly additionalProperties: false;
+            readonly required: readonly ["path", "index"];
+            readonly description: "可选：内容多、写了报告文件时填。";
+            readonly properties: {
+                readonly path: {
+                    readonly type: "string";
+                    readonly description: "报告文件路径。";
+                };
+                readonly index: {
+                    readonly type: "array";
+                    readonly items: {
+                        readonly type: "object";
+                        readonly additionalProperties: false;
+                        readonly required: readonly ["lines", "topic"];
+                        readonly properties: {
+                            readonly lines: {
+                                readonly type: "string";
+                                readonly description: "行号范围，如 12-40。";
+                            };
+                            readonly topic: {
+                                readonly type: "string";
+                                readonly description: "主题和一句摘要。";
+                            };
+                        };
+                    };
+                };
+            };
+        };
         readonly next: {
             readonly type: "string";
             readonly description: "可选：建议的下一步。";

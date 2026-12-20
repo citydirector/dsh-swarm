@@ -19,6 +19,8 @@ export interface PolicyInput {
     nativeTakeover?: boolean;
     /** escalation.relay: children batch escalation requests into their report; the lead handles them. */
     escalation?: boolean;
+    /** result.reportFile: children may write a long report to a file and end with a section index. */
+    reportFile?: boolean;
 }
 export declare function profileLine(profile: Profile, effort?: EffortPolicy, language?: 'zh' | 'en'): string;
 /** Effort guidance for the root policy (zh). */
@@ -46,6 +48,13 @@ export interface DepthInput {
         highLoad: number;
         highCap: number;
         highThreshold: string;
+    };
+    /** The agent's own profile; set only while it can still delegate, so the cost of delegating is comparable with its own. */
+    self?: {
+        id: string;
+        cost: number;
+        effort?: string;
+        effective?: number;
     };
 }
 export declare function depthContext(input: DepthInput): string;

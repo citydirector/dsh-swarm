@@ -68,7 +68,7 @@ function setup(opts: { allowed?: readonly Route[] | Error | undefined; profiles:
     subagents: { startActivation },
     get: (name: string) => name === 'subagentModelSelection' ? { allowedRoutes } : name === 'llm' ? opts.llm : undefined,
   } as never
-  const config = Config({ language: 'en', catalogAutofill: true, ledger: { file: '' }, log: { file: '' }, profiles: opts.profiles } as never) as never
+  const config = Config({ language: 'en', catalogAutofill: true, ledger: { file: '' }, log: { file: '' }, result: { reportFile: false }, profiles: opts.profiles } as never) as never
   const swarm = new Swarm(ctx, config, undefined, { now: () => Date.now() })
   const load = () => swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
   return { swarm, logs, state, load, startActivation }

@@ -14,6 +14,7 @@
  * if that fails only the panel is off.
  */
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-subagent'
@@ -29,8 +30,9 @@ import { composeName } from './naming.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
 import type { EffortPolicy } from './effort.ts'
-import { canonicalRank, depthCeiling, offeredEfforts, rankOf } from './effort.ts'
-import { HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
+import { canonicalRank, depthCeiling, factorFor, offeredEfforts, rankOf } from './effort.ts'
+import { ensureRunDir, HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
+import { countLines, reportFileName, reportNotice, reportPromptSuffix } from './report-file.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
 import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
@@ -126,6 +128,8 @@ interface Started {
   attempt: number
   tried: Set<string>
   worktree?: WorktreeEntry
+  /** Report file offered to the child (it may never create it). */
+  reportFile?: string
 }
 
 const DEPTH_ORDER_FALLBACK = 121
@@ -791,8 +795,9 @@ export class Swarm {
     return allowlist.kind === 'routes' ? allowlist.routes : undefined
   }
 
-  profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined {
-    return this.profiles.find(p => p.route.provider === route.provider && p.route.model === route.model)
+  /** With `root`, the profile as that tree's routing sees it (cache-hit folded cost). */
+  profileByRoute(route: Pick<Route, 'provider' | 'model'>, root?: string): Profile | undefined {
+    return (root ? this.profilesFor(root) : this.profiles).find(p => p.route.provider === route.provider && p.route.model === route.model)
   }
 
   // ── measured usage and cache hit ratio ─────────────────────────────────
@@ -965,7 +970,7 @@ export class Swarm {
     return rootPolicy({
       toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.loaded ? this.profilesFor(this.rootId(agent)) : [],
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
-      effort: this.effort, nativeTakeover, escalation,
+      effort: this.effort, nativeTakeover, escalation, reportFile: this.config.result?.reportFile !== false,
     })
   }
 
@@ -976,16 +981,21 @@ export class Swarm {
     const ceiling = this.effortCeiling(agent)
     const cr = canonicalRank(ceiling?.id)
     const offered = offeredEfforts(this.profiles).filter(id => cr === undefined || (canonicalRank(id) ?? 0) <= cr)
-    const text = depthContext({
-      depth: depthOf(agent), maxDepth: this.maxDepth(), toolName: this.config.toolName, running: t.running, limit: t.limit,
-      load: this.tracker.snapshot(root), tiers: this.config.tiers, language: this.config.language,
-      effort: {
-        own: this.agentEffort(agent).id, offered, ...ceiling ? { ceiling } : {},
-        highLoad: this.tracker.highLoad(root), highCap: this.effort.highConcurrency, highThreshold: this.effort.highThreshold,
-      },
-    })
     const maxDepth = this.maxDepth()
     const canDelegate = maxDepth === undefined || depthOf(agent) < maxDepth
+    const route = canDelegate ? currentRoute(agent) : undefined
+    const profile = route && this.profileByRoute(route, root)
+    const effortId = this.agentEffort(agent).id
+    const text = depthContext({
+      depth: depthOf(agent), maxDepth, toolName: this.config.toolName, running: t.running, limit: t.limit,
+      load: this.tracker.snapshot(root), tiers: this.config.tiers, language: this.config.language,
+      effort: {
+        own: effortId, offered, ...ceiling ? { ceiling } : {},
+        highLoad: this.tracker.highLoad(root), highCap: this.effort.highConcurrency, highThreshold: this.effort.highThreshold,
+      },
+      // Effective cost as the dispatch result reports it (cost × effort factor on the tree's folded profile), so the two compare.
+      ...profile ? { self: { id: profile.id, cost: profile.cost, ...effortId ? { effort: effortId, effective: profile.cost * factorFor(profile, effortId, this.effort.costFactors) } : {} } } : {},
+    })
     const prices = canDelegate ? this.priceText(root) : ''
     return prices ? `${text}\n${prices}` : text
   }
@@ -1143,6 +1153,18 @@ export class Swarm {
         : args.name ? (attempt > 0 ? `${args.name}-r${attempt}`.slice(0, 32) : args.name) : undefined
       // Recorded before the start: a refused start may still hold the name on the host side.
       if (taken && childName) { taken.add(childName); this.childNames.set(parent.id, taken) }
+      // The child gets a path only; the file itself is created by the child when it has a lot to report.
+      let reportFile: string | undefined
+      if (this.config.result?.reportFile !== false) {
+        const dir = join(worktree ? worktree.path : this.cwdOf(parent), '.dsh-swarm', 'reports')
+        try {
+          await ensureRunDir(dir)
+          reportFile = join(dir, reportFileName(childName, args.task_type))
+          prompt += reportPromptSuffix(this.config.language, reportFile)
+        } catch (error) {
+          notes.push(tr(this.config.language)(`报告文件目录创建失败（${String((error as Error)?.message ?? error)}），这次不提供报告文件。`, `Could not create the report directory (${String((error as Error)?.message ?? error)}); no report file is offered this time.`))
+        }
+      }
       const activation: SubagentActivation = await this.ctx.subagents.startActivation({
         ...childId ? { childId: childId as never } : {},
         provider: this.config.provider,
@@ -1159,7 +1181,7 @@ export class Swarm {
       })
       reservation.bind(activation.childId)
       this.usage.track(root, activation.childId, { name: activation.name, ...profile ? { profileId: profile.id, defaultRoute: routeKey(profile.route) } : {} })
-      const started: Started = { childId: activation.childId, name: activation.name, root, parent, args, ...profile ? { profile } : {}, tier, attempt, tried, ...worktree ? { worktree } : {} }
+      const started: Started = { childId: activation.childId, name: activation.name, root, parent, args, ...profile ? { profile } : {}, tier, attempt, tried, ...worktree ? { worktree } : {}, ...reportFile ? { reportFile } : {} }
       this.started.set(activation.childId, started)
       const origin = this.queueOrigin.get(args)
       if (origin) { this.queueOrigin.delete(args); this.dropRun(root, origin.ticket) }
@@ -1224,6 +1246,7 @@ export class Swarm {
     void this.endUsage(started.childId)
     this.patchRun(started.root, started.childId, { state: 'ended', endedAt: Date.now(), stopReason: result.stopReason })
     if (this.config.escalation?.relay !== false) this.relayEscalations(started, result)
+    if (started.reportFile) void this.announceReport(started, started.reportFile)
     const failureText = `${result.diagnostic ?? ''}\n${textOf(result)}`
     const failed = started.profile
     if (result.stopReason === 'error' && failed && isProviderFailure(failureText)) {
@@ -1240,6 +1263,12 @@ export class Swarm {
       }
     }
     this.drain(started.root)
+  }
+
+  /** Tell the parent about the report file when the child wrote one; a missing or empty file says nothing. */
+  private async announceReport(started: Started, path: string): Promise<void> {
+    const lines = await countLines(path)
+    if (lines !== undefined) this.notify(started.parent, reportNotice(this.config.language, started.name, path, lines, started.worktree !== undefined), false)
   }
 
   /**

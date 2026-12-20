@@ -1,7 +1,8 @@
 // Copied from deepseek-harness 0.3.0-rc.1 (bb6cdc3826) packages/subagent/*/tests. Test fixture only.
 // Copyright (c) 2026 DeepSeek. MIT License; see licenses/LICENSE-deepseek-harness.
 import { Context, Service } from '@deepseek-ai/cordis'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 
@@ -14,7 +15,9 @@ export class FixtureWorkingDirectory extends Service {
   }
 
   get(session: Session): string {
-    return this.directories.get(session) ?? session?.header.cwd ?? process.cwd()
+    // Local change: fall back to a scratch directory (vitest points the OS temp dir into the run's scratch
+    // directory), not process.cwd(), so run data written at dispatch never lands in the repository.
+    return this.directories.get(session) ?? session?.header.cwd ?? join(tmpdir(), 'fixture-cwd')
   }
 
   async ensure(agent: Agent, signal?: AbortSignal): Promise<string> {

@@ -70,6 +70,11 @@ export interface LedgerRecord {
     outcome: 'started' | 'queued' | 'rejected' | 'retried' | 'queue-started' | 'queue-dropped' | 'native-allowed' | 'native-warned' | 'native-denied';
     notes: string[];
 }
+/**
+ * Create `dir` (with parents). Run data out of the user's repository: a `.dsh-swarm` directory on the path
+ * ignores itself through a `.gitignore` written at its top.
+ */
+export declare function ensureRunDir(dir: string): Promise<void>;
 export declare class Ledger {
     private readonly file;
     private readonly keep;

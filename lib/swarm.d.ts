@@ -252,7 +252,8 @@ export declare class Swarm {
     allowlist(): AllowlistState;
     /** The allowlist routes, or undefined when there is none to apply (setting off or invalid). */
     allowedRoutes(): Route[] | undefined;
-    profileByRoute(route: Pick<Route, 'provider' | 'model'>): Profile | undefined;
+    /** With `root`, the profile as that tree's routing sees it (cache-hit folded cost). */
+    profileByRoute(route: Pick<Route, 'provider' | 'model'>, root?: string): Profile | undefined;
     /**
      * Fold new events of this tree's running children (O(new events) per child). Awaited before every routing
      * decision that can await; never throws (a failed read only warns, routing then uses what was folded).
@@ -309,6 +310,8 @@ export declare class Swarm {
     cwdOf(agent: Agent): string;
     private notify;
     private onSettled;
+    /** Tell the parent about the report file when the child wrote one; a missing or empty file says nothing. */
+    private announceReport;
     /**
      * swarm_escalate: a subagent registers the operations it needs wider access for. The list is held per
      * agent and relayed when that agent settles (relayEscalations). The lead has its own approval path.
