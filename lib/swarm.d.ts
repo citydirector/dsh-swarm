@@ -138,6 +138,10 @@ export declare class Swarm {
     private unresolved;
     /** The allowlist-mismatch text last written to the log, so an unchanged state is not logged on every load. */
     private unlistedLogged;
+    /** followHost: key of the allowlist the latest load started from (set when the load begins, so a failed load is not retried per call). */
+    private followKey;
+    /** The reload a changed allowlist started; calls arriving meanwhile share it. */
+    private followLoad;
     private retryTimer;
     /** Retries made for the current `unresolved`; only a load started by a retry keeps it, any other load starts again at 0. */
     private retriesDone;
@@ -215,6 +219,13 @@ export declare class Swarm {
      * profiles), and the load replaces it when it lands.
      */
     waitReady(ms?: number): Promise<boolean>;
+    /**
+     * followHost: rebuild the profiles from the local caches when the Host allowlist changed since the last load
+     * (the Host does not reload this plugin when the allowlist changes). Prices and boards are not refetched.
+     * Calls during a reload share it; waits at most `ms`. The new key is recorded when the load starts, so a
+     * failed load is not repeated until the allowlist changes again. Never rejects.
+     */
+    reloadIfAllowlistChanged(ms?: number): Promise<void>;
     /**
      * Apply a due price switch. Called by the timer and, in case the timer was
      * late (sleep, busy loop), before every selection and context assembly.

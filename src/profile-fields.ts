@@ -7,6 +7,11 @@ import type { ProfilePriceInput, Provenance, Route } from './types.ts'
 import { TIERS } from './types.ts'
 import type { HitSource } from './usage.ts'
 
+/** Profile id a route gets when a profile is generated from it (also the page's default for a new profile). */
+export function profileIdOf(route: Pick<Route, 'model'>): string {
+  return route.model.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(0, 40) || 'model'
+}
+
 /** Exact Host routes of the settings page (below the Host's authenticated `/api` channel). */
 export const SETTINGS_ROUTE = '/api/dsh-swarm/settings'
 export const SETTINGS_SAVE_ROUTE = '/api/dsh-swarm/settings/save'
@@ -119,6 +124,10 @@ export interface ProfileRow {
   label: string
   /** false = generated from the Host whitelist: the config has no entry yet. */
   configured: boolean
+  /** A written profile whose route the Host allowlist does not list (only reported while the allowlist is a route list): not used for dispatch. */
+  offline?: boolean
+  /** A written profile that repeats the route of an earlier one; ignored while profiles follow the allowlist. */
+  duplicate?: boolean
   fields: Record<string, FieldState>
   periods: PeriodRow[]
   /** Name of the price outside every period. */
@@ -198,6 +207,8 @@ export type RouteNotice =
 
 export interface ProfileSettingsData {
   v: 1
+  /** Profiles follow the Host allowlist (`followHost`). Rows: loaded profiles, then offline ones last. */
+  followHost?: boolean
   profiles: ProfileRow[]
   /** Profiles with an unusable route; absent when there are none or the plugin predates it. */
   routeNotices?: RouteNotice[]
@@ -330,7 +341,12 @@ function editProfile(config: Record<string, unknown>, rest: readonly string[], o
   const index = list.findIndex(p => isObject(p) && p.id === id)
   const leaf = rest.slice(1)
   if (leaf.length === 0) {
-    if (op.op === 'unset') throw new ProfileOpError('no-delete-profile', {}, '设置页不删除档案；要停用请关掉它的「启用」。')
+    if (op.op === 'unset') {
+      if (index < 0) throw new ProfileOpError('profile-missing', { id }, `档案 ${id} 不在配置里。`)
+      // The version-watch entry is keyed by the profile id and means nothing without the profile.
+      const out = unsetIn({ ...config, profiles: list.filter((_, i) => i !== index) }, [...WATCH_PATH, id])
+      return isObject(out) ? out : {}
+    }
     if (index >= 0) throw new ProfileOpError('profile-exists', { id }, `档案 ${id} 已在配置里，不能整体覆盖。`)
     const value = op.value
     const route = isObject(value) ? value.route : undefined

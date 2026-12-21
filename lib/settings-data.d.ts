@@ -48,8 +48,13 @@ export type RowSource = Pick<SettingsSource, 'config' | 'boardOrigins' | 'global
  * the loaded profile (`loaded`, absent while the entry is disabled). At least one of the two is given.
  */
 export declare function profileRow(id: string, input: ProfileInput | undefined, loaded: Profile | undefined, src: RowSource): ProfileRow;
-/** One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the config has none. */
-export declare function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): ProfileRow[];
+/**
+ * One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the
+ * config has none. `routes` is the Host allowlist when it is a route list: an entry outside it is offline and its card
+ * goes last. While profiles follow the allowlist, the routes it lists without an entry get a generated card after the
+ * entries, as the load generates them.
+ */
+export declare function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>, routes?: readonly Route[]): ProfileRow[];
 export declare function settingsData(src: SettingsSource, env?: Pick<FileEnv, 'patch' | 'exists'> & {
     measured?: RowSource['measured'];
     now?: () => number;

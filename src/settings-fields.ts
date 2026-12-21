@@ -291,6 +291,21 @@ export const SETTING_GROUPS: SettingGroup[] = [
       },
       {
         path: [
+          "followHost"
+        ],
+        kind: "boolean",
+        default: true,
+        zh: [
+          "档案跟随宿主白名单",
+          "白名单里的路由自动有档案，手写档案按路由覆盖。"
+        ],
+        en: [
+          "Profiles follow the Host allowlist",
+          "Allowlist routes get profiles automatically; written profiles override by route."
+        ]
+      },
+      {
+        path: [
           "catalogAutofill"
         ],
         kind: "boolean",
@@ -1003,6 +1018,16 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "false": [
       "不查询上游版本；带日期版本的行只靠别名和版本守卫判断。",
       "No version queries; dated rows rely on aliases and the version guard."
+    ]
+  },
+  "followHost": {
+    "true": [
+      "档案跟随 DSH 子代理模型白名单：白名单里的路由自动有档案，手写档案按路由覆盖；路由不在白名单里的手写档案标「离线」，不参与派发。",
+      "Profiles follow the DSH subagent model allowlist: its routes get profiles automatically, written profiles override by route, and a written profile outside it is Offline and not dispatched."
+    ],
+    "false": [
+      "只用配置里手写的档案；配置里一条都没写时才从白名单生成，之后白名单的变化不再反映到档案。",
+      "Only the profiles written in the config are used; they are generated from the allowlist only when none is written, and later allowlist changes do not reach them."
     ]
   },
   "catalogAutofill": {

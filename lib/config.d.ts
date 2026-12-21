@@ -130,6 +130,8 @@ export interface Config {
     /** Subagent provider used by the swarm_delegate tool. */
     provider: string;
     profiles: ProfileInput[];
+    /** Profiles follow the Host subagent model allowlist: routes added or removed there add or remove profiles; written profiles override by route. */
+    followHost: boolean;
     tiers: Record<Tier, TierSpec>;
     taskTypes: TaskType[];
     /** Per-task-type overrides merged onto `taskTypes` (so a profile patch need not restate every task type). */

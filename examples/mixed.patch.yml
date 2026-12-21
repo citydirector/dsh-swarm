@@ -9,6 +9,8 @@
 #     下面的 efforts 只是示范写法，必须按你所选模型的实际支持情况填写（或删掉，让插件从目录自动补）。
 # - profile id（cheap-fast、strong-a 等）是中性名，可以改成你喜欢的名字，routing 和 aliases 里要同步改。
 # - 设想的结构：两家便宜档、三家标准档、两家强档，分别来自不同供应商，各自写能力档案。
+# - followHost 默认开：档案跟随 DSH 子代理模型白名单，这里写的档案按路由覆盖自动生成的，
+#   路由不在白名单里的标为「离线」、不参与派发。只想用下面写的档案时，加 followHost: false。
 # - strengths：0–5 的初始估计，不是测出来的数。打开 leaderboards.epoch 后，
 #   `/swarm-scores refresh` 会用 Epoch AI 的分数补上没填的项；你手填的值永远优先。
 # - 价格：DSH 模型目录不带价格。这里只写 tier；打开 prices.litellm 后按在线价格表补价格（只补没填的）。

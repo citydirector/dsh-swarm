@@ -60,6 +60,9 @@ window.__ModuleLoader__.load({
       var TIERS = ["cheap", "standard", "strong"];
     
       // src/profile-fields.ts
+      function profileIdOf(route) {
+        return route.model.toLowerCase().replace(/[^a-z0-9.-]+/g, "-").slice(0, 40) || "model";
+      }
       var SETTINGS_ROUTE = "/api/dsh-swarm/settings";
       var SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
       var SOURCE_LABELS = {
@@ -424,6 +427,13 @@ window.__ModuleLoader__.load({
           },
           { id: "health", zh: "供应商故障", en: "Provider failures", keys: ["health.autoRetry"] },
           {
+            id: "follow",
+            zh: "档案来源",
+            en: "Profile source",
+            note: [["模型档案要不要跟着 DSH 子代理模型白名单走。白名单是 DSH 子代理设置里允许选用的模型列表。", "Whether the model profiles follow the DSH subagent model allowlist, the list of models the DSH subagent settings let a subagent name."]],
+            keys: ["followHost"]
+          },
+          {
             id: "catalog",
             zh: "档案补全",
             en: "Profile fill-in",
@@ -704,6 +714,12 @@ window.__ModuleLoader__.load({
           __publicField(this, "status", "loading");
           /** profile id → field key → draft. Extra keys: `price` (reset of the whole price) and `watch` (removal of the watch entry). */
           __publicField(this, "staged", /* @__PURE__ */ new Map());
+          /** Profiles staged for deletion (config entry and version watch go on save). */
+          __publicField(this, "removals", /* @__PURE__ */ new Set());
+          /** Ids a delete-confirmation is open for; confirming moves them to `removals`. */
+          __publicField(this, "confirming");
+          __publicField(this, "additions", []);
+          __publicField(this, "draftNew", { id: "", edited: false });
           __publicField(this, "listeners", /* @__PURE__ */ new Set());
           __publicField(this, "notices", /* @__PURE__ */ new Map());
           __publicField(this, "wait");
@@ -1023,10 +1039,113 @@ window.__ModuleLoader__.load({
           return [...this.staged.get(id)?.keys() ?? []].some((k) => k === key || k.startsWith(`${key}.`));
         }
         discard() {
-          if (this.staged.size === 0 && this.error === void 0) return;
+          if (!this.hasStaged() && this.error === void 0) return;
           this.staged.clear();
+          this.removals.clear();
+          this.confirming = void 0;
+          this.additions.length = 0;
+          this.draftNew = { id: "", edited: false };
           this.error = void 0;
           this.errorWhy = void 0;
+          this.bump();
+        }
+        hasStaged() {
+          return this.staged.size > 0 || this.removals.size > 0 || this.confirming !== void 0 || this.additions.length > 0;
+        }
+        // ── delete and add profiles ────────────────────────────────────────────────
+        /** Ids of the offline profiles (a written profile whose route the Host allowlist does not list), in card order. */
+        offlineIds() {
+          return this.data?.profiles.filter((r) => r.offline).map((r) => r.id) ?? [];
+        }
+        isRemoving(id) {
+          return this.removals.has(id);
+        }
+        /** Ids the open delete confirmation lists; undefined = none is open. */
+        confirmingIds() {
+          return this.confirming;
+        }
+        /** Open the confirmation for these profiles. Only profiles written in the config can be deleted. */
+        askRemove(ids) {
+          const known = ids.filter((id) => this.row(id)?.configured === true && !this.removals.has(id));
+          if (known.length === 0) return;
+          this.confirming = known;
+          this.bump();
+        }
+        cancelRemove() {
+          if (this.confirming === void 0) return;
+          this.confirming = void 0;
+          this.bump();
+        }
+        /** The confirmed profiles are staged for deletion (the save sends it); their other drafts are dropped. */
+        confirmRemove() {
+          const ids = this.confirming;
+          if (!ids) return;
+          for (const id of ids) {
+            this.removals.add(id);
+            this.staged.delete(id);
+          }
+          this.confirming = void 0;
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        unremove(id) {
+          if (this.removals.delete(id)) this.bump();
+        }
+        /** Allowlist routes no profile uses yet, for a new profile. Empty while profiles follow the allowlist, or without a route list. */
+        addable() {
+          const data = this.data;
+          if (!data || data.followHost === true || data.routes === null) return [];
+          const used = [...data.profiles.map((r) => r.fields.route?.value), ...this.additions.map((a) => a.route)];
+          return data.routes.filter((r) => !used.some((u) => u?.provider === r.provider && u.model === r.model));
+        }
+        takenIds() {
+          return /* @__PURE__ */ new Set([...this.data?.profiles.map((r) => r.id) ?? [], ...this.additions.map((a) => a.id)]);
+        }
+        /** The id a route gets when profiles are generated from the allowlist, made unique among the ids in use. */
+        suggestId(route) {
+          const base = profileIdOf(route);
+          const taken = this.takenIds();
+          let id = base;
+          for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+          return id;
+        }
+        newDraft() {
+          return this.draftNew;
+        }
+        newError() {
+          const d = this.draftNew;
+          if (!d.route) return "no-route";
+          const id = d.id.trim();
+          if (id === "") return "empty";
+          return this.takenIds().has(id) ? "taken" : void 0;
+        }
+        setNewRoute(route) {
+          const d = this.draftNew;
+          this.draftNew = { route: { provider: route.provider, model: route.model }, id: d.edited ? d.id : this.suggestId(route), edited: d.edited };
+          this.bump();
+        }
+        setNewId(text) {
+          this.draftNew = { ...this.draftNew, id: text, edited: true };
+          this.bump();
+        }
+        /** Stage the profile of the add form; refused while `newError` says why. */
+        commitNew() {
+          const d = this.draftNew;
+          if (this.newError() !== void 0 || !d.route) return;
+          this.additions.push({ id: d.id.trim(), route: d.route });
+          this.draftNew = { id: "", edited: false };
+          this.error = void 0;
+          this.errorWhy = void 0;
+          this.bump();
+        }
+        additionsStaged() {
+          return this.additions;
+        }
+        removeAddition(id) {
+          const i = this.additions.findIndex((a) => a.id === id);
+          if (i < 0) return;
+          this.additions.splice(i, 1);
           this.bump();
         }
         // ── plan ──────────────────────────────────────────────────────────────────
@@ -1180,14 +1299,19 @@ window.__ModuleLoader__.load({
           const data = this.data;
           if (!data) return [];
           const out = [];
-          const materialize = data.profiles.some((r) => !r.configured && this.writes(this.staged.get(r.id)));
+          const materialize = data.followHost !== true && data.profiles.some((r) => !r.configured && this.writes(this.staged.get(r.id)));
           for (const row of data.profiles) {
+            if (this.removals.has(row.id)) {
+              out.push({ op: "unset", path: ["profiles", row.id] });
+              continue;
+            }
             const drafts = this.staged.get(row.id);
             if (!row.configured) {
-              if (materialize) out.push(this.newEntry(row, drafts));
+              if (materialize || data.followHost === true && this.writes(drafts)) out.push(this.newEntry(row, drafts));
             } else if (drafts) out.push(...this.entryOps(row, drafts));
             if (drafts) out.push(...this.watchOps(row, drafts));
           }
+          for (const a of this.additions) out.push({ op: "set", path: ["profiles", a.id], value: { id: a.id, route: { provider: a.route.provider, model: a.route.model } } });
           return out;
         }
         shell() {
@@ -1197,7 +1321,7 @@ window.__ModuleLoader__.load({
             dirty: plan.length > 0,
             invalid: plan.some((p) => p === void 0),
             saving: this.saving,
-            staged: this.staged.size > 0,
+            staged: this.hasStaged(),
             ...this.error !== void 0 ? { error: this.error } : {},
             ...this.errorWhy ? { errorCode: this.errorWhy.code, errorParams: this.errorWhy.params } : {}
           };
@@ -1217,8 +1341,12 @@ window.__ModuleLoader__.load({
             reply = { ok: false, error: String(error?.message ?? error) };
           }
           this.saving = false;
-          if (reply.ok) this.staged.clear();
-          else {
+          if (reply.ok) {
+            this.staged.clear();
+            this.removals.clear();
+            this.additions.length = 0;
+            this.confirming = void 0;
+          } else {
             this.error = reply.error;
             this.errorWhy = reply.code !== void 0 ? { code: reply.code, params: reply.params ?? {} } : void 0;
           }
@@ -1336,7 +1464,8 @@ window.__ModuleLoader__.load({
           generatedGroup: "自动生成的档案（未写入配置）",
           blocks: { route: "路由与档位", price: "价格与峰谷时段", strengths: "能力分", cache: "缓存命中率", limits: "思考强度与并发", watch: "版本监测" },
           intro: "每张卡片是一个模型档案，每个值后面标着来源。手写的值可以直接改；自动来的值点「改为手写」，把当前值写进配置。档案的改动在这一节单独保存，保存后插件重新加载。",
-          generated: "配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。",
+          generated: "配置里没有手写档案，下面的档案由宿主的子代理模型白名单自动生成。第一次保存时会把它们的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。要自动跟随白名单，请在上面的「开关与数值」里打开「档案跟随宿主白名单」。",
+          followNote: "「档案跟随宿主白名单」已开启：白名单里的路由自动有档案；手写档案按路由（provider 和 model 都相同）当覆盖值。「自动生成」的卡片点「改为手写」再改，保存时只把这一个档案的 id 和路由写进配置，其余仍跟随白名单。路由不在白名单里的手写档案标「离线」，排在最后。",
           routing: "任务类型写在 dsh-swarm 配置的 taskTypes 键；各任务类型的首选、备选档案和默认档位写在 routing 键（键名是任务类型 id）。这两项本页不编辑，写法见插件的 examples/。",
           unavailable: "读不到档案数据：插件未启用或正在重新加载，或这是远程页面。上面的开关不受影响。",
           loading: "正在读取档案…",
@@ -1347,6 +1476,27 @@ window.__ModuleLoader__.load({
           notSet: "未设置",
           resetting: "保存后恢复自动值",
           removing: "保存后删除",
+          offline: "离线",
+          offlineHint: "这个档案的路由不在宿主的子代理模型白名单里，不参与派发，配置没有改动。把路由改成白名单里的模型，或删除这个档案。",
+          duplicate: "重复路由",
+          duplicateHint: "更靠前的档案已用这条路由，跟随白名单时这个档案被忽略。改成别的路由，或删除它。",
+          remove: "删除档案",
+          removeToAuto: "删除（恢复为自动生成）",
+          removeAfterSave: "保存后删除",
+          removeToAutoAfterSave: "保存后恢复为自动生成",
+          undo: "撤销",
+          removeAllOffline: (n) => `删除全部离线档案（${n}）`,
+          confirmTitle: (n) => `确认删除这 ${n} 个档案？`,
+          confirmToAuto: "路由在白名单里的档案删除后恢复为自动生成。",
+          confirmNote: "同时删掉它们的版本监测设置。点「确认删除」后，仍要保存才会生效。",
+          confirmYes: "确认删除",
+          confirmNo: "不删",
+          addTitle: "添加档案",
+          addRoute: "选择白名单里还没有档案的路由…",
+          addId: "档案 id",
+          addButton: "添加",
+          addAfterSave: "保存后添加",
+          addIdError: { "no-route": "先选一个路由。", "empty": "id 不能为空。", "taken": "这个 id 已被占用。" },
           on: "开",
           off: "关",
           disabled: "已停用",
@@ -1414,8 +1564,6 @@ window.__ModuleLoader__.load({
                 return "不能整体替换 profiles。";
               case "profiles-not-list":
                 return "配置里的 profiles 不是列表（可能是表达式），请直接在配置文件里改。";
-              case "no-delete-profile":
-                return "设置页不删除档案；要停用请关掉它的「启用」。";
               case "profile-exists":
                 return `档案 ${p.id} 已在配置里，不能整体覆盖。`;
               case "new-profile-needs-route":
@@ -1505,7 +1653,8 @@ window.__ModuleLoader__.load({
           generatedGroup: "Generated profiles (not in the config)",
           blocks: { route: "Route and tier", price: "Price and time-of-use periods", strengths: "Strengths", cache: "Cache hit ratio", limits: "Effort and concurrency", watch: "Version watch" },
           intro: 'One card per model profile; every value shows its source. Hand-written values can be edited in place; for an automatic value, "Make hand-written" writes its current value into the config. Profile edits are saved in this section on their own, and saving reloads the plugin.',
-          generated: "The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles.",
+          generated: 'The config has no hand-written profile; the ones below are generated from the Host subagent model whitelist. The first save writes their ids and routes into the config, after which whitelist changes no longer reach the profiles. To follow the whitelist automatically, turn on "Profiles follow the Host allowlist" under the switches above.',
+          followNote: `"Profiles follow the Host allowlist" is on: every whitelist route has a profile, and a written profile overrides the generated one for the same route (provider and model both equal). For a generated card, use Make hand-written first; saving then writes only that profile's id and route into the config, and the others keep following the whitelist. A written profile whose route is not in the whitelist is marked Offline and listed last.`,
           routing: "Task types live under the taskTypes key of the dsh-swarm config; preferred and fallback profiles and the default tier per task type live under routing (keyed by task type id). Neither is edited on this page; see the plugin examples/.",
           unavailable: "Profile data is unavailable: the plugin is off or reloading, or this is a remote page. The switches above still work.",
           loading: "Loading profiles…",
@@ -1516,6 +1665,27 @@ window.__ModuleLoader__.load({
           notSet: "Not set",
           resetting: "Automatic again after saving",
           removing: "Removed after saving",
+          offline: "Offline",
+          offlineHint: "The route of this profile is not in the Host subagent model whitelist, so it is not used for dispatch; the config is untouched. Change the route to a whitelisted model, or delete the profile.",
+          duplicate: "Repeated route",
+          duplicateHint: "An earlier profile already uses this route; while following the whitelist this profile is ignored. Give it another route, or delete it.",
+          remove: "Delete profile",
+          removeToAuto: "Delete (back to generated)",
+          removeAfterSave: "Deleted after saving",
+          removeToAutoAfterSave: "Back to generated after saving",
+          undo: "Undo",
+          removeAllOffline: (n) => `Delete all offline profiles (${n})`,
+          confirmTitle: (n) => `Delete these ${n} profile(s)?`,
+          confirmToAuto: "A profile whose route is in the whitelist comes back as a generated one.",
+          confirmNote: "Their version-watch settings are deleted too. After Delete, the change still takes effect only when you save.",
+          confirmYes: "Delete",
+          confirmNo: "Keep",
+          addTitle: "Add a profile",
+          addRoute: "Pick a whitelist route without a profile…",
+          addId: "Profile id",
+          addButton: "Add",
+          addAfterSave: "Added after saving",
+          addIdError: { "no-route": "Pick a route first.", "empty": "The id cannot be empty.", "taken": "This id is already in use." },
           on: "On",
           off: "Off",
           disabled: "Disabled",
@@ -1583,8 +1753,6 @@ window.__ModuleLoader__.load({
                 return "The whole profiles list cannot be replaced.";
               case "profiles-not-list":
                 return "profiles in the config is not a list (it may be an expression); edit the config file directly.";
-              case "no-delete-profile":
-                return "The settings page does not delete profiles; turn Enabled off to disable one.";
               case "profile-exists":
                 return `Profile ${p.id} is already in the config and cannot be replaced as a whole.`;
               case "new-profile-needs-route":
@@ -1945,17 +2113,38 @@ window.__ModuleLoader__.load({
         }
         function card(form, row, routes, known, disabled, l, t) {
           const enabled = form.view(row.id, "enabled").value !== false;
+          const removing = form.isRemoving(row.id);
+          const toAuto = form.snapshot()?.followHost === true && row.configured && !row.offline && !row.duplicate;
+          const head = h(
+            "div",
+            { key: "head", style: S2.head },
+            kit.heading(4, row.label, { key: "title" }),
+            row.label !== row.id ? h("span", { key: "id", style: S2.sub }, row.id) : null,
+            enabled ? null : h("span", { key: "off", style: S2.badge }, t.disabled),
+            row.configured ? null : h("span", { key: "auto", style: S2.badge }, t.auto),
+            row.offline ? h("span", { key: "offline", style: { ...S2.badge, color: C2.warn, borderColor: C2.warn }, "data-profile-offline": "" }, t.offline) : null,
+            row.duplicate ? h("span", { key: "duplicate", style: { ...S2.badge, color: C2.warn, borderColor: C2.warn }, "data-profile-duplicate": "" }, t.duplicate) : null,
+            row.configured && !removing && !disabled ? h("button", { key: "remove", type: "button", style: S2.link, "data-remove-profile": row.id, onClick: () => form.askRemove([row.id]) }, toAuto ? t.removeToAuto : t.remove) : null
+          );
+          if (removing) {
+            return h(
+              "div",
+              { key: row.id, style: { ...S2.card, opacity: 0.7 }, "data-profile": row.id, "data-profile-removing": "" },
+              head,
+              h(
+                "div",
+                { key: "removing", style: S2.row },
+                h("span", { key: "text", style: S2.sub }, toAuto ? t.removeToAutoAfterSave : t.removeAfterSave),
+                disabled ? null : h("button", { key: "undo", type: "button", style: S2.link, onClick: () => form.unremove(row.id) }, t.undo)
+              )
+            );
+          }
           return h(
             "div",
             { key: row.id, style: S2.card, "data-profile": row.id },
-            h(
-              "div",
-              { key: "head", style: S2.head },
-              kit.heading(4, row.label, { key: "title" }),
-              row.label !== row.id ? h("span", { key: "id", style: S2.sub }, row.id) : null,
-              enabled ? null : h("span", { key: "off", style: S2.badge }, t.disabled),
-              row.configured ? null : h("span", { key: "auto", style: S2.badge }, t.auto)
-            ),
+            head,
+            row.offline ? h("div", { key: "offline-hint", style: S2.hint, "data-profile-offline-hint": "" }, t.offlineHint) : null,
+            row.duplicate ? h("div", { key: "duplicate-hint", style: S2.hint }, t.duplicateHint) : null,
             sub(
               "route",
               t.blocks.route,
@@ -2007,6 +2196,66 @@ window.__ModuleLoader__.load({
             ]
           });
         }
+        function removeBar(form, disabled, t) {
+          const ids = form.confirmingIds();
+          const pending = form.offlineIds().filter((id) => !form.isRemoving(id));
+          const restores = ids?.some((id) => form.row(id)?.offline !== true) === true && form.snapshot()?.followHost === true;
+          return h(
+            "div",
+            { key: "remove-bar", "data-profile-remove-bar": "" },
+            ids === void 0 && pending.length > 0 && !disabled ? h("div", { key: "all", style: S2.actions }, h("button", { key: "button", type: "button", style: S2.link, "data-remove-all-offline": "", onClick: () => form.askRemove(pending) }, t.removeAllOffline(pending.length))) : null,
+            ids === void 0 ? null : h(
+              "div",
+              { key: "confirm", style: S2.notice, role: "alertdialog", "data-profile-confirm": "" },
+              h("div", { key: "title", style: S2.noticeWhat }, t.confirmTitle(ids.length)),
+              h("ul", { key: "ids", style: { margin: "4px 0", paddingLeft: "1.4em", fontSize: F2.small } }, ...ids.map((id) => h("li", { key: id, "data-confirm-id": id }, id))),
+              restores ? h("div", { key: "auto", style: S2.noticeAdvice }, t.confirmToAuto) : null,
+              h("div", { key: "note", style: S2.noticeAdvice }, t.confirmNote),
+              h(
+                "div",
+                { key: "buttons", style: { display: "flex", gap: 12, paddingTop: 4 } },
+                h("button", { key: "yes", type: "button", style: { ...S2.link, color: C2.warn, fontWeight: 600 }, disabled, "data-confirm-yes": "", onClick: () => form.confirmRemove() }, t.confirmYes),
+                h("button", { key: "no", type: "button", style: S2.link, "data-confirm-no": "", onClick: () => form.cancelRemove() }, t.confirmNo)
+              )
+            )
+          );
+        }
+        function addForm(form, disabled, t) {
+          const staged = form.additionsStaged();
+          const routes = form.addable();
+          const d = form.newDraft();
+          const err = form.newError();
+          const picked = d.route ? routes.findIndex((r) => r.provider === d.route.provider && r.model === d.route.model) : -1;
+          return h(
+            "div",
+            { key: "add", "data-profile-add": "" },
+            ...staged.map((a) => h(
+              "div",
+              { key: `added-${a.id}`, style: S2.row, "data-profile-added": a.id },
+              h("span", { key: "name", style: S2.name }, a.id),
+              h("span", { key: "route", style: S2.value }, routeText(a.route)),
+              h("span", { key: "text", style: S2.sub }, t.addAfterSave),
+              disabled ? null : h("button", { key: "undo", type: "button", style: S2.link, onClick: () => form.removeAddition(a.id) }, t.undo)
+            )),
+            routes.length === 0 ? null : h(
+              "div",
+              { key: "form", style: S2.row, "data-profile-add-form": "" },
+              h("span", { key: "name", style: S2.name }, t.addTitle),
+              h(
+                "select",
+                { key: "route", "aria-label": t.addRoute, style: S2.select, value: String(picked), disabled, onChange: (e) => {
+                  const pick = routes[Number(e.target.value)];
+                  if (pick) form.setNewRoute(pick);
+                } },
+                h("option", { key: "none", value: "-1", style: S2.option }, t.addRoute),
+                ...routes.map((r, i) => h("option", { key: String(i), value: String(i), style: S2.option }, routeText(r)))
+              ),
+              h("input", { key: "id", type: "text", "aria-label": t.addId, title: t.addId, placeholder: t.addId, style: S2.wide, value: d.id, disabled, spellCheck: false, "aria-invalid": err === "empty" || err === "taken" ? true : void 0, onChange: (e) => form.setNewId(e.target.value) }),
+              h("button", { key: "commit", type: "button", style: S2.link, disabled: disabled || err !== void 0, "data-profile-add-commit": "", onClick: () => form.commitNew() }, t.addButton),
+              err === void 0 || err === "no-route" && d.route === void 0 && d.id === "" ? null : h("span", { key: "error", style: S2.warn }, t.addIdError[err])
+            )
+          );
+        }
         function profilesSection(form, l, blocked) {
           const t = PROFILE_COPY[l];
           const shell = form.shell();
@@ -2035,8 +2284,9 @@ window.__ModuleLoader__.load({
             })
           );
           const written = data.profiles.reduce((n, row) => n + Object.values(row.fields).filter((x) => x.written).length, 0);
-          const configured = data.profiles.filter((r) => r.configured);
+          const configured = data.profiles.filter((r) => r.configured && !r.offline);
           const generated = data.profiles.filter((r) => !r.configured);
+          const offline = data.profiles.filter((r) => r.offline);
           const listing = (key, title, rows, extra) => h(
             "div",
             { key, style: kit.styles.block3, "data-profile-group": key },
@@ -2056,9 +2306,13 @@ window.__ModuleLoader__.load({
               h("p", { key: "intro", style: S2.intro }, t.intro),
               legend(l, t),
               kit.fold({ key: "cards", level: 2, title: t.cards, attrs: { "data-profile-cards": "" }, children: [
+                removeBar(form, disabled, t),
+                addForm(form, disabled, t),
                 data.profiles.length === 0 ? h("p", { key: "none", style: S2.intro }, t.none) : null,
                 configured.length > 0 ? listing("configured", t.configuredGroup, configured) : null,
-                generated.length > 0 ? listing("generated", t.generatedGroup, generated, h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, t.generated)) : null
+                generated.length > 0 ? listing("generated", t.generatedGroup, generated, h("p", { key: "generated", style: S2.intro, "data-profile-generated": "" }, data.followHost === true ? t.followNote : t.generated)) : null,
+                // Offline profiles come last, without a heading of their own: the card says it.
+                offline.length > 0 ? h("div", { key: "offline", style: kit.styles.block3, "data-profile-group": "offline" }, ...offline.map((row) => card(form, row, data.routes, data.strengthKeys, disabled, l, t))) : null
               ] }),
               h(
                 "div",
@@ -2612,6 +2866,21 @@ window.__ModuleLoader__.load({
               en: [
                 "Retry on provider failure",
                 "Re-dispatch to another profile when a provider fails."
+              ]
+            },
+            {
+              path: [
+                "followHost"
+              ],
+              kind: "boolean",
+              default: true,
+              zh: [
+                "档案跟随宿主白名单",
+                "白名单里的路由自动有档案，手写档案按路由覆盖。"
+              ],
+              en: [
+                "Profiles follow the Host allowlist",
+                "Allowlist routes get profiles automatically; written profiles override by route."
               ]
             },
             {
@@ -3321,6 +3590,16 @@ window.__ModuleLoader__.load({
           "false": [
             "不查询上游版本；带日期版本的行只靠别名和版本守卫判断。",
             "No version queries; dated rows rely on aliases and the version guard."
+          ]
+        },
+        "followHost": {
+          "true": [
+            "档案跟随 DSH 子代理模型白名单：白名单里的路由自动有档案，手写档案按路由覆盖；路由不在白名单里的手写档案标「离线」，不参与派发。",
+            "Profiles follow the DSH subagent model allowlist: its routes get profiles automatically, written profiles override by route, and a written profile outside it is Offline and not dispatched."
+          ],
+          "false": [
+            "只用配置里手写的档案；配置里一条都没写时才从白名单生成，之后白名单的变化不再反映到档案。",
+            "Only the profiles written in the config are used; they are generated from the allowlist only when none is written, and later allowlist changes do not reach them."
           ]
         },
         "catalogAutofill": {
@@ -4614,6 +4893,42 @@ window.__ModuleLoader__.load({
             ["Advice", [
               'Keep the default ["models.dev", "openrouter"].',
               'Append "huggingface" when the model has open weights and you want one more fallback.'
+            ]]
+          ]
+        },
+        "followHost": {
+          zh: [
+            ["作用", [
+              "决定模型档案要不要跟着 DSH 子代理模型白名单走。白名单是 DSH 子代理设置里允许选用的模型列表。"
+            ]],
+            ["取值", [
+              "开：白名单里有、配置里没写的路由自动生成中性档案；手写档案按路由（provider 和 model 都相同）当覆盖值，同一路由写了多条只认第一条。白名单增删模型后，档案自动跟着变，不用重启。",
+              "关：只用配置里手写的档案；配置里一条都没写时才从白名单生成，之后白名单的变化不再反映到档案。"
+            ]],
+            ["例外", [
+              "路由不在白名单里的手写档案标「离线」：不参与派发，配置不动，在设置页可以删除。",
+              "白名单没开或无效时没有可跟随的名单，档案按配置照常加载。",
+              "关闭时，路由不在白名单里的档案仍会在设置页标「离线」，并照旧发出白名单路由通知。"
+            ]],
+            ["建议", [
+              "保持开启。只想固定用几个模型时，可以关掉它，或在 DSH 子代理设置里收窄白名单。"
+            ]]
+          ],
+          en: [
+            ["What it does", [
+              "Decides whether the model profiles follow the DSH subagent model allowlist, the list of models the DSH subagent settings let a subagent name."
+            ]],
+            ["Values", [
+              "On: a route in the allowlist without a written profile gets a neutral generated one; a written profile overrides by route (provider and model both equal), and only the first of several for one route counts. When the allowlist gains or loses a model, the profiles change with it, no restart needed.",
+              "Off: only the profiles written in the config are used; they are generated from the allowlist only when none is written, and later allowlist changes do not reach them."
+            ]],
+            ["Exceptions", [
+              "A written profile whose route is not in the allowlist is marked Offline: it is not used for dispatch, the config is untouched, and the settings page can delete it.",
+              "With the allowlist off or invalid there is nothing to follow, and the profiles load from the config as usual.",
+              "When off, a profile outside the allowlist is still marked Offline on the settings page and still raises the allowlist route notice."
+            ]],
+            ["Advice", [
+              "Keep it on. To pin a few models, turn it off, or narrow the allowlist in the DSH subagent settings."
             ]]
           ]
         },

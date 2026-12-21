@@ -24,7 +24,7 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
-import { allowlistInvalidText, allowlistNotices, allowlistText, autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, normalizeProfiles, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
+import { allowlistInvalidText, allowlistKey, allowlistNotices, allowlistText, autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, duplicateRouteText, followAllowlist, followGeneratedText, noFollowText, normalizeProfiles, offlineText, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
 import type { AllowlistState, CatalogFailure, CatalogReader } from './profiles.ts'
 import { composeName } from './naming.ts'
 import { select } from './select.ts'
@@ -200,6 +200,10 @@ export class Swarm {
   private unresolved: CatalogFailure[] = []
   /** The allowlist-mismatch text last written to the log, so an unchanged state is not logged on every load. */
   private unlistedLogged = ''
+  /** followHost: key of the allowlist the latest load started from (set when the load begins, so a failed load is not retried per call). */
+  private followKey: string | undefined
+  /** The reload a changed allowlist started; calls arriving meanwhile share it. */
+  private followLoad: Promise<void> | undefined
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   /** Retries made for the current `unresolved`; only a load started by a retry keeps it, any other load starts again at 0. */
   private retriesDone = 0
@@ -283,8 +287,19 @@ export class Swarm {
     for (const w of this.routingWarnings) warn(w, true)
     const origins: Record<string, Record<string, FieldOrigin>> = {}
     const allowlist = this.allowlist()
+    const followKey = this.config.followHost ? allowlistKey(allowlist) : undefined
+    this.followKey = followKey
     let inputs = this.config.profiles
-    if (inputs.length === 0) {
+    const following = this.config.followHost && allowlist.kind === 'routes'
+    if (this.config.followHost && allowlist.kind !== 'routes') warn(noFollowText(allowlist, language))
+    if (following) {
+      const merged = followAllowlist(inputs, allowlist.routes)
+      if (inputs.length === 0) warn(L('没有配置模型档案；已从 Host 子代理模型白名单生成中性档案。档位先按 standard，启用价格源（prices.litellm）后按价格定档；也可以在 dsh-swarm 配置里手写 tier/price/strengths。', 'No model profiles are configured; neutral profiles were generated from the Host subagent model allowlist. Tiers start at standard and follow the price once a price source (prices.litellm) is enabled; you can also write tier/price/strengths by hand in the dsh-swarm config.'))
+      else if (merged.generated.length > 0) warn(followGeneratedText(merged.generated, language))
+      for (const o of merged.offline) warn(offlineText(o, language))
+      for (const d of merged.duplicates) warn(duplicateRouteText(d, language))
+      inputs = merged.inputs
+    } else if (inputs.length === 0) {
       if (allowlist.kind === 'routes') {
         inputs = profilesFromRoutes(allowlist.routes)
         warn(L('没有配置模型档案；已从 Host 子代理模型白名单生成中性档案。档位先按 standard，启用价格源（prices.litellm）后按价格定档；也可以在 dsh-swarm 配置里手写 tier/price/strengths。', 'No model profiles are configured; neutral profiles were generated from the Host subagent model allowlist. Tiers start at standard and follow the price once a price source (prices.litellm) is enabled; you can also write tier/price/strengths by hand in the dsh-swarm config.'))
@@ -395,7 +410,8 @@ export class Swarm {
     const unlisted = allowlistNotices(normalized.profiles, allowlist)
     const unlistedTexts = allowlist.kind === 'invalid' ? [allowlistInvalidText(allowlist.error, language)] : unlisted.map(n => allowlistText(n, language))
     for (const text of unlistedTexts) warn(text, true)
-    if (this.disposed) return warnings
+    // A load for a newer allowlist started meanwhile: its profiles replace these, so these must not overwrite them.
+    if (this.disposed || this.followKey !== followKey) return warnings
     const resolvedBefore = new Set(this.unresolved.map(f => f.id))
     this.unresolved = failures.filter(f => !unlisted.some(n => n.profile === f.id))
     this.profiles = normalized.profiles
@@ -426,7 +442,8 @@ export class Swarm {
   get routeNotices(): RouteNotice[] {
     const allowlist = this.allowlist()
     return [
-      ...allowlist.kind === 'invalid' ? [{ kind: 'allowlist-invalid' as const, error: allowlist.error }] : allowlistNotices(this.profiles, allowlist),
+      // Following the allowlist, a route outside it is an offline profile (not loaded), not a notice.
+      ...allowlist.kind === 'invalid' ? [{ kind: 'allowlist-invalid' as const, error: allowlist.error }] : this.config.followHost ? [] : allowlistNotices(this.profiles, allowlist),
       ...this.unresolved.map((f): RouteNotice => ({
         kind: 'catalog', profile: f.id, route: f.route, error: f.message, attempt: this.retriesDone, max: CATALOG_RETRY_MS.length,
         ...this.retryAt !== undefined ? { nextAt: this.retryAt } : {}, gaveUp: this.retryGaveUp,
@@ -550,6 +567,25 @@ export class Swarm {
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), ms); (timer as { unref?: () => void }).unref?.() })
     try { return await Promise.race([this.firstLoad.then(() => true as const), timeout]) } finally { clearTimeout(timer) }
+  }
+
+  /**
+   * followHost: rebuild the profiles from the local caches when the Host allowlist changed since the last load
+   * (the Host does not reload this plugin when the allowlist changes). Prices and boards are not refetched.
+   * Calls during a reload share it; waits at most `ms`. The new key is recorded when the load starts, so a
+   * failed load is not repeated until the allowlist changes again. Never rejects.
+   */
+  async reloadIfAllowlistChanged(ms = READY_WAIT_MS): Promise<void> {
+    if (this.disposed || this.followKey === undefined) return
+    if (!this.followLoad) {
+      if (allowlistKey(this.allowlist()) === this.followKey) return
+      this.followLoad = this.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
+        .then(() => undefined, (error: unknown) => { this.log.warn(tr(this.config.language)(`dsh-swarm: 白名单变化后重新加载档案失败：${String(error)}`, `dsh-swarm: reloading profiles after an allowlist change failed: ${String(error)}`)) })
+        .finally(() => { this.followLoad = undefined })
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, ms); (timer as { unref?: () => void }).unref?.() })
+    try { await Promise.race([this.followLoad, timeout]) } finally { clearTimeout(timer) }
   }
 
   // ── price clock ─────────────────────────────────────────────────────────
@@ -962,6 +998,7 @@ export class Swarm {
 
   policyText(agent: Agent | undefined): string {
     if (!agent || !this.config.enabled) return ''
+    void this.reloadIfAllowlistChanged() // synchronous caller: starts the reload, this text uses the current profiles
     const depth = depthOf(agent)
     const nativeTakeover = this.config.nativeSubagent === 'takeover'
     const escalation = this.config.escalation?.relay !== false
@@ -976,6 +1013,7 @@ export class Swarm {
 
   depthText(agent: Agent | undefined): string {
     if (!agent || !this.config.enabled || !this.config.depthContext) return ''
+    void this.reloadIfAllowlistChanged()
     const root = this.rootId(agent)
     const t = this.treeFree(agent, root)
     const ceiling = this.effortCeiling(agent)
@@ -1004,6 +1042,7 @@ export class Swarm {
 
   private decide(args: DelegateArgs, parent: Agent, root: string, exclude?: Set<string>, allowDowngrade = false): Decision {
     this.ensurePrices()
+    void this.reloadIfAllowlistChanged()
     // Synchronous: callers that can await fold running children first (delegate, act retry). The queue drain
     // and the settlement auto-retry run synchronously and use the windows as last folded.
     const allowlist = this.allowlist()
@@ -1040,6 +1079,7 @@ export class Swarm {
   async delegate(args: DelegateArgs, parent: Agent, signal: AbortSignal): Promise<DelegateResult> {
     const L = tr(this.config.language)
     if (!await this.waitReady()) this.log.warn(L('dsh-swarm: 档案仍在加载（价格表或榜单拉取中），这次先按已有档案选路', 'dsh-swarm: profiles are still loading (price table or boards being fetched); routing with the profiles available now'))
+    await this.reloadIfAllowlistChanged()
     const maxDepth = this.maxDepth()
     const depth = depthOf(parent)
     if (maxDepth !== undefined && depth + 1 > maxDepth) {

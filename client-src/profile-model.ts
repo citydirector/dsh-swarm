@@ -6,7 +6,7 @@
  * the drafts into path edits that name only what the user changed: an untouched key is never sent, a reset
  * removes the key, and adopting an automatic value writes that one value. Profiles are addressed by id.
  */
-import { PRICE_KEYS, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, WATCH_PATH, fieldKind, formatField, parseField } from '../src/profile-fields.ts'
+import { PRICE_KEYS, SETTINGS_ROUTE, SETTINGS_SAVE_ROUTE, WATCH_PATH, fieldKind, formatField, parseField, profileIdOf } from '../src/profile-fields.ts'
 import type { FieldState, LogFilter, PriceKey, ProfileOp, ProfileRow, ProfileSettingsData, SourceId } from '../src/profile-fields.ts'
 import type { ProfilePriceInput } from '../src/types.ts'
 
@@ -63,6 +63,13 @@ export interface ProfileShell {
 export type Notice = 'copied' | 'copy-failed' | 'opened' | 'open-failed'
 
 interface Staged { clear: boolean; text: string; value?: RouteValue; tou?: TouDraft }
+
+/** A profile staged for creation: written to the config as `{ id, route }` on save. */
+export interface NewProfile { id: string; route: RouteValue }
+/** The add form: the route picked from the allowlist and the id text (prefilled from the route until the user types one). */
+export interface NewDraft { route?: RouteValue; id: string; edited: boolean }
+/** Why the add form cannot be committed; undefined = it can. */
+export type NewIdError = 'no-route' | 'empty' | 'taken'
 
 /** One time window of a period, as text the user types. `days` is a list such as `1,2,3` or `mon,tue`; empty = every day. */
 export interface WindowDraft { from: string; to: string; days: string; timezone: string }
@@ -205,6 +212,12 @@ export class ProfileForm {
   private status: ProfileShell['status'] = 'loading'
   /** profile id → field key → draft. Extra keys: `price` (reset of the whole price) and `watch` (removal of the watch entry). */
   private readonly staged = new Map<string, Map<string, Staged>>()
+  /** Profiles staged for deletion (config entry and version watch go on save). */
+  private readonly removals = new Set<string>()
+  /** Ids a delete-confirmation is open for; confirming moves them to `removals`. */
+  private confirming: string[] | undefined
+  private readonly additions: NewProfile[] = []
+  private draftNew: NewDraft = { id: '', edited: false }
   private readonly listeners = new Set<() => void>()
   private readonly notices = new Map<string, Notice>()
   private readonly wait: (ms: number) => Promise<void>
@@ -510,9 +523,108 @@ export class ProfileForm {
   }
 
   discard(): void {
-    if (this.staged.size === 0 && this.error === undefined) return
+    if (!this.hasStaged() && this.error === undefined) return
     this.staged.clear()
+    this.removals.clear()
+    this.confirming = undefined
+    this.additions.length = 0
+    this.draftNew = { id: '', edited: false }
     this.error = undefined; this.errorWhy = undefined
+    this.bump()
+  }
+
+  private hasStaged(): boolean {
+    return this.staged.size > 0 || this.removals.size > 0 || this.confirming !== undefined || this.additions.length > 0
+  }
+
+  // ── delete and add profiles ────────────────────────────────────────────────
+
+  /** Ids of the offline profiles (a written profile whose route the Host allowlist does not list), in card order. */
+  offlineIds(): string[] { return this.data?.profiles.filter(r => r.offline).map(r => r.id) ?? [] }
+  isRemoving(id: string): boolean { return this.removals.has(id) }
+  /** Ids the open delete confirmation lists; undefined = none is open. */
+  confirmingIds(): readonly string[] | undefined { return this.confirming }
+
+  /** Open the confirmation for these profiles. Only profiles written in the config can be deleted. */
+  askRemove(ids: readonly string[]): void {
+    const known = ids.filter(id => this.row(id)?.configured === true && !this.removals.has(id))
+    if (known.length === 0) return
+    this.confirming = known
+    this.bump()
+  }
+
+  cancelRemove(): void {
+    if (this.confirming === undefined) return
+    this.confirming = undefined
+    this.bump()
+  }
+
+  /** The confirmed profiles are staged for deletion (the save sends it); their other drafts are dropped. */
+  confirmRemove(): void {
+    const ids = this.confirming
+    if (!ids) return
+    for (const id of ids) { this.removals.add(id); this.staged.delete(id) }
+    this.confirming = undefined
+    this.error = undefined; this.errorWhy = undefined
+    this.bump()
+  }
+
+  unremove(id: string): void {
+    if (this.removals.delete(id)) this.bump()
+  }
+
+  /** Allowlist routes no profile uses yet, for a new profile. Empty while profiles follow the allowlist, or without a route list. */
+  addable(): RouteValue[] {
+    const data = this.data
+    if (!data || data.followHost === true || data.routes === null) return []
+    const used = [...data.profiles.map(r => r.fields.route?.value as RouteValue | undefined), ...this.additions.map(a => a.route)]
+    return data.routes.filter(r => !used.some(u => u?.provider === r.provider && u.model === r.model))
+  }
+
+  private takenIds(): Set<string> {
+    return new Set([...this.data?.profiles.map(r => r.id) ?? [], ...this.additions.map(a => a.id)])
+  }
+
+  /** The id a route gets when profiles are generated from the allowlist, made unique among the ids in use. */
+  suggestId(route: RouteValue): string {
+    const base = profileIdOf(route)
+    const taken = this.takenIds()
+    let id = base
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
+    return id
+  }
+
+  newDraft(): NewDraft { return this.draftNew }
+  newError(): NewIdError | undefined {
+    const d = this.draftNew
+    if (!d.route) return 'no-route'
+    const id = d.id.trim()
+    if (id === '') return 'empty'
+    return this.takenIds().has(id) ? 'taken' : undefined
+  }
+  setNewRoute(route: RouteValue): void {
+    const d = this.draftNew
+    this.draftNew = { route: { provider: route.provider, model: route.model }, id: d.edited ? d.id : this.suggestId(route), edited: d.edited }
+    this.bump()
+  }
+  setNewId(text: string): void {
+    this.draftNew = { ...this.draftNew, id: text, edited: true }
+    this.bump()
+  }
+  /** Stage the profile of the add form; refused while `newError` says why. */
+  commitNew(): void {
+    const d = this.draftNew
+    if (this.newError() !== undefined || !d.route) return
+    this.additions.push({ id: d.id.trim(), route: d.route })
+    this.draftNew = { id: '', edited: false }
+    this.error = undefined; this.errorWhy = undefined
+    this.bump()
+  }
+  additionsStaged(): readonly NewProfile[] { return this.additions }
+  removeAddition(id: string): void {
+    const i = this.additions.findIndex(a => a.id === id)
+    if (i < 0) return
+    this.additions.splice(i, 1)
     this.bump()
   }
 
@@ -679,14 +791,17 @@ export class ProfileForm {
     const data = this.data
     if (!data) return []
     const out: Array<ProfileOp | undefined> = []
-    const materialize = data.profiles.some(r => !r.configured && this.writes(this.staged.get(r.id)))
+    // Following the allowlist, a generated profile that is edited becomes a written one on its own; the others stay generated.
+    const materialize = data.followHost !== true && data.profiles.some(r => !r.configured && this.writes(this.staged.get(r.id)))
     for (const row of data.profiles) {
+      if (this.removals.has(row.id)) { out.push({ op: 'unset', path: ['profiles', row.id] }); continue }
       const drafts = this.staged.get(row.id)
       if (!row.configured) {
-        if (materialize) out.push(this.newEntry(row, drafts))
+        if (materialize || (data.followHost === true && this.writes(drafts))) out.push(this.newEntry(row, drafts))
       } else if (drafts) out.push(...this.entryOps(row, drafts))
       if (drafts) out.push(...this.watchOps(row, drafts))
     }
+    for (const a of this.additions) out.push({ op: 'set', path: ['profiles', a.id], value: { id: a.id, route: { provider: a.route.provider, model: a.route.model } } })
     return out
   }
 
@@ -697,7 +812,7 @@ export class ProfileForm {
       dirty: plan.length > 0,
       invalid: plan.some(p => p === undefined),
       saving: this.saving,
-      staged: this.staged.size > 0,
+      staged: this.hasStaged(),
       ...this.error !== undefined ? { error: this.error } : {},
       ...this.errorWhy ? { errorCode: this.errorWhy.code, errorParams: this.errorWhy.params } : {},
     }
@@ -715,7 +830,7 @@ export class ProfileForm {
       reply = { ok: false, error: String((error as Error | undefined)?.message ?? error) }
     }
     this.saving = false
-    if (reply.ok) this.staged.clear()
+    if (reply.ok) { this.staged.clear(); this.removals.clear(); this.additions.length = 0; this.confirming = undefined }
     else {
       this.error = reply.error
       this.errorWhy = reply.code !== undefined ? { code: reply.code, params: reply.params ?? {} } : undefined

@@ -90,6 +90,11 @@ export const GROUP_BLOCKS: Record<string, SettingBlock[]> = {
     },
     { id: 'health', zh: '供应商故障', en: 'Provider failures', keys: ['health.autoRetry'] },
     {
+      id: 'follow', zh: '档案来源', en: 'Profile source',
+      note: [['模型档案要不要跟着 DSH 子代理模型白名单走。白名单是 DSH 子代理设置里允许选用的模型列表。', 'Whether the model profiles follow the DSH subagent model allowlist, the list of models the DSH subagent settings let a subagent name.']],
+      keys: ['followHost'],
+    },
+    {
       id: 'catalog', zh: '档案补全', en: 'Profile fill-in',
       note: [['档案缺上下文窗口、看图支持和可选思考强度时，从 DSH 模型目录补上。', 'Fills the missing context window, vision support and supported efforts of a profile from the DSH model catalog.']],
       keys: ['catalogAutofill'],

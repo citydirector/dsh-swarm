@@ -22,7 +22,7 @@ dsh-swarm 注册在 Host 层，对所有预设的代理都生效（官方预设�
 - **可选的 worktree 隔离**：子代理在各自的 git worktree 里工作，`swarm_merge` 串行合并，冲突时返回清单。
 - **提权转交**：子代理被拒绝的提权操作用 `swarm_escalate` 登记，清单逐层合并，最后作为一条提醒交给主代理。不放宽任何权限。
 - **会话面板与命令**：每个会话（web 和桌面版）多一个 `swarm` 标签页，显示子代理、档位占用、排队、用量和最近的分派。`/swarm-status` 输出同一份数据；`/swarm-scores` 列出档案、价格和能力分来源。
-- **设置页**：「设置 → 委派与模型分档」和插件行的配置页里能改全部开关和上限，中英文界面。保存只写改过的字段。某个档案的路由不在宿主子代理模型白名单里（配置问题，页面给出改法），或模型目录暂时查不到它（按 5、15、30、60、120 秒重试 5 次，期间思考强度和上下文长度按未知处理）时，「模型档案」顶部会出现警告框。宿主的白名单设置已开启但不可用（报错或列表为空）时，警告框最先提示这一条，swarm_delegate 也不会派发：宿主会拒绝所有指定了模型的子代理。
+- **设置页**：「设置 → 委派与模型分档」和插件行的配置页里能改全部开关和上限，中英文界面。保存只写改过的字段。某个档案的路由不在宿主子代理模型白名单里（配置问题，页面给出改法），或模型目录暂时查不到它（按 5、15、30、60、120 秒重试 5 次，期间思考强度和上下文长度按未知处理）时，「模型档案」顶部会出现警告框。档案卡片可以增删：`followHost` 关闭时，白名单里还没有档案的路由可以添加（id 可改）；开启时，删除一张路由在白名单里的手写卡，等于恢复为自动生成。离线卡片排在最后，一个按钮可全部删除（确认框列出将删除的 id，同时删掉对应的版本监测设置）。宿主的白名单设置已开启但不可用（报错或列表为空）时，警告框最先提示这一条，swarm_delegate 也不会派发：宿主会拒绝所有指定了模型的子代理。
 
 ## 安装
 
@@ -60,7 +60,7 @@ git+https://github.com/citydirector/dsh-swarm.git
       design: { preferred: [deep] }
 ```
 
-一个档案都没写时，dsh-swarm 会按 Host 的子代理模型白名单生成中性档案，并给出提醒。[`examples/mixed.patch.yml`](examples/mixed.patch.yml) 是多家混用的结构示意（全部用占位名），包括峰谷价和各模型的思考强度写法。[`docs/tiers-gemini.md`](docs/tiers-gemini.md) 用 Gemini 系列解释三个档位。
+档案默认跟随 Host 的子代理模型白名单（`followHost: true`）：白名单里每条没有档案的路由自动生成一个中性档案；你手写的档案按路由（provider 和 model 都相同）覆盖生成的，同一路由写了多条只认第一条，`enabled: false` 表示这条路由不用。白名单里增删模型，档案随之增删，不用重启。路由不在白名单里的手写档案标为「离线」：不参与派发，配置不动。`followHost: false` 时只用手写的档案，一个都没写才从白名单生成。白名单没开或无效时没有可跟随的名单，档案按配置加载。[`examples/mixed.patch.yml`](examples/mixed.patch.yml) 是多家混用的结构示意（全部用占位名），包括峰谷价和各模型的思考强度写法。[`docs/tiers-gemini.md`](docs/tiers-gemini.md) 用 Gemini 系列解释三个档位。
 
 内置任务类型：`search`、`mechanical-edit`、`summarize`（cheap）；`code-edit`、`test`、`web-research`、`long-read`、`vision`、`chinese-writing`、`review`（standard）；`refactor`、`debug-hard`、`design`、`math`（strong）。`routing` 可以按任务类型覆盖首选和备选档案。
 

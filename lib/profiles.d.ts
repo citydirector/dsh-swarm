@@ -41,6 +41,44 @@ export declare function coverageWarnings(profiles: readonly Profile[], policy: P
  * source can set it.
  */
 export declare function profilesFromRoutes(routes: readonly Route[]): ProfileInput[];
+type RouteRef = Pick<Route, 'provider' | 'model'>;
+/** A written profile whose route the Host allowlist does not list. `suggest`: an allowlist entry with the same model under another provider. */
+export interface FollowOffline {
+    id: string;
+    route: RouteRef;
+    suggest?: RouteRef;
+}
+/** A written profile that repeats the route of an earlier one (`of`). */
+export interface FollowDuplicate {
+    id: string;
+    route: RouteRef;
+    of: string;
+}
+export interface FollowResult {
+    /** Written profiles whose route is listed (config order, disabled ones included), then generated ones (allowlist order). */
+    inputs: ProfileInput[];
+    /** Ids of the generated inputs. */
+    generated: string[];
+    offline: FollowOffline[];
+    duplicates: FollowDuplicate[];
+}
+/**
+ * Profiles that follow the Host allowlist. A written profile is matched to the allowlist by route (provider and
+ * model both equal) and then overrides the generated one; the first written profile of a route wins, a disabled
+ * one still holds its route. Written profiles outside the allowlist are offline: not loaded, config untouched.
+ * Allowlist routes without a written profile get a neutral generated one whose id never equals a written id.
+ */
+export declare function followAllowlist(written: readonly ProfileInput[], routes: readonly Route[]): FollowResult;
+/** Host-log text of an offline profile, with the fix. */
+export declare function offlineText(o: FollowOffline, language?: Lang): string;
+/** Host-log text of a written profile that repeats an earlier profile's route. */
+export declare function duplicateRouteText(d: FollowDuplicate, language?: Lang): string;
+/** Host-log text when followHost is on but the allowlist is off or invalid, so there is nothing to follow. */
+export declare function noFollowText(allowlist: Exclude<AllowlistState, {
+    kind: 'routes';
+}>, language?: Lang): string;
+/** Host-log text when followHost generated profiles next to written ones. */
+export declare function followGeneratedText(ids: readonly string[], language?: Lang): string;
 /** The part of the DSH LLM service autofill reads. */
 export interface CatalogReader {
     resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<{
@@ -79,6 +117,8 @@ export type AllowlistState = {
     kind: 'invalid';
     error: string;
 };
+/** Identity of an allowlist state: the sorted routes, or the kind. Two states with the same key build the same followed profiles. */
+export declare function allowlistKey(allowlist: AllowlistState): string;
 /**
  * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds
  * on every load. Only a `routes` allowlist reports anything. The suggestion is an allowlist entry with

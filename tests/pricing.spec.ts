@@ -191,7 +191,7 @@ describe('swarm: clock, context notices, refresh warnings', () => {
   })
 
   it('reports a missing tier only when the price source did not fill it', async () => {
-    const cfg = make({ profiles: [
+    const cfg = make({ followHost: false, profiles: [
       { id: 'group-opus-5.5', route: { provider: 'gw', model: 'group/opus-5.5' }, strengths: { coding: 4 } },
       { id: 'unpriced', route: { provider: 'gw', model: 'zz-no-such-model' }, strengths: { coding: 3 } },
     ] })
@@ -205,7 +205,7 @@ describe('swarm: clock, context notices, refresh warnings', () => {
 
   it('a tier that changes with the period is announced and applied', async () => {
     const clock = { t: T(14, 23, 50) }
-    const cfg = Config({ catalogAutofill: false, ledger: { file: '' }, profiles: [
+    const cfg = Config({ followHost: false, catalogAutofill: false, ledger: { file: '' }, profiles: [
       { id: 'tou', route: { provider: 'p', model: 'm' }, price: { input: 2, output: 10, label: '峰时', periods: [{ label: '谷时', input: 0.2, output: 1, windows: [{ from: '00:00', to: '08:00' }] }] } },
     ] } as never) as never
     const s = new Swarm(ctxWith(), cfg, fetch, { now: () => clock.t })

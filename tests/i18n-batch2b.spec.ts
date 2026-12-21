@@ -41,7 +41,7 @@ const REFUSALS: Array<[code: string, config: Record<string, unknown>, ops: unkno
   ['bad-key', CONFIG, [set(['profiles', 'a', 'price', '__proto__'], 1)]],
   ['replace-profiles', CONFIG, [set(['profiles'], [])]],
   ['profiles-not-list', { profiles: 'expression' }, [set(['profiles', 'a', 'tier'], 'cheap')]],
-  ['no-delete-profile', CONFIG, [unset(['profiles', 'z'])]],
+  ['profile-missing', CONFIG, [unset(['profiles', 'z'])]],
   ['profile-exists', CONFIG, [set(['profiles', 'a'], { id: 'a', route: ROUTE })]],
   ['new-profile-needs-route', CONFIG, [set(['profiles', 'z'], { id: 'z' })]],
   ['profile-extra-key', CONFIG, [set(['profiles', 'z'], { id: 'z', route: ROUTE, notes: 'x' })]],

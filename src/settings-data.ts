@@ -13,7 +13,7 @@ import { hitRatio } from './usage.ts'
 import type { EffortPolicy } from './effort.ts'
 import type { PriceSchedule, PriceWindow } from './pricing.ts'
 import { priceOf } from './pricing.ts'
-import { withCacheHit } from './profiles.ts'
+import { followAllowlist, withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
 import { BOARD_SOURCES, PRICE_KEYS, ProfileOpError, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, logView } from './plugin-log.ts'
@@ -208,19 +208,35 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
   }
 }
 
-/** One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the config has none. */
-export function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>): ProfileRow[] {
+/**
+ * One card per config entry (disabled ones included, duplicates of an id dropped), or per generated profile when the
+ * config has none. `routes` is the Host allowlist when it is a route list: an entry outside it is offline and its card
+ * goes last. While profiles follow the allowlist, the routes it lists without an entry get a generated card after the
+ * entries, as the load generates them.
+ */
+export function profileRows(src: RowSource & Pick<SettingsSource, 'profiles'>, routes?: readonly Route[]): ProfileRow[] {
   const inputs = src.config.profiles ?? []
-  if (inputs.length === 0) return src.profiles.map(p => profileRow(p.id, undefined, p, src))
   const loaded = new Map(src.profiles.map(p => [p.id, p]))
+  const follow = Boolean(src.config.followHost) && routes !== undefined
+  const merged = follow ? followAllowlist(inputs, routes) : undefined
+  if (inputs.length === 0 && !follow) return src.profiles.map(p => profileRow(p.id, undefined, p, src))
+  const listed = (r: { provider: string; model: string }): boolean => routes === undefined || routes.some(a => a.provider === r.provider && a.model === r.model)
+  const duplicates = new Set(merged?.duplicates.map(d => d.id))
   const seen = new Set<string>()
   const rows: ProfileRow[] = []
+  const offline: ProfileRow[] = []
   for (const input of inputs) {
     if (seen.has(input.id)) continue
     seen.add(input.id)
-    rows.push(profileRow(input.id, input, loaded.get(input.id), src))
+    const row = profileRow(input.id, input, loaded.get(input.id), src)
+    if (!listed(input.route)) offline.push({ ...row, offline: true })
+    else rows.push(duplicates.has(input.id) ? { ...row, duplicate: true } : row)
   }
-  return rows
+  for (const id of merged?.generated ?? []) {
+    const p = loaded.get(id)
+    if (p) rows.push(profileRow(id, undefined, p, src))
+  }
+  return [...rows, ...offline]
 }
 
 export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | 'exists'> & { measured?: RowSource['measured']; now?: () => number } = {}): ProfileSettingsData {
@@ -231,7 +247,8 @@ export function settingsData(src: SettingsSource, env: Pick<FileEnv, 'patch' | '
   }
   return {
     v: 1,
-    profiles: profileRows(view),
+    followHost: Boolean(src.config.followHost),
+    profiles: profileRows(view, routes),
     ...src.routeNotices?.length ? { routeNotices: [...src.routeNotices] } : {},
     routes: routes ? routes.map(r => ({ provider: r.provider, model: r.model })) : null,
     files: fileRows(src.config, { ...env, cwds: src.ledgerCwds() }),

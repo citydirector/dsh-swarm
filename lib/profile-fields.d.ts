@@ -5,6 +5,8 @@
  */
 import type { ProfilePriceInput, Provenance, Route } from './types.ts';
 import type { HitSource } from './usage.ts';
+/** Profile id a route gets when a profile is generated from it (also the page's default for a new profile). */
+export declare function profileIdOf(route: Pick<Route, 'model'>): string;
 /** Exact Host routes of the settings page (below the Host's authenticated `/api` channel). */
 export declare const SETTINGS_ROUTE = "/api/dsh-swarm/settings";
 export declare const SETTINGS_SAVE_ROUTE = "/api/dsh-swarm/settings/save";
@@ -80,6 +82,10 @@ export interface ProfileRow {
     label: string;
     /** false = generated from the Host whitelist: the config has no entry yet. */
     configured: boolean;
+    /** A written profile whose route the Host allowlist does not list (only reported while the allowlist is a route list): not used for dispatch. */
+    offline?: boolean;
+    /** A written profile that repeats the route of an earlier one; ignored while profiles follow the allowlist. */
+    duplicate?: boolean;
     fields: Record<string, FieldState>;
     periods: PeriodRow[];
     /** Name of the price outside every period. */
@@ -170,6 +176,8 @@ export type RouteNotice = {
 };
 export interface ProfileSettingsData {
     v: 1;
+    /** Profiles follow the Host allowlist (`followHost`). Rows: loaded profiles, then offline ones last. */
+    followHost?: boolean;
     profiles: ProfileRow[];
     /** Profiles with an unusable route; absent when there are none or the plugin predates it. */
     routeNotices?: RouteNotice[];

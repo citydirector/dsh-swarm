@@ -11,6 +11,7 @@ import { priceOf, scheduleFromInput } from './pricing.ts'
 import type { Lang } from './i18n.ts'
 import { tr } from './i18n.ts'
 import type { RouteNotice } from './profile-fields.ts'
+import { profileIdOf } from './profile-fields.ts'
 
 const DEFAULT_COST: Record<Tier, number> = { cheap: 1, standard: 3, strong: 10 }
 
@@ -137,10 +138,95 @@ export function coverageWarnings(profiles: readonly Profile[], policy: Pick<Sele
  */
 export function profilesFromRoutes(routes: readonly Route[]): ProfileInput[] {
   return routes.map(route => ({
-    id: route.model.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(0, 40) || 'model',
+    id: profileIdOf(route),
     route: { provider: route.provider, model: route.model },
     origin: 'host-whitelist' as const,
   }))
+}
+
+type RouteRef = Pick<Route, 'provider' | 'model'>
+/** Exact route identity: provider and model both equal (a joined string would let `a/b` + `c` equal `a` + `b/c`). */
+const exactKey = (r: RouteRef): string => JSON.stringify([r.provider, r.model])
+
+/** A written profile whose route the Host allowlist does not list. `suggest`: an allowlist entry with the same model under another provider. */
+export interface FollowOffline { id: string; route: RouteRef; suggest?: RouteRef }
+/** A written profile that repeats the route of an earlier one (`of`). */
+export interface FollowDuplicate { id: string; route: RouteRef; of: string }
+
+export interface FollowResult {
+  /** Written profiles whose route is listed (config order, disabled ones included), then generated ones (allowlist order). */
+  inputs: ProfileInput[]
+  /** Ids of the generated inputs. */
+  generated: string[]
+  offline: FollowOffline[]
+  duplicates: FollowDuplicate[]
+}
+
+/**
+ * Profiles that follow the Host allowlist. A written profile is matched to the allowlist by route (provider and
+ * model both equal) and then overrides the generated one; the first written profile of a route wins, a disabled
+ * one still holds its route. Written profiles outside the allowlist are offline: not loaded, config untouched.
+ * Allowlist routes without a written profile get a neutral generated one whose id never equals a written id.
+ */
+export function followAllowlist(written: readonly ProfileInput[], routes: readonly Route[]): FollowResult {
+  const listed = new Set(routes.map(exactKey))
+  const claimed = new Map<string, string>()
+  const kept: ProfileInput[] = []
+  const offline: FollowOffline[] = []
+  const duplicates: FollowDuplicate[] = []
+  for (const input of written) {
+    const key = exactKey(input.route)
+    const route = { provider: input.route.provider, model: input.route.model }
+    if (!listed.has(key)) {
+      const same = routes.find(a => a.model === route.model)
+      offline.push({ id: input.id, route, ...same ? { suggest: { provider: same.provider, model: same.model } } : {} })
+    } else if (claimed.has(key)) duplicates.push({ id: input.id, route, of: claimed.get(key)! })
+    else { claimed.set(key, input.id); kept.push(input) }
+  }
+  const used = new Set(written.map(w => w.id))
+  const generated: ProfileInput[] = []
+  for (const route of routes) {
+    const key = exactKey(route)
+    if (claimed.has(key)) continue
+    const [input] = profilesFromRoutes([route]) as [ProfileInput]
+    let id = input.id
+    for (let n = 2; used.has(id); n++) id = `${input.id}-${n}`
+    used.add(id)
+    claimed.set(key, id)
+    generated.push({ ...input, id })
+  }
+  return { inputs: [...kept, ...generated], generated: generated.map(g => g.id), offline, duplicates }
+}
+
+/** Host-log text of an offline profile, with the fix. */
+export function offlineText(o: FollowOffline, language: Lang = 'zh'): string {
+  const L = tr(language)
+  const route = routeKey(o.route)
+  const fix = o.suggest
+    ? L(`白名单里有 ${routeKey(o.suggest)}：要用它，就把这个档案的 provider 改成 ${o.suggest.provider}；不用，就在设置页删除这个档案。`, `The allowlist has ${routeKey(o.suggest)}: to use it, change this profile's provider to ${o.suggest.provider}; otherwise delete this profile on the settings page.`)
+    : L('不用它，就在设置页删除这个档案；要用它，就把这个路由加进 DSH 子代理模型白名单。', 'If it is not needed, delete this profile on the settings page; to use it, add the route to the DSH subagent model allowlist.')
+  return L(`离线档案 ${o.id}：路由 ${route} 不在 DSH 子代理模型白名单里（followHost 已开启），不参与派发，配置没有改动。${fix}`, `Offline profile ${o.id}: route ${route} is not in the DSH subagent model allowlist (followHost is on), so it is not used for dispatch; the config is untouched. ${fix}`)
+}
+
+/** Host-log text of a written profile that repeats an earlier profile's route. */
+export function duplicateRouteText(d: FollowDuplicate, language: Lang = 'zh'): string {
+  return tr(language)(
+    `档案 ${d.id} 的路由 ${routeKey(d.route)} 与档案 ${d.of} 相同；followHost 开启时一条路由只认配置里的第一条，这个档案被忽略。在设置页删除它，或改成别的路由。`,
+    `Profile ${d.id} repeats the route ${routeKey(d.route)} of profile ${d.of}; with followHost on only the first one per route counts, so this profile is ignored. Delete it on the settings page or give it another route.`)
+}
+
+/** Host-log text when followHost is on but the allowlist is off or invalid, so there is nothing to follow. */
+export function noFollowText(allowlist: Exclude<AllowlistState, { kind: 'routes' }>, language: Lang = 'zh'): string {
+  const L = tr(language)
+  const why = allowlist.kind === 'off' ? L('DSH 没有开启子代理模型白名单', 'the DSH subagent model allowlist is off') : L(`白名单无效：${allowlist.error}`, `the allowlist is invalid: ${allowlist.error}`)
+  return L(`followHost 已开启，但没有可跟随的白名单（${why}）；档案按配置照常加载。`, `followHost is on but there is no allowlist to follow (${why}); profiles load from the config as usual.`)
+}
+
+/** Host-log text when followHost generated profiles next to written ones. */
+export function followGeneratedText(ids: readonly string[], language: Lang = 'zh'): string {
+  return tr(language)(
+    `followHost：白名单里没有手写档案的路由已生成中性档案：${ids.join('、')}。档位先按 standard，启用价格源（prices.litellm）后按价格定档。`,
+    `followHost: neutral profiles were generated for allowlist routes without a written profile: ${ids.join(', ')}. Tiers start at standard and follow the price once a price source (prices.litellm) is enabled.`)
 }
 
 /** The part of the DSH LLM service autofill reads. */
@@ -167,6 +253,11 @@ export interface CatalogFailure {
  * empty); the Host then rejects every dispatch that names a model.
  */
 export type AllowlistState = { kind: 'off' } | { kind: 'routes'; routes: Route[] } | { kind: 'invalid'; error: string }
+
+/** Identity of an allowlist state: the sorted routes, or the kind. Two states with the same key build the same followed profiles. */
+export function allowlistKey(allowlist: AllowlistState): string {
+  return allowlist.kind === 'routes' ? `routes:${[...new Set(allowlist.routes.map(exactKey))].sort().join('\n')}` : allowlist.kind
+}
 
 /**
  * Profiles whose route is not in the Host allowlist; dispatch skips them. Needs only the allowlist, so it holds

@@ -349,7 +349,6 @@ describe('applying path edits', () => {
       [[set(['profiles', 'nope', 'tier'], 'cheap')], /不在配置里/],
       [[set(['profiles', 'a', 'id'], 'z')], /id 不能/],
       [[set(['profiles', 'a', 'notes'], 'x')], /不改档案的 notes/],
-      [[unset(['profiles', 'a'])], /不删除档案/],
       [[unset(['profiles', 'a', 'route'])], /必填/],
       [[set(['profiles', 'a'], { id: 'a', route: { provider: 'p', model: 'm' } })], /已在配置里/],
       [[set(['profiles', 'x'], { id: 'x' })], /需要 id 和 route/],
@@ -1278,7 +1277,7 @@ describe('swarm: sources recorded when profiles load', () => {
     const url = 'https://prices.example/litellm.json'
     const fetch: FetchLike = (async (u: string) => ({ ok: u === url, status: u === url ? 200 : 404, text: async () => fx('litellm/prices-sample.json') })) as FetchLike
     const cacheFile = join(mkdtempSync(join(tmpdir(), 'swarm-settings-')), 'p.json')
-    const config = Config({ catalogAutofill: false, ledger: { file: '' }, prices: { litellm: { enabled: true, url, cacheFile, aliases: { 'group-deepseek-v4.1-flash': ['deepseek/deepseek-flash'] } } } } as never) as never
+    const config = Config({ followHost: false, catalogAutofill: false, ledger: { file: '' }, prices: { litellm: { enabled: true, url, cacheFile, aliases: { 'group-deepseek-v4.1-flash': ['deepseek/deepseek-flash'] } } } } as never) as never
     const swarm = new Swarm(ctx, config, fetch)
     expect(swarm.boardOrigins).toEqual({})
     await swarm.loadProfiles({ refreshPrices: true })
@@ -1562,7 +1561,7 @@ describe('hand-written time-of-use price replaces a flat catalog price, through 
 
   /** A Swarm over the shared price cache, with the catalog price still enabled. */
   const swarmOver = (cacheFile: string, profiles?: unknown[]) => {
-    const config = Config({ catalogAutofill: false, ledger: { file: '' }, ...profiles ? { profiles } : {}, prices: { litellm: { enabled: true, url, cacheFile, aliases: { [id]: ['claude-opus-5-5'] } } } } as never) as never
+    const config = Config({ followHost: false, catalogAutofill: false, ledger: { file: '' }, ...profiles ? { profiles } : {}, prices: { litellm: { enabled: true, url, cacheFile, aliases: { [id]: ['claude-opus-5-5'] } } } } as never) as never
     return new Swarm(ctx, config, fetch, { now: () => outside })
   }
 
