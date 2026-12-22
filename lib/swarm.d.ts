@@ -291,7 +291,8 @@ export declare class Swarm {
     ledgerCwds(): string[];
     /**
      * Profiles as this tree's routing sees them: priced with a cache-read price and a non-zero hit ratio,
-     * cost / tier / effort factors are folded (`withCacheHit`); everything else is the shared object itself.
+     * cost and effort factors are folded (`withCacheHit`; the tier stays the list-price tier, so the prompt and
+     * the routing name the same tier); everything else is the shared object itself.
      * With no cache price or hit ratio 0 the result is `this.profiles` unchanged.
      */
     profilesFor(root: string): Profile[];
@@ -364,6 +365,15 @@ export declare class Swarm {
      * takeover = every native call is a problem (denied), so all delegation goes through swarm_delegate.
      */
     guardNative(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined;
+    /** The Host default route for subagents started without a model, if the setting names one. */
+    private settingsDefaultRoute;
+    /**
+     * A native call without a model runs on the Host default route, else on the caller's own route. The Host checks
+     * its allowlist only for routes a call names, so a caller on an unchecked model would pass it on to the child.
+     * Such a call is denied in every mode but `allow` (it bypasses the Host setting, not just a routing hint), with
+     * the ways out. Undefined when the call names a model, the allowlist is off or invalid, or the route is unknown.
+     */
+    inheritedOffAllowlist(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined;
     merge(agent: Agent, names: string[] | undefined, cleanup: boolean): Promise<unknown>;
 }
 export { DEPTH_ORDER_FALLBACK, SECTION_ORDER };

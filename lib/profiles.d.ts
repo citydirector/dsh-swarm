@@ -157,13 +157,14 @@ export declare function deriveEffortCosts(profiles: Profile[], policy: Pick<Effo
 /** Whether the profile's relative cost was written by hand (`cost:`), not derived from a price. */
 export declare function userWrittenCost(p: Pick<Profile, 'provenance' | 'priceDriven'>): boolean;
 /**
- * A copy of the profile priced at cache hit ratio `hit`: cost and tier where they are derived from the
- * price, and price-derived effort factors. Returns the profile itself (same reference) when nothing would
- * change: hit 0, no price, no cache-read price, or a hand-written cost (written values are never folded).
- * The copy owns its provenance object, so deriving factors on it never touches the shared profile.
+ * A copy of the profile priced at cache hit ratio `hit`: cost where it is derived from the price, and
+ * price-derived effort factors. The tier stays the list-price tier. Returns the profile itself (same
+ * reference) when nothing would change: hit 0, no price, no cache-read price, or a hand-written cost
+ * (written values are never folded). The copy owns its provenance object, so deriving factors on it never
+ * touches the shared profile.
  */
 export declare function withCacheHit(p: Profile, hit: {
     ratio: number;
     source: string;
     calls?: number;
-}, thresholds: SelectionPolicy['tierThresholds'], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile;
+}, policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile;

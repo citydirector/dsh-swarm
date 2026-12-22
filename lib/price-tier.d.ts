@@ -24,4 +24,8 @@ export declare const costFromPrice: (price: Price, hit?: number) => number;
  * thresholds classifies prices, hand-written costs and effort-scaled costs alike.
  */
 export declare function tierFromCost(cost: number, thresholds: SelectionPolicy['tierThresholds']): Tier;
-export declare const tierFromPrice: (price: Price, thresholds: SelectionPolicy["tierThresholds"], hit?: number) => Tier;
+/**
+ * Tier from the list price. Cache hits change cost, not tier: the tier names a model's price class, and a
+ * tier that moved with the measured hit ratio would make the prompt and the routing disagree.
+ */
+export declare const tierFromPrice: (price: Price, thresholds: SelectionPolicy["tierThresholds"]) => Tier;

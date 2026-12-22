@@ -1514,7 +1514,7 @@ window.__ModuleLoader__.load({
           effortsHint: "用逗号或空格分隔，从低到高。",
           maxHint: "这个档案同时运行的子代理数上限，叠加在档位上限上；不写表示只受档位上限约束。",
           calls: (n) => `${n} 次调用`,
-          effective: (pct2, tier, cost) => `按缓存命中率 ${pct2} 折算后：${tier} · ${cost}（选路用这个）`,
+          effective: (pct2, cost) => `按缓存命中率 ${pct2} 折算后的相对成本：${cost}（选路用这个；档位不变）`,
           unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
           periods: "峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）",
           now: "当前时段",
@@ -1703,7 +1703,7 @@ window.__ModuleLoader__.load({
           effortsHint: "Separate with commas or spaces, least to greatest.",
           maxHint: "Subagents this profile may run at once, on top of the tier cap; unset means only the tier cap applies.",
           calls: (n) => `${n} calls`,
-          effective: (pct2, tier, cost) => `Folded at cache hit ratio ${pct2}: ${tier} · ${cost} (routing uses this)`,
+          effective: (pct2, cost) => `Relative cost folded at cache hit ratio ${pct2}: ${cost} (routing uses this; the tier stays)`,
           unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
           periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)',
           now: "Now",
@@ -2152,7 +2152,7 @@ window.__ModuleLoader__.load({
               routeRow(form, row, routes, disabled, l, t),
               fieldRow(form, row, "tier", t.tier, disabled, l, t),
               fieldRow(form, row, "cost", t.cost, disabled, l, t),
-              row.effective ? h("div", { key: "effective", style: S2.hint, "data-profile-effective": "" }, t.effective(formatPercent(row.effective.hitRatio), row.effective.tier, row.effective.cost)) : null
+              row.effective ? h("div", { key: "effective", style: S2.hint, "data-profile-effective": "" }, t.effective(formatPercent(row.effective.hitRatio), row.effective.cost)) : null
             ),
             sub("price", t.blocks.price, priceRow(form, row, disabled, l, t)),
             sub("strengths", t.blocks.strengths, ...strengthRows(form, row, known, disabled, l, t)),
@@ -4460,7 +4460,7 @@ window.__ModuleLoader__.load({
             ["关联", [
               "手写 price 始终优先。",
               "价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。",
-              "模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。卡片不属于任何会话，折算只用全局实测累计；某个会话里该档案的样本达到 usage.minCalls 后，那个会话的选路改用本会话实测，可能与卡片不同（/swarm-scores 显示的是当前会话的选路值）。"
+              "模型档案卡片的档位和相对成本是按标价算的。命中率只折算相对成本，不改变档位；折算后成本有变化时，卡片会另起一行写出折算后的成本，选路排序和有效成本用它。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。卡片不属于任何会话，折算只用全局实测累计；某个会话里该档案的样本达到 usage.minCalls 后，那个会话的选路改用本会话实测，可能与卡片不同（/swarm-scores 显示的是当前会话的选路值）。"
             ]],
             ["建议", [
               "默认关闭。",
@@ -4479,7 +4479,7 @@ window.__ModuleLoader__.load({
             ["Related", [
               "A handwritten price always wins.",
               "Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile's written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session's measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page.",
-              "A profile card's tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card's source label says so. A card belongs to no session, so it folds with the global measured totals only; once a session has usage.minCalls samples for the profile, routing in that session uses the session's own ratio, which can differ from the card (/swarm-scores shows the routing values of the current session)."
+              "A profile card's tier and relative cost are computed from the list price. The hit ratio folds only the relative cost, never the tier; when the folded cost differs, the card adds a line with it, and routing uses it for ranking and effective cost. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card's source label says so. A card belongs to no session, so it folds with the global measured totals only; once a session has usage.minCalls samples for the profile, routing in that session uses the session's own ratio, which can differ from the card (/swarm-scores shows the routing values of the current session)."
             ]],
             ["Advice", [
               "Off by default.",
