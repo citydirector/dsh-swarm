@@ -101,9 +101,8 @@ export function formatPercent(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`
 }
 
-/** Tier and relative cost routing uses once the cache hit ratio is folded in; given only when they differ from the list-price values. */
+/** Relative cost routing uses once the cache hit ratio is folded in (the tier stays the list-price tier); given only when it differs from the list-price cost. */
 export interface EffectiveRow {
-  tier: string
   cost: number
   hitRatio: number
   hitSource: SourceId

@@ -375,21 +375,20 @@ export function userWrittenCost(p: Pick<Profile, 'provenance' | 'priceDriven'>):
 }
 
 /**
- * A copy of the profile priced at cache hit ratio `hit`: cost and tier where they are derived from the
- * price, and price-derived effort factors. Returns the profile itself (same reference) when nothing would
- * change: hit 0, no price, no cache-read price, or a hand-written cost (written values are never folded).
- * The copy owns its provenance object, so deriving factors on it never touches the shared profile.
+ * A copy of the profile priced at cache hit ratio `hit`: cost where it is derived from the price, and
+ * price-derived effort factors. The tier stays the list-price tier. Returns the profile itself (same
+ * reference) when nothing would change: hit 0, no price, no cache-read price, or a hand-written cost
+ * (written values are never folded). The copy owns its provenance object, so deriving factors on it never
+ * touches the shared profile.
  */
-export function withCacheHit(p: Profile, hit: { ratio: number; source: string; calls?: number }, thresholds: SelectionPolicy['tierThresholds'], policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile {
+export function withCacheHit(p: Profile, hit: { ratio: number; source: string; calls?: number }, policy: Pick<EffortPolicy, 'deriveFromPrice' | 'thinkingRatio'>): Profile {
   const ratio = clampHit(hit.ratio)
   if (ratio === 0 || !p.price || p.price.cacheRead === undefined || userWrittenCost(p)) return p
   const costDriven = p.priceDriven?.cost === true || p.provenance.cost === 'online'
-  const tierDriven = p.priceDriven?.tier === true || p.provenance.tier === 'online'
   const copy: Profile = {
     ...p,
     provenance: { ...p.provenance },
     ...costDriven ? { cost: costFromPrice(p.price, ratio) } : {},
-    ...tierDriven ? { tier: tierFromPrice(p.price, thresholds, ratio) } : {},
     ...p.effortCost ? { effortCost: { ...p.effortCost } } : {},
     cacheHit: { ...hit, ratio },
   }

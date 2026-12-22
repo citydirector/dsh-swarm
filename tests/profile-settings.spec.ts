@@ -171,7 +171,7 @@ describe('profile rows', () => {
 
 // ── folded tier and cost ────────────────────────────────────────────────────
 
-describe('effective tier and cost (cache hit folded in)', () => {
+describe('effective cost (cache hit folded in)', () => {
   const measuredHit: HitChoice = { ratio: 0.974, source: 'global', calls: 40 }
 
   function cacheSample() {
@@ -191,11 +191,12 @@ describe('effective tier and cost (cache hit folded in)', () => {
     const s = cacheSample()
     const [hi] = profileRows(s) as [ProfileRow, ProfileRow, ProfileRow]
     const loaded = s.profiles.find(p => p.id === 'hi')!
-    const folded = withCacheHit(loaded, measuredHit, s.config.selection.tierThresholds, s.effort)
+    const folded = withCacheHit(loaded, measuredHit, s.effort)
     // The path ran: folding returned a copy with a lower cost, not the shared profile.
     expect(folded).not.toBe(loaded)
     expect(folded.cost).toBeLessThan(loaded.cost)
-    expect(hi.effective).toEqual({ tier: folded.tier, cost: folded.cost, hitRatio: 0.974, hitSource: 'measured-global' })
+    expect(hi.effective).toEqual({ cost: folded.cost, hitRatio: 0.974, hitSource: 'measured-global' })
+    expect(folded.tier).toBe(loaded.tier)
     // The editable fields keep the list-price values, which "make hand-written" writes.
     expect(hi.fields.cost!.value).toBe(loaded.cost)
     expect(hi.fields.tier!.value).toBe(loaded.tier)
@@ -829,16 +830,21 @@ describe('settings page with profiles', () => {
     expect(en).toContain('File locations')
   })
 
-  it('draws the folded tier and cost under the cost row, the hit ratio as percent, and why a ratio is the default', async () => {
+  it('draws the folded cost under the cost row, the hit ratio as percent, and why a ratio is the default', async () => {
     const data = pageData()
-    data.profiles[0]!.effective = { tier: 'standard', cost: 5.2, hitRatio: 0.974, hitSource: 'measured-global' }
+    data.profiles[0]!.effective = { cost: 5.2, hitRatio: 0.974, hitSource: 'measured-global' }
     const row = data.profiles[0]!
     const { form: folded } = await formOf(data)
     const zh = render(leafForm(), folded)
-    expect(zh).toContain('按缓存命中率 97.4% 折算后：standard · 5.2（选路用这个）')
-    expect(zh).toContain('data-profile-effective')
+    const line = (html: string) => html.slice(html.indexOf('data-profile-effective'), html.indexOf('data-profile-effective') + 200)
+    expect(line(zh)).toContain('97.4%')
+    expect(line(zh)).toContain('5.2')
+    // The tier is a list-price class: the folded line names no tier.
+    expect(line(zh)).not.toContain('standard')
     expect(zh).toContain('60.0%')
-    expect(render(leafForm(), folded, 'en')).toContain('Folded at cache hit ratio 97.4%: standard · 5.2 (routing uses this)')
+    const en = render(leafForm(), folded, 'en')
+    expect(line(en)).toContain('97.4%')
+    expect(line(en)).toContain('5.2')
     // No folded view in the data: no extra line.
     expect(render(leafForm(), (await formOf()).form)).not.toContain('data-profile-effective')
 

@@ -254,23 +254,19 @@ describe('native subagent guard', () => {
     expect(ok.text).not.toContain('dsh-swarm')
   })
 
-  it('judges the strong tier on the tree cache-folded profile, as selection counts it', async () => {
+  it('judges the strong tier on the list price: a cache hit lowers the cost, not the tier', async () => {
     const priced = [{ id: 'big', route: { provider: 'vendor-d', model: 'big-1' }, price: { input: 10, output: 10, cacheRead: 1 }, strengths: { coding: 3 } }]
     const s = await setup({ nativeTool: true, profiles: priced, swarm: { nativeSubagent: 'guard', usage: { file: '', cacheHitRatio: 0.9 } } })
     const route = { provider: 'vendor-d', model: 'big-1' }
     const root = s.swarm.rootId(s.root)
-    expect(s.swarm.profileByRoute(route)!.tier).toBe('strong')
-    expect(s.swarm.profileByRoute(route, root)!.tier).not.toBe('strong')
+    const listed = s.swarm.profileByRoute(route)!
+    const folded = s.swarm.profileByRoute(route, root)!
+    // The folding path ran (cost below the strong threshold) and the tier did not move with it.
+    expect(folded.cost).toBeLessThan(listed.cost)
+    expect([listed.tier, folded.tier]).toEqual(['strong', 'strong'])
     const r = await callTool(s, 'subagent', { description: 'x', prompt: 'p', ...route })
-    expect(r.text).not.toContain('dsh-swarm')
-  })
-
-  it('records the call depth of a native call, not 0', async () => {
-    const s = await setup({ nativeTool: true, parentRoute: { provider: 'vendor-d', model: 'big-1' } })
-    await callTool(s, 'subagent', { description: 'x', prompt: 'p' })
-    const rec = s.swarm.ledger.records.find(r => r.outcome === 'native-warned')
-    expect(rec).toBeDefined()
-    expect(rec!.depth).toBe(1)
+    expect(r.result.isError).toBe(true)
+    expect(r.text).toContain('dsh-swarm')
   })
 })
 

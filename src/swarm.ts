@@ -913,15 +913,15 @@ export class Swarm {
 
   /**
    * Profiles as this tree's routing sees them: priced with a cache-read price and a non-zero hit ratio,
-   * cost / tier / effort factors are folded (`withCacheHit`); everything else is the shared object itself.
+   * cost and effort factors are folded (`withCacheHit`; the tier stays the list-price tier, so the prompt and
+   * the routing name the same tier); everything else is the shared object itself.
    * With no cache price or hit ratio 0 the result is `this.profiles` unchanged.
    */
   profilesFor(root: string): Profile[] {
-    const thresholds = this.config.selection.tierThresholds
     let changed = false
     const out = this.profiles.map((p) => {
       if (!p.price || p.price.cacheRead === undefined) return p
-      const q = withCacheHit(p, this.hitFor(root, p), thresholds, this.effort)
+      const q = withCacheHit(p, this.hitFor(root, p), this.effort)
       if (q !== p) changed = true
       return q
     })

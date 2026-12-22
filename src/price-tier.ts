@@ -41,4 +41,8 @@ export function tierFromCost(cost: number, thresholds: SelectionPolicy['tierThre
   return 'cheap'
 }
 
-export const tierFromPrice = (price: Price, thresholds: SelectionPolicy['tierThresholds'], hit = 0): Tier => tierFromCost(blendedPrice(price, hit), thresholds)
+/**
+ * Tier from the list price. Cache hits change cost, not tier: the tier names a model's price class, and a
+ * tier that moved with the measured hit ratio would make the prompt and the routing disagree.
+ */
+export const tierFromPrice = (price: Price, thresholds: SelectionPolicy['tierThresholds']): Tier => tierFromCost(blendedPrice(price), thresholds)

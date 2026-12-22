@@ -33,7 +33,7 @@ describe('cache-aware price → cost', () => {
     for (const p of PRICES) {
       expect([p, blendedPrice(p), blendedPrice(p, 0)]).toEqual([p, oldBlended(p), oldBlended(p)])
       expect([p, costFromPrice(p), costFromPrice(p, 0)]).toEqual([p, oldCost(p), oldCost(p)])
-      expect([p, tierFromPrice(p, thresholds), tierFromPrice(p, thresholds, 0)]).toEqual([p, oldTier(p), oldTier(p)])
+      expect([p, tierFromPrice(p, thresholds)]).toEqual([p, oldTier(p)])
       expect(factorsFromPrice(p, DEFAULT_THINKING_RATIO, EFFORT_LEVELS)).toEqual(oldFactors(p, EFFORT_LEVELS))
       expect(factorsFromPrice(p, DEFAULT_THINKING_RATIO, EFFORT_LEVELS, 0)).toEqual(oldFactors(p, EFFORT_LEVELS))
     }
@@ -45,8 +45,10 @@ describe('cache-aware price → cost', () => {
     expect(blendedPrice(p, 0.5)).toBeLessThan(blendedPrice(p))
     expect(blendedPrice(p, 0.9)).toBeLessThan(blendedPrice(p, 0.5))
     expect(costFromPrice(p, 0.9)).toBeLessThan(costFromPrice(p))
-    // 3·4+20 = 32 → blended 8 (strong); h=0.9: input 0.76 → (2.28+20)/4 = 5.57 (standard).
-    expect([tierFromPrice(p, thresholds), tierFromPrice(p, thresholds, 0.9)]).toEqual(['strong', 'standard'])
+    // 3·4+20 = 32 → blended 8; h=0.9: input 0.76 → (2.28+20)/4 = 5.57. The cost falls below the strong
+    // threshold, but the tier is a list-price class and stays strong.
+    expect(blendedPrice(p, 0.9)).toBeLessThan(thresholds.strong)
+    expect(tierFromPrice(p, thresholds)).toBe('strong')
     // Thinking is output: a cheaper input makes thinking a larger share, so high-effort factors rise.
     expect(factorsFromPrice(p, DEFAULT_THINKING_RATIO, ['high'], 0.9).high!).toBeGreaterThan(factorsFromPrice(p, DEFAULT_THINKING_RATIO, ['high']).high!)
   })
@@ -56,7 +58,6 @@ describe('cache-aware price → cost', () => {
     for (const h of [0.1, 0.5, 1]) {
       expect(effectiveInput(p, h)).toBe(2)
       expect(costFromPrice(p, h)).toBe(oldCost(p))
-      expect(tierFromPrice(p, thresholds, h)).toBe(oldTier(p))
     }
   })
 
@@ -70,18 +71,18 @@ describe('cache-aware price → cost', () => {
 })
 
 describe('profiles with cache prices', () => {
-  it('withCacheHit folds price-derived cost and tier into a copy; the shared profile is untouched', () => {
+  it('withCacheHit folds price-derived cost into a copy and keeps the list-price tier; the shared profile is untouched', () => {
     const { profiles } = normalizeProfiles([{ id: 'p', route: { provider: 'v', model: 'm' }, price: { input: 4, output: 20, cacheRead: 0.4 }, strengths: { coding: 3 } }], policy)
     const p = profiles[0]!
     expect(p.price).toEqual({ input: 4, output: 20, cacheRead: 0.4 })
     expect([p.cost, p.tier]).toEqual([8, 'strong'])
-    const q = withCacheHit(p, { ratio: 0.9, source: 'session', calls: 30 }, thresholds, effortPolicy)
+    const q = withCacheHit(p, { ratio: 0.9, source: 'session', calls: 30 }, effortPolicy)
     expect(q).not.toBe(p)
-    expect([q.cost, q.tier, q.cacheHit]).toEqual([5.6, 'standard', { ratio: 0.9, source: 'session', calls: 30 }])
+    expect([q.cost, q.tier, q.cacheHit]).toEqual([5.6, 'strong', { ratio: 0.9, source: 'session', calls: 30 }])
     expect([p.cost, p.tier, p.cacheHit]).toEqual([8, 'strong', undefined])
     expect(q.provenance).not.toBe(p.provenance)
     // Ratio 0 is the identity (same reference).
-    expect(withCacheHit(p, { ratio: 0, source: 'user-global' }, thresholds, effortPolicy)).toBe(p)
+    expect(withCacheHit(p, { ratio: 0, source: 'user-global' }, effortPolicy)).toBe(p)
   })
 
   it('a hand-written cost is never folded; a cost derived from a hand-written price is', () => {
@@ -91,8 +92,8 @@ describe('profiles with cache prices', () => {
     ], policy)
     const [written, derived] = profiles as [typeof profiles[0], typeof profiles[0]]
     expect([userWrittenCost(written), userWrittenCost(derived)]).toEqual([true, false])
-    expect(withCacheHit(written, { ratio: 0.9, source: 'user-profile' }, thresholds, effortPolicy)).toBe(written)
-    expect(withCacheHit(derived, { ratio: 0.9, source: 'user-profile' }, thresholds, effortPolicy).cost).toBeLessThan(derived.cost)
+    expect(withCacheHit(written, { ratio: 0.9, source: 'user-profile' }, effortPolicy)).toBe(written)
+    expect(withCacheHit(derived, { ratio: 0.9, source: 'user-profile' }, effortPolicy).cost).toBeLessThan(derived.cost)
   })
 
   it('keeps the hand-written per-profile cacheHitRatio with user provenance', () => {

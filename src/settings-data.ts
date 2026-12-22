@@ -132,14 +132,14 @@ export type RowSource = Pick<SettingsSource, 'config' | 'boardOrigins' | 'global
 }
 
 /**
- * Tier and cost as routing sees them (`withCacheHit`, the function `profilesFor` uses with the same hit
- * choice), only when folding changes one of them.
+ * Cost as routing sees it (`withCacheHit`, the function `profilesFor` uses with the same hit choice), only
+ * when folding changes it. The tier is the list-price tier either way.
  */
 function effectiveOf(loaded: Profile | undefined, hit: HitChoice, src: RowSource): EffectiveRow | undefined {
   if (!loaded || !src.effort) return undefined
-  const folded = withCacheHit(loaded, hit, src.config.selection.tierThresholds, src.effort)
-  if (folded === loaded || (folded.tier === loaded.tier && folded.cost === loaded.cost)) return undefined
-  return { tier: folded.tier, cost: folded.cost, hitRatio: folded.cacheHit?.ratio ?? hit.ratio, hitSource: hitSource(hit.source) }
+  const folded = withCacheHit(loaded, hit, src.effort)
+  if (folded === loaded || folded.cost === loaded.cost) return undefined
+  return { cost: folded.cost, hitRatio: folded.cacheHit?.ratio ?? hit.ratio, hitSource: hitSource(hit.source) }
 }
 
 /** Why the hit ratio is the default although the profile has recorded usage (see `chooseHitRatio`): too few calls, or no input-side tokens. */
