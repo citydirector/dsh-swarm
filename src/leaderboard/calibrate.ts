@@ -16,6 +16,7 @@ import { arcPrizeAdapter } from './arc-prize.ts'
 import { lechmazurAdapter } from './lechmazur.ts'
 import { openCompassAdapter } from './opencompass.ts'
 import { Ledger } from '../state.ts'
+import { fetchErrorText } from '../fetch-text.ts'
 import type { Lang } from '../i18n.ts'
 import { tr } from '../i18n.ts'
 
@@ -104,6 +105,8 @@ export interface ServedVersion {
   inferred: boolean
   /** Day the value was cached, when no source could be read this time. */
   cachedAt?: string
+  /** Found without a watch entry: a match is routine and is reported as an ordinary line, not as a notice. */
+  automatic?: true
 }
 
 /** A 4-digit (MMDD), 6-digit or 8-digit (YYYYMMDD) all-numeric token: a date-version suffix. */
@@ -292,7 +295,7 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
       if (picked === 'many') noteA(L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，榜上有多行对应这个版本（${join([...hits.keys()].slice(0, 6))}），未采用。请在别名表里写准确的名字。`, `${source}: profile ${profile.id} is currently ${sText(served)}; several board rows match this version (${join([...hits.keys()].slice(0, 6))}); not used. Write the exact name in the alias table.`))
       else if (!picked) noteA(L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，榜上还没有 ${servedName(served)} 的成绩，保持原值。`, `${source}: profile ${profile.id} is currently ${sText(served)}; the board has no result for ${servedName(served, language)} yet; keeping the existing value.`))
       else {
-        note(served.inferred || served.cachedAt
+        ;(served.automatic ? (text: string) => { warnings.push(text) } : note)(served.inferred || served.cachedAt
           ? L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，已对上榜上的 ${picked.model}。`, `${source}: profile ${profile.id} is currently ${sText(served)}; matched board row ${picked.model}.`)
           : L(`${source}：档案 ${profile.id} 按 ${served.source} 确认当前为 ${sLabel(served)}，已对上榜上的 ${picked.model}。`, `${source}: profile ${profile.id} is confirmed by ${served.source} as ${sLabel(served)}; matched board row ${picked.model}.`))
         accept(profile, picked, 'alias', served)
@@ -535,8 +538,8 @@ export async function loadSnapshot(adapter: LeaderboardAdapter, ctx: AdapterCont
     } catch (error) {
       refreshFailed = true
       refreshWarning = staleDays !== undefined
-        ? L(`${title} 自动重新拉取失败（${(error as Error).message}），继续使用 ${staleDays} 天前的旧缓存；网络恢复后可用 /swarm-scores refresh 手动拉取。`, `${title} automatic refetch failed (${(error as Error).message}); keeping the ${staleDays}-day-old cache. Once the network is back, run /swarm-scores refresh to fetch it by hand.`)
-        : L(`${title} 拉取失败（${(error as Error).message}），改用本地缓存。`, `${title} fetch failed (${(error as Error).message}); using the local cache.`)
+        ? L(`${title} 自动重新拉取失败（${fetchErrorText(error)}），继续使用 ${staleDays} 天前的旧缓存；网络恢复后可用 /swarm-scores refresh 手动拉取。`, `${title} automatic refetch failed (${fetchErrorText(error)}); keeping the ${staleDays}-day-old cache. Once the network is back, run /swarm-scores refresh to fetch it by hand.`)
+        : L(`${title} 拉取失败（${fetchErrorText(error)}），改用本地缓存。`, `${title} fetch failed (${fetchErrorText(error)}); using the local cache.`)
       warn(refreshWarning, true)
     }
   }

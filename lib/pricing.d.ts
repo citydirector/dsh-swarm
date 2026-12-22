@@ -168,3 +168,12 @@ export declare function applyOnlinePrices(profiles: Profile[], snapshot: BoardSn
     language?: Lang;
     attention?: Set<string>;
 }): OnlinePriceReport;
+/**
+ * Price profiles whose own name found nothing, by their identity (see identity.ts): the maker's row of the price table, which has its off-peak windows, else the list price models.dev
+ * gives. A reseller row never stands in for the maker's.
+ */
+export declare function applyIdentityPrices(profiles: Profile[], identities: ReadonlyMap<string, BoardRow>, table: BoardSnapshot | undefined, opts?: {
+    language?: Lang;
+}): Array<OnlinePriceReport['applied'][number] & {
+    source: 'litellm' | 'modelsdev';
+}>;

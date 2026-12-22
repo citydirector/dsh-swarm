@@ -335,6 +335,7 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
         profile.defaultEffort = info.reasoning.defaultEffort
         profile.provenance.defaultEffort = 'catalog'
       }
+      if (info.name) profile.catalogName = info.name
       if (profile.label === profile.id && info.name) profile.label = `${profile.id} (${info.name})`
     } catch (error) {
       const failed = L(`档案 ${profile.id}（${routeKey(profile.route)}）在模型目录里解析失败：${(error as Error).message}`, `Profile ${profile.id} (${routeKey(profile.route)}) could not be resolved in the model catalog: ${(error as Error).message}`)

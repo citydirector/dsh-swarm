@@ -101,8 +101,17 @@ export interface PriceSourceConfig {
   timeoutMs: number
 }
 
+/** Model identities from models.dev (see identity.ts). Read only while online prices, or a board together with the version watch, are on. */
+export interface IdentityConfig {
+  enabled: boolean
+  maxAgeDays: number
+  cacheFile: string
+  timeoutMs: number
+}
+
 export interface PricesConfig {
   litellm: PriceSourceConfig
+  identity: IdentityConfig
   /** Runtime-context notice around a price switch. */
   notice: { leadMinutes: number; afterMinutes: number }
 }
@@ -407,7 +416,7 @@ export const Config: z<Config> = z.object({
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     versions: z.object({
-      enabled: z.boolean().default(false).description('上游版本监测：查出被监测档案的 API 名当前对应哪个发布版本，榜单分数只在版本对得上时套用。会联网。只对 watch 里列出的档案生效。'),
+      enabled: z.boolean().default(false).description('上游版本监测：查出被监测档案的 API 名当前对应哪个发布版本，榜单分数只在版本对得上时套用。会联网。watch 里列出的档案按各来源查询，其余档案用 prices.identity 认出的版本。'),
       sources: z.array(z.union(['models.dev', 'openrouter', 'huggingface'] as const)).default(['models.dev', 'openrouter']).description('数据源，按顺序回退。models.dev 直接给出 API 名当前的版本；openrouter 和 huggingface 只列出有哪些日期版本，取最新一版当作当前版本（推断，未直接核实）。前一个失败或没有该档案的条目时用下一个，并给出提示。'),
       watch: z.dict(z.object({
         modelsDev: z.string().description('models.dev 上的「提供方 id/模型 id」，写档案路由实际调用的官方 API 名，如 deepseek/deepseek-flash。不写就不查 models.dev。'),
@@ -431,6 +440,12 @@ export const Config: z<Config> = z.object({
       cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/litellm-prices.json').description('缓存文件。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。'),
       aliases: z.dict(z.array(z.string())).default({}).description('档案 id → 价格表里的键，如 deepseek/deepseek-flash。'),
       match: z.union(['segment', 'exact'] as const).default('segment'),
+      timeoutMs: z.natural().default(30_000),
+    }).default({} as never),
+    identity: z.object({
+      enabled: z.boolean().default(true).description('用 models.dev 认出中转改过名的模型（按模型 id，其次按显示名），再取厂商官方价；同时查出不带日期的 API 名当前是哪个日期版本。只在开启了在线价格，或同时开启了榜单和版本监测时联网。'),
+      maxAgeDays: z.natural().default(1).description('缓存按天过期，0 表示永不过期（没有缓存时仍拉一次）。'),
+      cacheFile: z.string().default('$DSH_HOME/.dsh-swarm/cache/modelsdev.json').description('缓存文件（原子写）。$DSH_HOME 是 DSH 数据目录，~/ 是用户目录。拉取失败时不写。'),
       timeoutMs: z.natural().default(30_000),
     }).default({} as never),
     notice: z.object({

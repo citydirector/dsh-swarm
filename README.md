@@ -95,6 +95,7 @@ Most fields are also on the settings page. Defaults:
 | `escalation.relay` | `true` | Register `swarm_escalate` and relay requests upward. |
 | `usage.cacheHitRatio` | unset | Global cache hit ratio. Unset means measured (`usage.minCalls` 20, `usage.windowCalls` 50). |
 | `prices.litellm.enabled` | `false` | Fill missing prices, including off-peak windows, from the LiteLLM price table. |
+| `prices.identity.enabled` | `true` | Identify models renamed by a gateway through models.dev. Online only while online prices, or a board together with the version watch, are on. |
 | `leaderboards.<source>.enabled` | `false` | Pull capability scores from that source (see below). |
 | `leaderboards.versions.enabled` | `false` | Check which dated release each watched API name serves now. |
 | `language` | `zh` | Language of prompt text and log messages: `zh` or `en`. |
@@ -117,11 +118,16 @@ All sources are off by default; enabling one allows network access. Results are 
 | [lechmazur/writing](https://github.com/lechmazur/writing), Creative Writing | `writing` | not stated |
 | OpenCompass official leaderboard, overall score | `chinese` | not stated |
 | [LiteLLM price table](https://github.com/BerriAI/litellm) | prices, cache prices, off-peak windows | MIT |
+| [models.dev](https://models.dev) | identity of renamed models, maker list prices | MIT |
 | models.dev, OpenRouter, Hugging Face (optional) | current release behind an API name | — |
+
+The files of LiteLLM and lechmazur are kept on GitHub and are read from the jsDelivr mirror when GitHub is unreachable; for Terminal-Bench the board on the tbench.ai home page is read instead.
+
+**Renamed models.** Gateways often rename models (`group/opus-5.5`, `reseller/deepseek-v4.1-flash-1214`). When a name does not match the price table, dsh-swarm identifies it by the canonical model ids of models.dev and takes the maker's price: from LiteLLM first (with off-peak windows), else from models.dev (without them). A reseller price never stands in, and an unknown name is not priced.
 
 When several boards write the same key, they apply in the order Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass; the later one wins. Map profile ids to board names with `leaderboards.<source>.aliases`. A board row with a different date version (`-1017`, `-20261214`) never counts for a profile on another version; `pinned` keeps a profile on its matched version.
 
-Vendors sometimes move an API name to a new release without renaming it. With `leaderboards.versions.watch`, dsh-swarm asks models.dev which release a profile's API name serves (verified), falling back to the newest release on OpenRouter or Hugging Face (inferred), and applies board scores only when the versions match:
+Vendors sometimes move an API name to a new release without renaming it. With `leaderboards.versions.watch`, dsh-swarm asks models.dev which release a profile's API name serves (verified), falling back to the newest release on OpenRouter or Hugging Face (inferred), and applies board scores only when the versions match. A profile without a watch entry that models.dev identifies as a dated release is matched to that release too:
 
 ```yaml
 leaderboards:

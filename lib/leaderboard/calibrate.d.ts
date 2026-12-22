@@ -68,6 +68,8 @@ export interface ServedVersion {
     inferred: boolean;
     /** Day the value was cached, when no source could be read this time. */
     cachedAt?: string;
+    /** Found without a watch entry: a match is routine and is reported as an ordinary line, not as a notice. */
+    automatic?: true;
 }
 /**
  * Split a trailing date-version token off a model name (after dropping the provider prefix):

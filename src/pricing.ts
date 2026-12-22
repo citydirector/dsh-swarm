@@ -13,7 +13,8 @@
  */
 import type { Price, Profile, SelectionPolicy, Tier } from './types.ts'
 import { costFromPrice, tierFromPrice } from './price-tier.ts'
-import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './leaderboard/types.ts'
+import type { BoardRow, BoardSnapshot, LeaderboardAdapter } from './leaderboard/types.ts'
+import { textFetcher } from './fetch-text.ts'
 import { matchProfiles } from './leaderboard/calibrate.ts'
 import type { Lang } from './i18n.ts'
 import { tr } from './i18n.ts'
@@ -327,13 +328,6 @@ export function rowsFromLiteLlm(table: Record<string, unknown>, language: Lang =
   return { rows, skipped }
 }
 
-async function getText(ctx: AdapterContext, url: string): Promise<string> {
-  const signal = ctx.signal ? AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.timeoutMs)]) : AbortSignal.timeout(ctx.timeoutMs)
-  const res = await ctx.fetch(url, { signal })
-  if (!res.ok) throw new Error(`GET ${url} → ${res.status}`)
-  return res.text()
-}
-
 export const liteLlmAdapter: LeaderboardAdapter = {
   id: 'litellm-prices',
   title: 'LiteLLM 价格表',
@@ -343,7 +337,7 @@ export const liteLlmAdapter: LeaderboardAdapter = {
   implemented: true,
   async fetchSnapshot(ctx, options) {
     const url = typeof options.url === 'string' && options.url ? options.url : LITELLM_URL
-    const { rows, skipped } = rowsFromLiteLlm(JSON.parse(await getText(ctx, url)) as Record<string, unknown>, ctx.language)
+    const { rows, skipped } = rowsFromLiteLlm(JSON.parse(await textFetcher(ctx)(url)) as Record<string, unknown>, ctx.language)
     const fetchedAt = new Date().toISOString()
     return { source: 'litellm', release: fetchedAt.slice(0, 10), fetchedAt, urls: [url], license: LITELLM_LICENSE, rows, mapping: {}, ...skipped.length ? { skipped } : {} } satisfies BoardSnapshot
   },
@@ -380,4 +374,25 @@ export function applyOnlinePrices(profiles: Profile[], snapshot: BoardSnapshot, 
     applied.push({ profile: p.id, model: row.model, how: how.get(p.id) ?? 'exact', periods: row.periods?.length ?? 0 })
   }
   return { applied, warnings }
+}
+
+/**
+ * Price profiles whose own name found nothing, by their identity (see identity.ts): the maker's row of the price table, which has its off-peak windows, else the list price models.dev
+ * gives. A reseller row never stands in for the maker's.
+ */
+export function applyIdentityPrices(profiles: Profile[], identities: ReadonlyMap<string, BoardRow>, table: BoardSnapshot | undefined, opts: { language?: Lang } = {}): Array<OnlinePriceReport['applied'][number] & { source: 'litellm' | 'modelsdev' }> {
+  const out: Array<OnlinePriceReport['applied'][number] & { source: 'litellm' | 'modelsdev' }> = []
+  for (const p of profiles) {
+    const id = identities.get(p.id)
+    if (p.price || p.provenance.price === 'user' || !id) continue
+    // The API entry of the maker first; the canonical id finds models the maker no longer lists on models.dev.
+    const keys = [id.source, id.model].flatMap(k => k ? [k.toLowerCase(), k.toLowerCase().replace(/^[^/]+\//, '')] : [])
+    const own = keys.map(k => table?.rows.find(r => r.price && r.model.toLowerCase() === k)).find(Boolean)
+    const row: BoardRow | undefined = own ?? (id.source && id.price ? { model: id.source, scores: {}, price: id.price } : undefined)
+    if (!row) continue
+    const source = own ? 'litellm' as const : 'modelsdev' as const
+    const snapshot: BoardSnapshot = { source, release: '', fetchedAt: '', urls: [], license: '', mapping: {}, rows: [row] }
+    for (const a of applyOnlinePrices([p], snapshot, { [p.id]: [row.model] }, { segment: false, ...opts.language ? { language: opts.language } : {} }).applied) out.push({ ...a, source })
+  }
+  return out
 }

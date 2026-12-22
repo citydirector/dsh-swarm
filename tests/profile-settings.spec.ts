@@ -244,7 +244,7 @@ describe('file locations', () => {
   it('shows $DSH_HOME paths expanded, with whether each file exists', () => {
     const patch = join(home, 'profiles', 'p', 'cordis.patch.yml')
     const rows = fileRows(defaults(), { patch, exists: p => p.endsWith('usage.json'), cwds: [join(home, 'ws1'), join(home, 'ws1'), join(home, 'ws2')] })
-    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'log', 'litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
+    expect(rows.map(r => r.id)).toEqual(['home', 'patch', 'usage', 'ledger', 'ledger', 'log', 'litellm', 'modelsdev', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'])
     const by = (id: string) => rows.filter(r => r.id === id)
     expect(by('home')[0]).toMatchObject({ configured: '$DSH_HOME', path: resolve(home) })
     expect(by('patch')[0]).toMatchObject({ path: resolve(patch), exists: false })

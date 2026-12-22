@@ -18,8 +18,9 @@
  * Scores stay on the board's own scale here. Like every other source they become 0–5 strengths in calibrate.ts:
  * percentile rank among the rows of this snapshot, times 5, one decimal. Only the order matters, not the scale.
  */
-import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
+import type { BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
 import { mappingOption, requireMappedRows } from './epoch.ts'
+import { textFetcher } from '../fetch-text.ts'
 
 export const LM_URL = 'https://raw.githubusercontent.com/lechmazur/writing/main/README.md'
 export const LM_HOMEPAGE = 'https://github.com/lechmazur/writing'
@@ -169,13 +170,6 @@ export function rowsFromLechmazur(markdown: string): WritingRows {
   return { rows, skipped, ...release ? { release } : {} }
 }
 
-async function getText(ctx: AdapterContext, url: string): Promise<string> {
-  const signal = ctx.signal ? AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.timeoutMs)]) : AbortSignal.timeout(ctx.timeoutMs)
-  const res = await ctx.fetch(url, { signal })
-  if (!res.ok) throw new Error(`GET ${url} → ${res.status}`)
-  return res.text()
-}
-
 export const lechmazurAdapter: LeaderboardAdapter = {
   id: 'lechmazur',
   title: 'lechmazur Writing',
@@ -185,7 +179,7 @@ export const lechmazurAdapter: LeaderboardAdapter = {
   async fetchSnapshot(ctx, options): Promise<BoardSnapshot> {
     const mapping = mappingOption(options.mapping) ?? LM_MAPPING
     const fetchedAt = new Date().toISOString()
-    const { rows, skipped, release } = rowsFromLechmazur(await getText(ctx, LM_URL))
+    const { rows, skipped, release } = rowsFromLechmazur(await textFetcher(ctx)(LM_URL))
     requireMappedRows('lechmazur', mapping, rows)
     return {
       source: 'lechmazur', release: release ?? fetchedAt.slice(0, 10), fetchedAt, urls: [LM_URL], license: LM_LICENSE,

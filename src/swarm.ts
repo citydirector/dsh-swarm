@@ -41,8 +41,8 @@ import { tr } from './i18n.ts'
 import type { Lang } from './i18n.ts'
 import { createWorktree, mergeSerial, removeWorktree } from './isolation.ts'
 import type { WorktreeEntry } from './isolation.ts'
-import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
-import type { CalibrationSource } from './leaderboard/calibrate.ts'
+import { ADAPTERS, baseKey, calibrateInOrder, loadSnapshot, versionBase } from './leaderboard/calibrate.ts'
+import type { CalibrationSource, LoadSnapshotResult, ServedVersion } from './leaderboard/calibrate.ts'
 import { EPOCH_MAPPING, mappingOption } from './leaderboard/epoch.ts'
 import { TB_MAPPING } from './leaderboard/terminal-bench.ts'
 import { ARC_MAPPING } from './leaderboard/arc-prize.ts'
@@ -50,13 +50,14 @@ import { LM_MAPPING } from './leaderboard/lechmazur.ts'
 import { OC_MAPPING } from './leaderboard/opencompass.ts'
 import { loadVersions } from './versions.ts'
 import type { VersionsResult } from './versions.ts'
-import { applyClock, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
+import { applyClock, applyIdentityPrices, applyOnlinePrices, liteLlmAdapter, nextChange, previewAt } from './pricing.ts'
+import { identifier, modelsDevAdapter, servedOf } from './identity.ts'
 import type { PriceChange } from './pricing.ts'
 import type { LedgerRow, RunRow, SwarmStatus, TierRow, WarningRow } from './status.ts'
 import { STATUS_VERSION, compact } from './status.ts'
 import { StatusPublisher } from './panel.ts'
 import type { Appender } from './panel.ts'
-import type { FetchLike } from './leaderboard/types.ts'
+import type { BoardRow, BoardSnapshot, FetchLike } from './leaderboard/types.ts'
 import { UsageBook, UsageStore, chooseHitRatio, hitRatio, priceRoutes, emptyTotals, addTotals } from './usage.ts'
 import type { HitChoice, SessionLike, SessionLog } from './usage.ts'
 import type { UsageStatus } from './status.ts'
@@ -330,6 +331,9 @@ export class Swarm {
     const pc = this.config.prices?.litellm
     const wantPrices = options.refreshPrices ?? options.refreshLeaderboard
     // All sources start together: offline, each waits up to its own timeout, and in series they would add up.
+    const logFailure = (res: LoadSnapshotResult): void => { if (res.refreshWarning) { failed.add(res.refreshWarning); this.log.warn(`dsh-swarm: ${res.refreshWarning}`) } }
+    const failed = new Set<string>()
+    const priceByName = (profiles: Profile[], snapshot: BoardSnapshot) => applyOnlinePrices(profiles, snapshot, pc!.aliases, { segment: pc!.match === 'segment', label: L(`LiteLLM 价格表（${snapshot.release}）`, `LiteLLM price table (${snapshot.release})`), language, attention })
     const priceRefresh = wantPrices === true ? true : wantPrices === 'if-stale' ? 'if-stale' as const : false
     const pricesLoad = pc?.enabled ? loadSnapshot(liteLlmAdapter, { fetch: this.fetchImpl, timeoutMs: pc.timeoutMs, language }, { url: pc.url }, pc.cacheFile, priceRefresh, { maxAgeDays: pc.maxAgeDays, attention }) : undefined
     // Score boards (Epoch, Terminal-Bench, ARC Prize, lechmazur, OpenCompass) share one config shape. Each has its own startup refresh
@@ -353,17 +357,40 @@ export class Swarm {
         wantVersions === true ? true : wantVersions === 'if-stale' ? 'if-stale' : false, this.now())
         .catch((error: unknown): VersionsResult => ({ served: {}, dates: {}, unverified: {}, notices: [L(`上游版本监测出错（${String((error as Error)?.message ?? error)}），这次按原有的版本守卫处理。`, `Upstream version watch failed (${String((error as Error)?.message ?? error)}); the ordinary version guard applies this time.`)], info: [], fetched: false }))
       : undefined
+    // Identities serve prices and boards alike. The file is large and changes slowly, so a start never forces it.
+    const ic = this.config.prices?.identity
+    const wantIdentity = options.refreshLeaderboard === true ? true : options.refreshLeaderboard === 'if-stale' || wantPrices ? 'if-stale' as const : false
+    const identityLoad = ic?.enabled && (pc?.enabled || (vc?.enabled && boardOn())) && normalized.profiles.length > 0
+      ? loadSnapshot(modelsDevAdapter, { fetch: this.fetchImpl, timeoutMs: ic.timeoutMs, language }, {}, ic.cacheFile, wantIdentity, { maxAgeDays: ic.maxAgeDays, attention })
+      : undefined
+    const identities = new Map<string, BoardRow>()
+    if (identityLoad) {
+      const res = await identityLoad
+      warnings.push(...res.warnings)
+      logFailure(res)
+      if (res.snapshot) {
+        const identify = identifier(res.snapshot.rows)
+        for (const p of normalized.profiles) { const row = identify([p.route.model, p.catalogName]); if (row) identities.set(p.id, row) }
+      }
+    }
     if (pc?.enabled) {
       const res = await pricesLoad!
       warnings.push(...res.warnings)
-      if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.refreshWarning ?? L('LiteLLM 价格缓存已过期且重新拉取失败', 'The LiteLLM price cache is stale and refetching failed')}`)
+      logFailure(res)
       if (res.snapshot) {
         if (res.snapshot.skipped?.length) warn(L(`LiteLLM 价格表里 ${res.snapshot.skipped.length} 个条目的峰谷时段无法解析，已丢弃（不按峰时价误用）：${res.snapshot.skipped.slice(0, 3).join('；')}${res.snapshot.skipped.length > 3 ? ' 等' : ''}。`, `${res.snapshot.skipped.length} entries in the LiteLLM price table have peak/off-peak windows that cannot be parsed and were dropped (so they are not mispriced at the peak rate): ${res.snapshot.skipped.slice(0, 3).join('; ')}${res.snapshot.skipped.length > 3 ? ' and more' : ''}.`), true)
-        const report = applyOnlinePrices(normalized.profiles, res.snapshot, pc.aliases, { segment: pc.match === 'segment', label: L(`LiteLLM 价格表（${res.snapshot.release}）`, `LiteLLM price table (${res.snapshot.release})`), language, attention })
-        warnings.push(...report.warnings)
+        const report = priceByName(normalized.profiles, res.snapshot)
         for (const a of report.applied) (origins[a.profile] ??= {}).price = { source: 'litellm', model: a.model }
         for (const a of report.applied) warnings.push(L(`价格：${a.profile} ← ${a.model}（${a.how === 'segment' ? '按名字片段唯一匹配，不对请写 prices.litellm.aliases' : a.how === 'alias' ? '别名' : '同名'}${a.periods ? '，含峰谷时段' : ''}）`, `Price: ${a.profile} ← ${a.model} (${a.how === 'segment' ? 'unique name-segment match; if wrong, write prices.litellm.aliases' : a.how === 'alias' ? 'alias' : 'same name'}${a.periods ? ', with peak/off-peak periods' : ''})`))
       }
+      for (const a of applyIdentityPrices(normalized.profiles.filter(p => !pc.aliases[p.id]?.length), identities, res.snapshot, { language })) {
+        (origins[a.profile] ??= {}).price = { source: a.source, model: a.model }
+        const known = identities.get(a.profile)!.model
+        warnings.push(L(`价格：${a.profile} ← ${a.model}（按 models.dev 认出是 ${known}，取${a.source === 'litellm' ? ' LiteLLM 的厂商价' : ' models.dev 的厂商价，没有峰谷时段'}${a.periods ? '，含峰谷时段' : ''}）`, `Price: ${a.profile} ← ${a.model} (identified by models.dev as ${known}; the maker's price from ${a.source === 'litellm' ? 'LiteLLM' : 'models.dev, without peak/off-peak periods'}${a.periods ? ', with peak/off-peak periods' : ''})`))
+      }
+      // Only what no source could price is reported as unmatched.
+      const unpriced = normalized.profiles.filter(p => !p.price)
+      if (res.snapshot && unpriced.length) warnings.push(...priceByName(unpriced, res.snapshot).warnings)
     } else if (wantPrices === true) {
       warn(L('价格源未启用（prices.litellm.enabled=false），refresh 没有拉取价格。要启用：在 dsh-swarm 配置里写 prices: { litellm: { enabled: true } }。', 'The price source is not enabled (prices.litellm.enabled=false), so refresh did not fetch prices. To enable it, write prices: { litellm: { enabled: true } } in the dsh-swarm config.'), true)
     }
@@ -390,16 +417,29 @@ export class Swarm {
     } else if (watching) {
       warn(L('上游版本监测已启用，但没有启用任何榜单（leaderboards 下的 epoch、terminalbench、arcprize、lechmazur、opencompass），这次不查询。', 'Upstream version watch is enabled, but no board is enabled (epoch, terminalbench, arcprize, lechmazur, opencompass under leaderboards), so nothing is queried this time.'))
     }
+    // A profile the user does not watch gets its release from the identity, on the boards that list that release;
+    // elsewhere the ordinary version guard decides. A name that states its version, or an alias, needs no help.
+    const releasesOn = (rows: readonly BoardRow[], aliases: Record<string, string[]>): Record<string, ServedVersion> => {
+      const out: Record<string, ServedVersion> = {}
+      if (!vc?.enabled) return out
+      for (const p of normalized.profiles) {
+        const row = identities.get(p.id)
+        const served = row && servedOf(row)
+        if (!served || aliases[p.id]?.length || vc.watch?.[p.id] || versionBase(p.route.model).version !== undefined) continue
+        if (rows.some(r => baseKey(r.model) === served.base && versionBase(r.model).version === served.version)) out[p.id] = served
+      }
+      return out
+    }
     for (const { board, cfg, mapping, load } of boards) {
       if (cfg?.enabled) {
         const res = await load!
         warnings.push(...res.warnings)
-        if (res.staleDays !== undefined && res.refreshFailed) this.log.warn(`dsh-swarm: ${res.refreshWarning ?? L(`${board.label} 缓存已过期且重新拉取失败`, `The ${board.label} cache is stale and refetching failed`)}`)
+        logFailure(res)
         if (res.snapshot) {
           const skipped = res.snapshot.skipped ?? []
           if (skipped.length) warn(L(`${board.skipped(skipped.length, language)}：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? ' 等' : ''}。`, `${board.skipped(skipped.length, language)}: ${skipped.slice(0, 3).join('; ')}${skipped.length > 3 ? ' and more' : ''}.`), true)
           // The configured mapping applies to a cached snapshot too (its rows hold per-category scores).
-          sources.push({ id: board.id, snapshot: { ...res.snapshot, mapping: mapping ?? board.mapping }, aliases: cfg.aliases, opts: { segment: cfg.match !== 'exact', pinned: cfg.pinned ?? [], configKey: `leaderboards.${board.id}`, language, attention, ...watchOpts } })
+          sources.push({ id: board.id, snapshot: { ...res.snapshot, mapping: mapping ?? board.mapping }, aliases: cfg.aliases, opts: { segment: cfg.match !== 'exact', pinned: cfg.pinned ?? [], configKey: `leaderboards.${board.id}`, language, attention, ...watchOpts, served: { ...releasesOn(res.snapshot.rows, cfg.aliases), ...watchOpts.served } } })
         }
       }
     }
@@ -441,7 +481,7 @@ export class Swarm {
     for (const w of attention) this.attention.add(w)
     // Version-watch messages go three ways: the warnings above, the Host log at warn level, and the panel.
     const noticed = [...new Set(versionNotices)]
-    for (const w of warnings) if (!noticed.includes(w) && !unlistedTexts.includes(w)) this.log.info(`dsh-swarm: ${w}`)
+    for (const w of warnings) if (!noticed.includes(w) && !unlistedTexts.includes(w) && !failed.has(w)) this.log.info(`dsh-swarm: ${w}`)
     for (const w of noticed) this.log.warn(`dsh-swarm: ${w}`)
     this.setVersionNotices(noticed)
     const unlistedKey = unlistedTexts.join('\n')

@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { listSubmissionFiles, rowsFromSubmissions, submissionModel, TB_BOARD, TB_CATEGORY, TB_DROP_REASONS, TB_LICENSE, TB_LIST_URL, TB_MAPPING, TB_RAW_BASE, terminalBenchAdapter } from '../src/leaderboard/terminal-bench.ts'
+import { listSubmissionFiles, rowsFromSubmissions, submissionModel, TB_BOARD, TB_CATEGORY, TB_DROP_REASONS, TB_HOMEPAGE, TB_LICENSE, TB_LIST_URL, TB_MAPPING, TB_RAW_BASE, terminalBenchAdapter } from '../src/leaderboard/terminal-bench.ts'
 import { ADAPTERS, calibrate, calibrateInOrder, LEADERBOARD_ORDER, loadSnapshot, matchProfiles, versionBase } from '../src/leaderboard/calibrate.ts'
 import { EPOCH_MAPPING } from '../src/leaderboard/epoch.ts'
 import type { BoardRow, BoardSnapshot, FetchLike } from '../src/leaderboard/types.ts'
@@ -185,15 +185,14 @@ describe('rows from submissions', () => {
 })
 
 describe('terminalBenchAdapter', () => {
-  it('is registered and reads the listing, then every file, under one deadline', async () => {
+  it('is registered and reads the listing, then every file', async () => {
     expect(ADAPTERS.terminalbench).toBe(terminalBenchAdapter)
     expect(terminalBenchAdapter).toMatchObject({ id: 'terminalbench', implemented: true, license: TB_LICENSE })
     const fetch = fakeFetch(net())
     const snap = await terminalBenchAdapter.fetchSnapshot({ fetch, timeoutMs: 1000 }, {})
     expect(fetch.calls[0]).toBe(TB_LIST_URL)
     expect(fetch.calls.slice(1).sort()).toEqual(NAMES.map(n => TB_RAW_BASE + n))
-    expect(new Set(fetch.signals).size).toBe(1)
-    expect(fetch.signals[0]).toBeInstanceOf(AbortSignal)
+    expect(fetch.signals.every(s => s instanceof AbortSignal)).toBe(true)
     expect(snap).toMatchObject({ source: 'terminalbench', release: '4-1-0', urls: [TB_LIST_URL, TB_RAW_BASE], license: TB_LICENSE, mapping: TB_MAPPING })
     expect(snap.license).toContain('Apache-2.0')
     expect(snap.rows).toHaveLength(6)
@@ -226,13 +225,14 @@ describe('terminalBenchAdapter', () => {
   it('fails as a whole on a failed listing or a single missing file, and stops starting requests', async () => {
     const none = fakeFetch({})
     await expect(terminalBenchAdapter.fetchSnapshot({ fetch: none, timeoutMs: 1000 }, {})).rejects.toThrow(/contents\/leaderboard\/submissions → 404/)
-    expect(none.calls).toEqual([TB_LIST_URL])
+    expect(none.calls).toEqual([TB_LIST_URL, TB_HOMEPAGE])
     const partial = net()
     delete partial[TB_RAW_BASE + NAMES[0]!]
     const fetch = fakeFetch(partial)
     await expect(terminalBenchAdapter.fetchSnapshot({ fetch, timeoutMs: 1000 }, {})).rejects.toThrow(new RegExp(`${NAMES[0]!.replaceAll('.', '\\.')} → 404`))
-    // The ninth file waits for a free slot and is never requested after the failure.
-    expect(fetch.calls).toHaveLength(9)
+    // The ninth file waits for a free slot and is never requested after the failure; the site is asked instead.
+    expect(fetch.calls).toHaveLength(10)
+    expect(fetch.calls.at(-1)).toBe(TB_HOMEPAGE)
     const rateLimited = fakeFetch({ [TB_LIST_URL]: '{"message":"API rate limit exceeded"}' })
     await expect(terminalBenchAdapter.fetchSnapshot({ fetch: rateLimited, timeoutMs: 1000 }, {})).rejects.toThrow(/API rate limit exceeded/)
   })
@@ -312,7 +312,7 @@ describe('cache', () => {
     // Listing fails: nothing is written.
     const down = await loadSnapshot(terminalBenchAdapter, { fetch: fakeFetch({}), timeoutMs: 1000 }, {}, cacheFile, true)
     expect(down.snapshot).toBeUndefined()
-    expect(down.warnings.join('\n')).toMatch(/Terminal-Bench 拉取失败（GET .*submissions → 404），改用本地缓存。/)
+    expect(down.warnings.join('\n')).toMatch(/Terminal-Bench 拉取失败（GET .*submissions → 404.*），改用本地缓存。/)
     expect(readdirSync(dir)).toEqual([])
     // One file fails: still nothing, although the listing and eight files were read.
     const partial = net()
@@ -413,7 +413,7 @@ describe('config and wiring', () => {
     const fetch = fakeFetch({})
     const swarm = new Swarm(ctx, make(dir, { enabled: true }, true), fetch)
     const warnings = await swarm.loadProfiles({ refreshBoards: { terminalbench: true } })
-    expect(fetch.calls).toEqual([TB_LIST_URL])
+    expect(fetch.calls).toEqual([TB_LIST_URL, TB_HOMEPAGE])
     expect(warnings.join('\n')).toContain('Terminal-Bench 拉取失败')
     expect(warnings).toContain('Terminal-Bench 没有本地缓存。')
     expect(byId(swarm, 'astra').strengths.agentic).toBe(0)

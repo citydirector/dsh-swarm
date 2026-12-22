@@ -14,6 +14,10 @@ export interface BoardRow {
     periods?: import('../pricing.ts').PricePeriod[];
     /** Upstream reference the catalog gives for this row. */
     source?: string;
+    /** Name keys that mean this model (models.dev identities only, see identity.ts). */
+    names?: string[];
+    /** Release date, YYYY-MM-DD (models.dev identities only). */
+    date?: string;
 }
 export interface BoardSnapshot {
     source: string;

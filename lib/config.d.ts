@@ -91,8 +91,16 @@ export interface PriceSourceConfig {
     match: 'segment' | 'exact';
     timeoutMs: number;
 }
+/** Model identities from models.dev (see identity.ts). Read only while online prices, or a board together with the version watch, are on. */
+export interface IdentityConfig {
+    enabled: boolean;
+    maxAgeDays: number;
+    cacheFile: string;
+    timeoutMs: number;
+}
 export interface PricesConfig {
     litellm: PriceSourceConfig;
+    identity: IdentityConfig;
     /** Runtime-context notice around a price switch. */
     notice: {
         leadMinutes: number;

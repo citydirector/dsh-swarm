@@ -16,6 +16,9 @@
  *     metrics.n_trials               number of trials behind the accuracy
  *     disqualified_trials[]          { trial_id, reason, judge_trial }; reason is "reward_hacking" or "harness_cheating"
  *   Field meaning: leaderboard/SUBMIT.md, leaderboard/SETUP.md and leaderboard/leaderboard.yaml in the repository.
+ *   https://www.tbench.ai (verified 2026-12-21), only when GitHub cannot be read: the home page embeds the published
+ *     table of the current board. Scores equal those of the submissions, but the names are display names and
+ *     disqualified trials are not listed, so the repository stays the first choice.
  * License: the repository is Apache-2.0; no separate license is stated for the leaderboard data.
  *
  * Scores stay on the board's own 0–100 scale here. Like every other source they become 0–5 strengths in
@@ -23,6 +26,7 @@
  */
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
 import { mappingOption, requireMappedRows } from './epoch.ts'
+import { fetchErrorText, textFetcher } from '../fetch-text.ts'
 
 export const TB_LIST_URL = 'https://api.github.com/repos/harbor-framework/terminal-bench/contents/leaderboard/submissions'
 export const TB_RAW_BASE = 'https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/'
@@ -138,10 +142,44 @@ export function rowsFromSubmissions(files: ReadonlyMap<string, string>, board: s
   return { rows, skipped, otherBoards }
 }
 
-async function getText(ctx: AdapterContext, url: string, signal: AbortSignal): Promise<string> {
-  const res = await ctx.fetch(url, { signal })
-  if (!res.ok) throw new Error(`GET ${url} → ${res.status}`)
-  return res.text()
+/** The JSON object that starts at `from`; undefined when it is cut off or malformed. */
+function objectAt(text: string, from: number): unknown {
+  let depth = 0
+  let quoted = false
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; continue }
+    if (c === '"') quoted = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) { try { return JSON.parse(text.slice(from, i + 1)) } catch { return undefined } }
+  }
+  return undefined
+}
+
+/**
+ * Board rows embedded in the tbench.ai home page (the string chunks of its `__next_f.push` calls): the best accuracy
+ * per model. Names are display names in lower case with hyphens; the site drops the brand of Anthropic models, which
+ * is put back. Throws when the page shows another board or has no row.
+ */
+export function rowsFromSite(html: string): BoardRow[] {
+  let text = ''
+  for (const m of html.matchAll(/self\.__next_f\.push\((\[1,[\s\S]*?\])\)<\/script>/g)) {
+    try { text += (JSON.parse(m[1]!) as [number, string])[1] } catch { /* another kind of chunk */ }
+  }
+  if (!html.includes(TB_CATEGORY)) throw new Error(`tbench.ai does not show ${TB_CATEGORY}`)
+  const best = new Map<string, BoardRow>()
+  for (const m of text.matchAll(/\{"id":"[^"]*","leaderboard_id":/g)) {
+    const row = objectAt(text, m.index)
+    if (!isRecord(row) || !isRecord(row.metadata) || !isRecord(row.metrics)) continue
+    const { accuracy, n_trials: trials } = row.metrics
+    const name = submissionModel(row)
+    if (!name || typeof accuracy !== 'number' || !(accuracy >= 0 && accuracy <= 100) || trials === 0) continue
+    const org = row.metadata.model_org
+    const model = isRecord(org) && org.label === 'Anthropic' && !name.startsWith('claude') ? `claude-${name}` : name
+    if (accuracy > (best.get(model)?.scores[TB_CATEGORY] ?? -1)) best.set(model, { model, scores: { [TB_CATEGORY]: accuracy } })
+  }
+  if (best.size === 0) throw new Error('tbench.ai has no leaderboard row (page layout changed?)')
+  return [...best.values()]
 }
 
 /** Run `task` over `items` with at most `limit` in flight; results keep the order of `items`. The first failure stops new starts. */
@@ -159,6 +197,20 @@ async function mapPool<T, R>(items: readonly T[], limit: number, task: (item: T)
   return out
 }
 
+/**
+ * Rows from the submission files. Every file is read: only its `leaderboard` field says which board it belongs to. A
+ * file that cannot be fetched fails the whole read, since a partial board would shift every percentile.
+ */
+async function fromGitHub(ctx: AdapterContext, deadline: AbortSignal): Promise<{ rows: BoardRow[]; skipped: string[]; urls: string[] }> {
+  // Aborted when one file fails, so the requests still in flight do not run on after the read is lost.
+  const failure = new AbortController()
+  const getText = textFetcher(ctx, AbortSignal.any([deadline, failure.signal]), false)
+  const names = listSubmissionFiles(await getText(TB_LIST_URL))
+  const texts = await mapPool(names, TB_CONCURRENCY, name => getText(TB_RAW_BASE + name)).catch((error: unknown) => { failure.abort(); throw error })
+  const { rows, skipped } = rowsFromSubmissions(new Map(names.map((name, i) => [name, texts[i]!])))
+  return { rows, skipped, urls: [TB_LIST_URL, TB_RAW_BASE] }
+}
+
 export const terminalBenchAdapter: LeaderboardAdapter = {
   id: 'terminalbench',
   title: 'Terminal-Bench',
@@ -168,19 +220,19 @@ export const terminalBenchAdapter: LeaderboardAdapter = {
   async fetchSnapshot(ctx, options): Promise<BoardSnapshot> {
     const mapping = mappingOption(options.mapping) ?? TB_MAPPING
     const fetchedAt = new Date().toISOString()
-    // One deadline covers the listing and every file, so a slow host cannot stretch a refresh to files × timeout.
+    // One deadline covers every request of a refresh. GitHub gets half of it, so the site still has a turn after a hang.
     const deadline = AbortSignal.timeout(ctx.timeoutMs)
-    // Aborted when one file fails, so the requests still in flight do not run on after the snapshot is lost.
-    const failure = new AbortController()
-    const signal = AbortSignal.any(ctx.signal ? [ctx.signal, deadline, failure.signal] : [deadline, failure.signal])
-    const names = listSubmissionFiles(await getText(ctx, TB_LIST_URL, signal))
-    // Every file is read: only its `leaderboard` field says which board it belongs to. A file that cannot be
-    // fetched fails the whole snapshot, since a partial board would shift every percentile.
-    const texts = await mapPool(names, TB_CONCURRENCY, name => getText(ctx, TB_RAW_BASE + name, signal)).catch((error: unknown) => { failure.abort(); throw error })
-    const { rows, skipped } = rowsFromSubmissions(new Map(names.map((name, i) => [name, texts[i]!])))
+    const { rows, skipped, urls } = await fromGitHub(ctx, AbortSignal.any([deadline, AbortSignal.timeout(Math.ceil(ctx.timeoutMs / 2))])).catch(async (error: unknown) => {
+      if (ctx.signal?.aborted || deadline.aborted) throw error
+      try {
+        return { rows: rowsFromSite(await textFetcher(ctx, deadline)(TB_HOMEPAGE)), skipped: [], urls: [TB_HOMEPAGE] }
+      } catch (second) {
+        throw new Error(`${fetchErrorText(error)}; tbench.ai: ${fetchErrorText(second)}`)
+      }
+    })
     requireMappedRows('Terminal-Bench', mapping, rows)
     return {
-      source: 'terminalbench', release: TB_BOARD, fetchedAt, urls: [TB_LIST_URL, TB_RAW_BASE], license: TB_LICENSE,
+      source: 'terminalbench', release: TB_BOARD, fetchedAt, urls, license: TB_LICENSE,
       rows, mapping, ...skipped.length ? { skipped } : {},
     }
   },

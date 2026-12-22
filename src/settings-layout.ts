@@ -121,10 +121,15 @@ export const GROUP_BLOCKS: Record<string, SettingBlock[]> = {
     {
       id: 'litellm', zh: 'LiteLLM', en: 'LiteLLM',
       note: [
-        ['LiteLLM 价格表：LiteLLM 项目公开的模型价格表（MIT 许可，默认从 GitHub 拉取，缓存在本地）。表里有输入价、输出价、缓存价和 off_peak_pricing 峰谷时段；价格单位是美元，这里按美元/百万 token 显示。', 'The LiteLLM price table: the public model price list of the LiteLLM project (MIT, fetched from GitHub by default and cached locally). It holds input, output and cache prices and off_peak_pricing windows; prices are in USD, shown here per million tokens.'],
+        ['LiteLLM 价格表：LiteLLM 项目公开的模型价格表（MIT 许可，默认从 GitHub 拉取，连不上时改用 jsDelivr 镜像，缓存在本地）。表里有输入价、输出价、缓存价和 off_peak_pricing 峰谷时段；价格单位是美元，这里按美元/百万 token 显示。', 'The LiteLLM price table: the public model price list of the LiteLLM project (MIT, fetched from GitHub by default, or from its jsDelivr mirror when GitHub is unreachable, and cached locally). It holds input, output and cache prices and off_peak_pricing windows; prices are in USD, shown here per million tokens.'],
         ['价格用来定档位和相对成本。只给没有手写价格的档案定价，手写的价格永远优先；缓存超过 7 天重拉。默认关闭，开启会联网。', 'Prices set the tier and the relative cost. Only profiles without a handwritten price are priced, and a handwritten price always wins; a cache older than 7 days is fetched again. Off by default; turning it on uses the network.'],
       ],
       keys: ['prices.litellm.enabled', 'prices.litellm.refresh', 'prices.litellm.match', 'prices.litellm.aliases'],
+    },
+    {
+      id: 'identity', zh: '识别中转模型', en: 'Renamed models',
+      note: [['经网关中转的模型常被改名（如 group/opus-5.5），价格表和榜单里找不到。这里用 models.dev 的标准模型 ID 认出它是哪家的哪个版本，再取厂商官方价；认不出就不定价。', 'Models behind a gateway are often renamed (group/opus-5.5), so price tables and boards do not list them. The canonical model ids of models.dev tell which model and release a name stands for, and the price of its maker is used; an unknown name is not priced.']],
+      keys: ['prices.identity.enabled'],
     },
     {
       id: 'notice', zh: '峰谷切换提醒', en: 'Peak and off-peak notices',
@@ -171,6 +176,10 @@ export const SOURCE_LEGEND: Record<SourceId, LegendEntry> = {
   'litellm': {
     meaning: ['价格、档位和相对成本，来自 LiteLLM 在线价格表，档案名要能对上表里的一行；后面跟着匹配到的名字。需要开启「在线价格」。', 'Price, tier and relative cost from the LiteLLM online table, matched to a row of it; the matched name follows. Needs online prices on.'],
     edit: ['不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价，手写 price 的格式表达不了（设置页和配置文件都一样），这种卡片不能改为手写，只能继续用在线价格。', 'Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be expressed by a hand-written price, here or in the config file, so such a card cannot be made hand-written and keeps the online price.'],
+  },
+  'modelsdev': {
+    meaning: ['价格、档位和相对成本，来自 models.dev 上的厂商官方价：先认出中转改过名的模型，LiteLLM 里又没有厂商价时用它，不含峰谷时段；后面跟着厂商的模型名。', 'Price, tier and relative cost from the list price of the maker on models.dev: used when a renamed model was identified and LiteLLM has no row of the maker; without peak periods. The model name of the maker follows.'],
+    edit: BOARD_EDIT,
   },
   'epoch': {
     meaning: ['能力分来自 Epoch AI 的基准（coding、agentic、math、reasoning、vision、knowledge），按榜内百分位换算成 0–5；后面跟着匹配到的榜上名字。需要开启 Epoch。', 'Strengths from Epoch AI benchmarks (coding, agentic, math, reasoning, vision, knowledge), converted to 0–5 by in-board percentile; the matched board name follows. Needs Epoch on.'],
@@ -227,7 +236,7 @@ export interface LegendGroup { id: string; zh: string; en: string; ids: SourceId
 /** The legend in three clusters; every SourceId appears in exactly one. */
 export const LEGEND_GROUPS: LegendGroup[] = [
   { id: 'written', zh: '你写的', en: 'Written by you', ids: ['user', 'user-global'] },
-  { id: 'external', zh: '外部来源', en: 'External sources', ids: ['litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'leaderboard', 'catalog', 'whitelist'] },
+  { id: 'external', zh: '外部来源', en: 'External sources', ids: ['litellm', 'modelsdev', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'leaderboard', 'catalog', 'whitelist'] },
   { id: 'computed', zh: '实测、推导与默认', en: 'Measured, derived and default', ids: ['measured-session', 'measured-global', 'derived', 'default'] },
 ]
 
@@ -246,6 +255,7 @@ export const FILE_NOTES: Record<FileId, Pair> = {
   ledger: ['调度台账：每次分派记一行，默认是 .dsh-swarm/dispatch.jsonl，相对每个会话根代理的工作目录；该目录自带 .gitignore，不进版本库。', 'The dispatch ledger: one line per dispatch, by default .dsh-swarm/dispatch.jsonl relative to the root working directory of each session; that directory carries its own .gitignore.'],
   log: ['插件日志：每行一个 JSON（时间、级别、正文），记插件发给宿主日志的提示和警告，上面的「插件日志」读它。超过 log.maxBytes 时改名为 .1，只留一个旧文件。', 'The plugin log: one JSON per line (time, level, text) of the notices and warnings the plugin sends to the Host log; the Plugin log section above reads it. Past log.maxBytes it is renamed to .1 and one old file is kept.'],
   litellm: ['LiteLLM 价格表的本地缓存。缓存超过 7 天才重新联网；拉取失败时继续用旧缓存。', 'The local cache of the LiteLLM price table. It is fetched again only after 7 days; a failed fetch keeps the old cache.'],
+  modelsdev: ['models.dev 模型身份的本地缓存：标准模型 ID、各家叫法和厂商官方价。超过 prices.identity.maxAgeDays（默认 1 天）才重新联网；拉取失败时继续用旧缓存。', 'The local cache of the models.dev identities: canonical model ids, the names in use and the list prices of the makers. It is fetched again only after prices.identity.maxAgeDays (default 1); a failed fetch keeps the old cache.'],
   epoch: cache('Epoch AI ', 'Epoch AI'),
   terminalbench: cache('Terminal-Bench ', 'Terminal-Bench'),
   arcprize: cache('ARC Prize ', 'ARC Prize'),
@@ -259,5 +269,5 @@ export interface FileGroup { id: string; zh: string; en: string; ids: FileId[] }
 /** Files in two groups: the own state of the plugin and the caches of online sources. */
 export const FILE_GROUPS: FileGroup[] = [
   { id: 'state', zh: '配置与状态', en: 'Config and state', ids: ['home', 'patch', 'usage', 'ledger', 'log'] },
-  { id: 'cache', zh: '缓存', en: 'Caches', ids: ['litellm', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'] },
+  { id: 'cache', zh: '缓存', en: 'Caches', ids: ['litellm', 'modelsdev', 'epoch', 'terminalbench', 'arcprize', 'lechmazur', 'opencompass', 'versions'] },
 ]

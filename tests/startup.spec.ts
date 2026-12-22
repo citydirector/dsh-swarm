@@ -29,7 +29,7 @@ function recorder(gate?: Promise<void>) {
 describe('startup loading', () => {
   it('prices: first start fetches when enabled, never when disabled; startup mode always fetches', async () => {
     const on = recorder()
-    const s = new Swarm(ctx, cfg({ prices: { litellm: { enabled: true, url: PRICES, cacheFile: join(tmp(), 'p.json') } } }), on.fetch)
+    const s = new Swarm(ctx, cfg({ prices: { identity: { enabled: false }, litellm: { enabled: true, url: PRICES, cacheFile: join(tmp(), 'p.json') } } }), on.fetch)
     expect(s.priceStartupRefresh()).toBe('if-stale')
     const w = await s.loadProfiles({ refreshLeaderboard: 'if-stale', refreshPrices: s.priceStartupRefresh() })
     expect(on.calls).toEqual([PRICES])
@@ -57,7 +57,7 @@ describe('startup loading', () => {
     const rec = recorder(gate)
     const dir = tmp()
     const s = new Swarm(ctx, cfg({
-      prices: { litellm: { enabled: true, url: PRICES, cacheFile: join(dir, 'p.json') } },
+      prices: { identity: { enabled: false }, litellm: { enabled: true, url: PRICES, cacheFile: join(dir, 'p.json') } },
       leaderboards: { epoch: { enabled: true, cacheFile: join(dir, 'lb.json') } },
     }), rec.fetch)
     const loading = s.loadProfiles({ refreshLeaderboard: true, refreshPrices: true })

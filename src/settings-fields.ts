@@ -533,6 +533,23 @@ export const SETTING_GROUPS: SettingGroup[] = [
       {
         path: [
           "prices",
+          "identity",
+          "enabled"
+        ],
+        kind: "boolean",
+        default: true,
+        zh: [
+          "识别中转改名的模型",
+          "用 models.dev 认出模型，自动取厂商官方价和当前日期版本。只在开启在线价格，或同时开启榜单和版本监测时联网。"
+        ],
+        en: [
+          "Identify renamed models",
+          "Uses models.dev to find the model, the price of its maker and its current release. Online only with prices on, or a board and the version watch."
+        ]
+      },
+      {
+        path: [
+          "prices",
           "notice",
           "leadMinutes"
         ],
@@ -641,11 +658,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: false,
         zh: [
           "上游版本监测",
-          "查出被监测档案的 API 名现在对应哪个发布版本，榜单分数只在版本对得上时套用。会联网；监测哪些档案写在配置文件的 leaderboards.versions.watch。"
+          "查出被监测档案的 API 名现在对应哪个发布版本，榜单分数只在版本对得上时套用。会联网；通常自动识别，要指定时在配置文件写 leaderboards.versions.watch。"
         ],
         en: [
           "Upstream version watch",
-          "Finds which dated release a watched profile's API name serves now; board scores apply only to that release. Uses the network; the watched profiles are listed in leaderboards.versions.watch in the config file."
+          "Finds which dated release a watched profile's API name serves now; board scores apply only to that release. Uses the network; found automatically in most cases, or set in leaderboards.versions.watch in the config file."
         ]
       },
       {
@@ -968,6 +985,16 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
     "startup": [
       "每次启动都重新拉一次价格表。",
       "Fetch on every start."
+    ]
+  },
+  "prices.identity.enabled": {
+    "true": [
+      "按 models.dev 认出改过名的模型，取厂商官方价；认不出就不定价。",
+      "Identifies renamed models through models.dev."
+    ],
+    "false": [
+      "只按价格表和榜单里的名字找，改过名的模型要写别名。",
+      "Names are looked up as they are."
     ]
   },
   "prices.litellm.match": {

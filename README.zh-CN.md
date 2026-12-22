@@ -95,6 +95,7 @@ git+https://github.com/citydirector/dsh-swarm.git
 | `escalation.relay` | `true` | 注册 `swarm_escalate` 并逐层转交。 |
 | `usage.cacheHitRatio` | 不写 | 全局缓存命中率。不写就用实测值（`usage.minCalls` 20，`usage.windowCalls` 50）。 |
 | `prices.litellm.enabled` | `false` | 用 LiteLLM 价格表补上没写的价格，包括峰谷时段。 |
+| `prices.identity.enabled` | `true` | 用 models.dev 认出中转改过名的模型。只在开启了在线价格，或同时开启了榜单和版本监测时联网。 |
 | `leaderboards.<来源>.enabled` | `false` | 从该来源拉能力分（见下文）。 |
 | `leaderboards.versions.enabled` | `false` | 查出被监测的 API 名当前对应哪个发布版本。 |
 | `language` | `zh` | 提示文字和日志的语言：`zh` 或 `en`。 |
@@ -117,11 +118,16 @@ git+https://github.com/citydirector/dsh-swarm.git
 | [lechmazur/writing](https://github.com/lechmazur/writing)，创意写作榜 | `writing` | 未声明 |
 | OpenCompass 司南官方榜单，总分 | `chinese` | 未声明 |
 | [LiteLLM 价格表](https://github.com/BerriAI/litellm) | 价格、缓存价、峰谷时段 | MIT |
+| [models.dev](https://models.dev) | 改名模型的身份、厂商官方价 | MIT |
 | models.dev、OpenRouter、Hugging Face（可选） | API 名背后的当前发布版本 | — |
+
+LiteLLM 和 lechmazur 的文件放在 GitHub 上，连不上时改从 jsDelivr 镜像读取；Terminal-Bench 改读 tbench.ai 首页的榜单。
+
+**中转改名的模型。** 网关常给模型改名（`group/opus-5.5`、`reseller/deepseek-v4.1-flash-1214`）。名字在价格表里直接对不上时，dsh-swarm 用 models.dev 的标准模型 ID 认出它，再取厂商官方价：先查 LiteLLM（含峰谷时段），没有再用 models.dev（不含峰谷）。转售商的价格不会拿来代替，认不出的名字也不定价。
 
 多个榜单写同一个能力键时，按 Epoch、Terminal-Bench、ARC Prize、lechmazur、OpenCompass 的顺序套用，后面的为准。档案 id 和榜上名字的对应关系写在 `leaderboards.<来源>.aliases`。日期版本不同的行（`-1017`、`-20261214`）不会算到另一个版本的档案上；`pinned` 让档案固定在已匹配的版本上。
 
-厂商有时会在同一个 API 名下换成新版本而不改名。写了 `leaderboards.versions.watch` 后，dsh-swarm 先问 models.dev 这个 API 名当前对应哪个发布版本（已核实），不可用时退回 OpenRouter 或 Hugging Face 上最新的发布（推断），版本对得上时才套用榜单分数：
+厂商有时会在同一个 API 名下换成新版本而不改名。写了 `leaderboards.versions.watch` 后，dsh-swarm 先问 models.dev 这个 API 名当前对应哪个发布版本（已核实），不可用时退回 OpenRouter 或 Hugging Face 上最新的发布（推断），版本对得上时才套用榜单分数。没写 watch 的档案，如果 models.dev 认出它是某个日期版本，也按这个版本套用：
 
 ```yaml
 leaderboards:

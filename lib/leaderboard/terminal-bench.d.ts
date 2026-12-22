@@ -16,6 +16,9 @@
  *     metrics.n_trials               number of trials behind the accuracy
  *     disqualified_trials[]          { trial_id, reason, judge_trial }; reason is "reward_hacking" or "harness_cheating"
  *   Field meaning: leaderboard/SUBMIT.md, leaderboard/SETUP.md and leaderboard/leaderboard.yaml in the repository.
+ *   https://www.tbench.ai (verified 2026-12-21), only when GitHub cannot be read: the home page embeds the published
+ *     table of the current board. Scores equal those of the submissions, but the names are display names and
+ *     disqualified trials are not listed, so the repository stays the first choice.
  * License: the repository is Apache-2.0; no separate license is stated for the leaderboard data.
  *
  * Scores stay on the board's own 0–100 scale here. Like every other source they become 0–5 strengths in
@@ -64,4 +67,10 @@ export interface TerminalBenchRows {
  * disqualified for a reason in TB_DROP_REASONS, or names no model. Throws when no submission is usable.
  */
 export declare function rowsFromSubmissions(files: ReadonlyMap<string, string>, board?: string): TerminalBenchRows;
+/**
+ * Board rows embedded in the tbench.ai home page (the string chunks of its `__next_f.push` calls): the best accuracy
+ * per model. Names are display names in lower case with hyphens; the site drops the brand of Anthropic models, which
+ * is put back. Throws when the page shows another board or has no row.
+ */
+export declare function rowsFromSite(html: string): BoardRow[];
 export declare const terminalBenchAdapter: LeaderboardAdapter;

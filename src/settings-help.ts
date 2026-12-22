@@ -949,6 +949,44 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
     ],
   },
+  'prices.identity.enabled': {
+    zh: [
+      ['作用', [
+        '认出中转改过名的模型是哪家的哪个版本，自动取得价格；不带日期的 API 名还会查出当前是哪个日期版本。',
+      ]],
+      ['取值', [
+        '开：按模型 id、再按显示名到 models.dev 找标准模型 ID。先取 LiteLLM 里的厂商价（含峰谷时段），没有就用 models.dev 的厂商价（不含峰谷）。',
+        '关：只按原名匹配价格表和榜单，对不上的要写别名。',
+      ]],
+      ['关联', [
+        '只在开启了在线价格，或同时开启了榜单和「上游版本监测」时联网，缓存 1 天。',
+        '手写价格、别名和能直接对上的名字都优先于它。',
+        '日期版本只用来套用榜单分数，需要开启「上游版本监测」；手写了 watch 的档案以 watch 为准。',
+      ]],
+      ['建议', [
+        '保持开启。',
+        '认不出的名字（如 my-model）在档案卡片里手写价格，或在价格表别名里指定。',
+      ]],
+    ],
+    en: [
+      ['What it does', [
+        'Finds out which model and release a name changed by a gateway stands for, so that it gets a price; for an API name without a date it also finds the dated release served now.',
+      ]],
+      ['Values', [
+        'On: looks the model id, then the display name, up on models.dev. The price of the maker is taken from LiteLLM (with peak periods), else from models.dev (without them).',
+        'Off: names are matched as they are; others need an alias.',
+      ]],
+      ['Related', [
+        'Uses the network only while online prices, or a score board together with the upstream version watch, are on; cached for a day.',
+        'A handwritten price, an alias and a name that matches directly all come first.',
+        'The release only decides which board score applies and needs the upstream version watch on; a written watch entry wins.',
+      ]],
+      ['Advice', [
+        'Keep it on.',
+        'For a name it cannot identify (my-model), write the price on the profile card or a price table alias.',
+      ]],
+    ],
+  },
   'prices.notice.leadMinutes': {
     zh: [
       ['作用', [
@@ -1149,7 +1187,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
     zh: [
       ['作用', [
         '厂商会在同一个 API 名下换版本而不改名，榜单按版本逐个收录、而且滞后。这一项查出被监测档案的 API 名现在对应哪个发布版本，据此决定榜单分数能不能套用。',
-        '只对配置文件里 leaderboards.versions.watch 列出的档案生效；leaderboards 下一个榜单都没启用时不查询。',
+        '配置文件里 leaderboards.versions.watch 列出的档案按各来源查询，其余档案用「识别中转改名的模型」认出的版本；leaderboards 下一个榜单都没启用时不查询。',
       ]],
       ['取值', [
         '开：联网查询；结果缓存在 versions.json，超过 maxAgeDays（默认 1 天）重新查。',
@@ -1175,13 +1213,13 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
       ['建议', [
         '默认关闭。',
-        '档案走的是会静默换版本的 API 名、又想用榜单分数时开启，并在 watch 里写上这些档案。',
+        '档案走的是会静默换版本的 API 名、又想用榜单分数时开启。通常不用写 watch；自动认错或认不出时再写。',
       ]],
     ],
     en: [
       ['What it does', [
         'Providers replace the model behind one API name without renaming it, and boards list releases one by one, later. This finds which dated release a watched profile\'s API name serves now and decides from that whether a board score may be applied.',
-        'Only profiles listed in leaderboards.versions.watch in the config file are covered; nothing is queried unless at least one board under leaderboards is enabled.',
+        'Profiles listed in leaderboards.versions.watch in the config file are looked up in the sources, the others use the release found by Identify renamed models; nothing is queried unless at least one board under leaderboards is enabled.',
       ]],
       ['Values', [
         'On: uses the network; answers are cached in versions.json and resolved again after maxAgeDays (default 1).',

@@ -89,6 +89,8 @@ export interface Profile {
   id: string
   route: Route
   label: string
+  /** Display name the DSH model catalog gives the route. */
+  catalogName?: string
   tier: Tier
   cost: number
   price?: Price

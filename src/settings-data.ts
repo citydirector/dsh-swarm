@@ -83,6 +83,7 @@ export function fileRows(config: Pick<Config, 'usage' | 'ledger' | 'prices' | 'l
   rows.push(log === '' ? { id: 'log', configured: '', note: 'off' } : at('log', log))
   rows.push(
     at('litellm', config.prices?.litellm?.cacheFile),
+    at('modelsdev', config.prices?.identity?.cacheFile),
     ...BOARD_SOURCES.map(id => at(id, (config.leaderboards as Record<string, { cacheFile?: string } | undefined> | undefined)?.[id]?.cacheFile)),
     at('versions', config.leaderboards?.versions?.cacheFile),
   )
@@ -164,7 +165,7 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
     if (value === undefined && !written) return state(undefined, 'default', false)
     const origin = origins[originKey]
     const source = fieldSource({ written, provenance: loaded?.provenance[key], origin: origin?.source })
-    const external = source === 'litellm' || (BOARD_SOURCES as readonly string[]).includes(source)
+    const external = source === 'litellm' || source === 'modelsdev' || (BOARD_SOURCES as readonly string[]).includes(source)
     return state(value, source, written, { detail: external ? origin?.model : undefined })
   }
   const plain = (value: unknown, written: boolean): FieldState => state(value, written ? 'user' : 'default', written)

@@ -25,13 +25,14 @@ const isBoardSource = (s: string | undefined): s is BoardSourceId => (BOARD_SOUR
 
 /** Where an effective value came from, as the page names it. */
 export type SourceId =
-  | 'user' | 'user-global' | 'litellm' | BoardSourceId | 'leaderboard' | 'catalog' | 'whitelist'
+  | 'user' | 'user-global' | 'litellm' | 'modelsdev' | BoardSourceId | 'leaderboard' | 'catalog' | 'whitelist'
   | 'measured-session' | 'measured-global' | 'derived' | 'default'
 
 export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
   'user': ['手写', 'Hand-written'],
   'user-global': ['手写（全局 usage.cacheHitRatio）', 'Hand-written (global usage.cacheHitRatio)'],
   'litellm': ['LiteLLM 价格', 'LiteLLM prices'],
+  'modelsdev': ['models.dev 价格', 'models.dev prices'],
   'epoch': ['Epoch', 'Epoch'],
   'terminalbench': ['Terminal-Bench', 'Terminal-Bench'],
   'arcprize': ['ARC Prize', 'ARC Prize'],
@@ -46,7 +47,7 @@ export const SOURCE_LABELS: Record<SourceId, [zh: string, en: string]> = {
   'default': ['默认值', 'Default'],
 }
 
-/** The external row a field was filled from: source id (`litellm` or a board in BOARD_SOURCES) and the matched model name. */
+/** The external row a field was filled from: source id (`litellm`, `modelsdev` or a board in BOARD_SOURCES) and the matched model name. */
 export interface FieldOrigin { source: string; model: string }
 
 /**
@@ -60,7 +61,7 @@ export function fieldSource(input: { written: boolean; provenance?: Provenance |
     case 'user': return 'derived'
     case 'derived': return 'derived'
     case 'catalog': return 'catalog'
-    case 'online': return 'litellm'
+    case 'online': return input.origin === 'modelsdev' ? 'modelsdev' : 'litellm'
     case 'leaderboard': return isBoardSource(input.origin) ? input.origin : 'leaderboard'
     default: return 'default'
   }
@@ -143,7 +144,7 @@ export interface ProfileRow {
   watch?: { modelsDev?: string; family?: string }
 }
 
-export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'log' | 'litellm' | BoardSourceId | 'versions'
+export type FileId = 'home' | 'patch' | 'usage' | 'ledger' | 'log' | 'litellm' | 'modelsdev' | BoardSourceId | 'versions'
 
 export interface FileRow {
   id: FileId
