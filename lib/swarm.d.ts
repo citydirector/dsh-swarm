@@ -368,10 +368,11 @@ export declare class Swarm {
     /** The Host default route for subagents started without a model, if the setting names one. */
     private settingsDefaultRoute;
     /**
-     * A native call without a model runs on the Host default route, else on the caller's own route. The Host checks
-     * its allowlist only for routes a call names, so a caller on an unchecked model would pass it on to the child.
-     * Such a call is denied in every mode but `allow` (it bypasses the Host setting, not just a routing hint), with
-     * the ways out. Undefined when the call names a model, the allowlist is off or invalid, or the route is unknown.
+     * A native call without a model runs on the Host default route, else on the caller's own route; a fork always
+     * runs on the caller's route. The Host checks its allowlist only for routes a call names, so a caller on an
+     * unchecked model would pass it on to the child. Such a call is denied in every mode but `allow` (it bypasses
+     * the Host setting, not just a routing hint), with the ways out. Undefined when the call names a model, the
+     * allowlist is off or invalid, or the route is unknown.
      */
     inheritedOffAllowlist(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined;
     merge(agent: Agent, names: string[] | undefined, cleanup: boolean): Promise<unknown>;

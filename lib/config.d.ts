@@ -144,6 +144,8 @@ export interface Config {
     /** Native calls without a route inherit the parent's model; when that model is strong, remind (warn) or deny (guard) and point at swarm_delegate. */
     denyInheritedStrong: boolean;
     nativeToolNames: string[];
+    /** Native fork tools: the child always runs on the caller's model (no model fields), so only the allowlist check of the inherited model applies, not the tier and effort checks of nativeToolNames. */
+    forkToolNames: string[];
     queue: {
         enabled: boolean;
         maxWaitMs: number;
