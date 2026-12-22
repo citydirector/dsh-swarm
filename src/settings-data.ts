@@ -12,7 +12,7 @@ import type { HitChoice, UsageTotals } from './usage.ts'
 import { hitRatio } from './usage.ts'
 import type { EffortPolicy } from './effort.ts'
 import type { PriceSchedule, PriceWindow } from './pricing.ts'
-import { priceOf } from './pricing.ts'
+import { priceOf, scheduleFromInput } from './pricing.ts'
 import { followAllowlist, withCacheHit } from './profiles.ts'
 import { Ledger } from './state.ts'
 import { BOARD_SOURCES, PRICE_KEYS, ProfileOpError, applyProfileOps, fieldSource, hitSource } from './profile-fields.ts'
@@ -121,6 +121,11 @@ function state(value: unknown, source: SourceId, written: boolean, extra: { deta
   }
 }
 
+/** The schedule of a hand-written price; undefined when its periods are invalid (the loader then falls back to the flat price). */
+function scheduleOfPrice(price: ProfilePriceInput): PriceSchedule | undefined {
+  try { return scheduleFromInput(price) } catch { return undefined }
+}
+
 /** What a card is built from: the source plus the global usage totals of a profile, which explain a default hit ratio. */
 export type RowSource = Pick<SettingsSource, 'config' | 'boardOrigins' | 'globalHit' | 'effort'> & {
   measured?: ((id: string) => UsageTotals | undefined) | undefined
@@ -187,7 +192,8 @@ export function profileRow(id: string, input: ProfileInput | undefined, loaded: 
   } else fields.efforts = state(undefined, 'default', false)
   fields.maxConcurrent = plain(input?.maxConcurrent, input?.maxConcurrent !== undefined)
 
-  const schedule = loaded?.schedule
+  // A disabled entry is not loaded: read its hand-written periods from the config so the card still lists them.
+  const schedule = loaded?.schedule ?? (loaded || !input?.price ? undefined : scheduleOfPrice(input.price))
   const periods: PeriodRow[] = (schedule?.periods ?? []).map(p => ({ label: p.label, ...p.price, windows: p.windows.map(windowText) }))
   const priceInput: ProfilePriceInput | undefined = schedule ? priceInputOf(schedule) : loaded?.price ? { ...loaded.price } : undefined
   const now = loaded?.priceNow

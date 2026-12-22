@@ -170,7 +170,7 @@ export const SOURCE_LEGEND: Record<SourceId, LegendEntry> = {
   },
   'litellm': {
     meaning: ['价格、档位和相对成本，来自 LiteLLM 在线价格表，档案名要能对上表里的一行；后面跟着匹配到的名字。需要开启「在线价格」。', 'Price, tier and relative cost from the LiteLLM online table, matched to a row of it; the matched name follows. Needs online prices on.'],
-    edit: ['不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价手写格式表达不了，要在配置文件里写 price。', 'Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be written here; put price in the config file.'],
+    edit: ['不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价，手写 price 的格式表达不了（设置页和配置文件都一样），这种卡片不能改为手写，只能继续用在线价格。', 'Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be expressed by a hand-written price, here or in the config file, so such a card cannot be made hand-written and keeps the online price.'],
   },
   'epoch': {
     meaning: ['能力分来自 Epoch AI 的基准（coding、agentic、math、reasoning、vision、knowledge），按榜内百分位换算成 0–5；后面跟着匹配到的榜上名字。需要开启 Epoch。', 'Strengths from Epoch AI benchmarks (coding, agentic, math, reasoning, vision, knowledge), converted to 0–5 by in-board percentile; the matched board name follows. Needs Epoch on.'],
@@ -201,8 +201,8 @@ export const SOURCE_LEGEND: Record<SourceId, LegendEntry> = {
     edit: ['不能直接改；点「改为手写」后才能改。', 'Not editable as it is; Make hand-written first.'],
   },
   'whitelist': {
-    meaning: ['配置里没有手写档案，这张卡片是由宿主的子代理模型白名单自动生成的，路由就来自白名单。', 'The config has no hand-written profile, so this card is generated from the Host subagent model whitelist and its route comes from there.'],
-    edit: ['点「改为手写」后才能改；第一次保存会把档案的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。', 'Make hand-written first; the first save writes the profile id and route into the config, after which whitelist changes no longer reach the profile.'],
+    meaning: ['这张卡片是宿主的子代理模型白名单里一条路由自动生成的中性档案，配置里还没有这条路由的手写档案，路由来自白名单。', 'This card is a neutral profile generated from one route of the Host subagent model whitelist; the config has no hand-written profile for that route yet, and the route comes from the whitelist.'],
+    edit: ['点「改为手写」后才能改；第一次保存会把档案的 id 和路由写进配置，这条路由从此按手写档案算。followHost 开启（默认）时，其他路由仍跟着白名单增删，这条路由被白名单移除后卡片标「离线」，不参与派发，可以在设置页删除；followHost 关闭时，白名单之后的变化不再反映到档案。', 'Make hand-written first; the first save writes the profile id and route into the config, and that route is then served by the hand-written profile. With followHost on (the default), the other routes keep following the whitelist, and once the whitelist drops this route the card is marked offline, is not used for dispatch and can be deleted on the settings page; with followHost off, later whitelist changes no longer reach the profiles.'],
   },
   'measured-session': {
     meaning: ['缓存命中率取自当前会话里该档案最近 usage.windowCalls 次调用（默认 50）的实测；样本不少于 usage.minCalls（默认 20）才采用。', 'The cache hit ratio measured in the current session over the last usage.windowCalls calls of the profile (default 50); used once there are at least usage.minCalls (default 20).'],

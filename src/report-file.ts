@@ -4,7 +4,7 @@
  * the parent gets the path and the actual line count. Only the directory is created at dispatch, never the file.
  */
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
 
 /** `<UTC YYYYMMDD-HHmmss>-<slug>-<4 hex>.md`; the slug is the last segment of the child name, else the task type. */
 export function reportFileName(childName: string | undefined, taskType: string, now = new Date()): string {
@@ -26,27 +26,59 @@ export interface Heading { line: number; title: string }
 export const OUTLINE_MAX = 12
 
 /**
+ * Per line: true when it belongs to a fenced code block (the fence lines included). A fence opens with three or
+ * more backticks or tildes and closes only with the same character, at least as long, and nothing after it, so
+ * a shorter or different fence inside a block is content, not a close.
+ */
+export function fencedMask(lines: readonly string[]): boolean[] {
+  let open: { ch: string; len: number } | undefined
+  return lines.map((raw) => {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw)
+    if (!open) {
+      // A backtick fence's info string cannot contain a backtick (that is inline code, not a fence).
+      if (!m || (m[1]![0] === '`' && m[2]!.includes('`'))) return false
+      open = { ch: m[1]![0]!, len: m[1]!.length }
+      return true
+    }
+    if (m && m[1]![0] === open.ch && m[1]!.length >= open.len && m[2]!.trim() === '') open = undefined
+    return true
+  })
+}
+
+/**
  * Markdown ATX headings with their 1-based line numbers, skipping fenced code. The line numbers come from the
  * file itself, so the parent can jump to a section even when the child's own index has none.
  */
 export function outlineOf(text: string): Heading[] {
   const out: Heading[] = []
-  let fenced = false
-  text.split(/\r?\n/).forEach((raw, i) => {
-    if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; return }
-    const m = fenced ? null : /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw)
+  const lines = text.split(/\r?\n/)
+  const fenced = fencedMask(lines)
+  lines.forEach((raw, i) => {
+    const m = fenced[i] ? null : /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw)
     if (m) out.push({ line: i + 1, title: m[1]!.length > 40 ? `${m[1]!.slice(0, 40)}…` : m[1]! })
   })
   return out
 }
 
-/** Line count (newlines, plus one for an unterminated last line) and headings; undefined when the file is missing, empty or unreadable. */
+/** Largest report whose headings are listed; a bigger file is only counted, never held in memory. */
+export const OUTLINE_MAX_BYTES = 4 * 1024 * 1024
+
+/** Line count (newlines, plus one for an unterminated last line) and headings (none past OUTLINE_MAX_BYTES); undefined when the file is missing, empty or unreadable. */
 export async function readReport(path: string): Promise<{ lines: number; outline: Heading[] } | undefined> {
   try {
-    const bytes = await readFile(path)
-    if (bytes.length === 0) return undefined
-    const newlines = bytes.reduce((n, b) => n + (b === 10 ? 1 : 0), 0)
-    return { lines: bytes[bytes.length - 1] === 10 ? newlines : newlines + 1, outline: outlineOf(bytes.toString('utf8')) }
+    let size = 0
+    let newlines = 0
+    let last = 0
+    let chunks: Buffer[] = []
+    for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+      size += chunk.length
+      for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, at + 1)) newlines++
+      last = chunk[chunk.length - 1]!
+      if (size <= OUTLINE_MAX_BYTES) chunks.push(chunk)
+      else chunks = []
+    }
+    if (size === 0) return undefined
+    return { lines: last === 10 ? newlines : newlines + 1, outline: size <= OUTLINE_MAX_BYTES ? outlineOf(Buffer.concat(chunks).toString('utf8')) : [] }
   } catch { return undefined }
 }
 

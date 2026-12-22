@@ -41,11 +41,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         default: true,
         zh: [
           "启用 dsh-swarm",
-          "关闭后不注入委派策略、不注册 swarm_delegate。"
+          "关闭后不注入委派策略、不注册 swarm_delegate、swarm_merge 和 swarm_escalate。"
         ],
         en: [
           "Enable dsh-swarm",
-          "Off: no delegation policy and no swarm_delegate tool."
+          "Off: no delegation policy and no swarm_delegate, swarm_merge or swarm_escalate tool."
         ]
       },
       {
@@ -106,11 +106,11 @@ export const SETTING_GROUPS: SettingGroup[] = [
         ],
         zh: [
           "提示语言",
-          "委派策略、深度与占用文字的语言；选路说明和提醒目前只有中文。"
+          "委派策略、深度与占用文字、命令输出和各类提醒的语言。"
         ],
         en: [
           "Prompt language",
-          "Language of the policy and depth text; routing notes and reminders are Chinese only."
+          "Language of the policy, the depth and occupancy text, command output and notices."
         ]
       }
     ]
@@ -762,8 +762,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "On: delegation policy and swarm_delegate are active."
     ],
     "false": [
-      "已关闭：不注入任何提示，不注册 swarm_delegate；设置页仍可重新打开。",
-      "Off: no prompt, no swarm_delegate; this page can turn it back on."
+      "已关闭：不注入任何提示，不注册 swarm_delegate、swarm_merge、swarm_escalate，不检查原生 subagent 调用；设置页仍可重新打开。",
+      "Off: no prompt, no swarm_delegate, swarm_merge or swarm_escalate, no native-call check; this page can turn it back on."
     ]
   },
   "rootPolicy": {
@@ -802,8 +802,8 @@ export const VALUE_HINTS: Record<string, Record<string, [zh: string, en: string]
       "Injected prompts in Chinese."
     ],
     "en": [
-      "委派策略和深度文字用英文（英文版更短，不含档位占用）；选路说明和提醒仍是中文。",
-      "Policy and depth text in English (shorter, no tier occupancy); routing notes and reminders stay Chinese."
+      "委派策略、深度与占用文字、命令输出和各类提醒用英文。",
+      "Policy, depth and occupancy text, command output and notices in English."
     ]
   },
   "nativeSubagent": {

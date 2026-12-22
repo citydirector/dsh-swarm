@@ -159,6 +159,7 @@ function rootPolicyEn(input: PolicyInput): string {
     ...input.effort ? [`Reasoning effort: pass reasoning_effort (${offeredEfforts(input.profiles).join(' / ') || 'per profile'}) or omit it for the task-type × difficulty default. Effective cost = profile cost × effort factor; a cheap model at high effort can cost like a standard one. Cheap + high suits narrow, checkable, many-step work; expensive + low suits knowledge- and judgment-heavy work without long reasoning. strong at ${input.effort.highThreshold}+ needs a reason of ${input.effort.minStrongHighReasonChars}+ characters; at most ${input.effort.highConcurrency || 'unlimited'} high-effort children run at once (effort is lowered first).`] : [],
     'Pin a profile only with a stated reason:',
     ...input.profiles.map(p => profileLine(p, input.effort, 'en')),
+    ...input.isolation ? ['For code-changing tasks you may pass isolation=worktree: the subagent works in its own git worktree; after all of them are done and accepted, merge them in order with swarm_merge (conflicts come back as a list).'] : [],
     ...input.escalation ? [leadEscalationPolicy('en')] : [],
   ].join('\n')
 }
@@ -251,13 +252,13 @@ function depthBase(input: DepthInput): string {
   // Levels are spelled out: "at most N levels" alone was read as N agents or as N levels below each agent.
   if (input.language === 'en') {
     const eff = (can: boolean): string => { const line = effortLine(input, can); return line ? ` ${line}` : '' }
-    if (max === 0) return `Delegation depth: the limit is 0 levels, so you cannot delegate; do the work directly.${eff(false)}`
+    if (max === 0) return `Delegation depth: the limit is 0 levels, so you cannot delegate; do the work directly. ${occ}${eff(false)}`
     if (d === 0) {
       const chain = max === 1 ? 'Your subagents cannot delegate further.' : `Your subagents (level 1) can delegate further; agents at level ${max} cannot.`
-      return `Delegation depth: you are the lead (level 0); subagents go at most ${max} level${max === 1 ? '' : 's'} deep. ${chain} You may delegate with \`${input.toolName}\`. Tree slots ${input.running}/${input.limit}.${eff(true)}`
+      return `Delegation depth: you are the lead (level 0); subagents go at most ${max} level${max === 1 ? '' : 's'} deep. ${chain} You may delegate with \`${input.toolName}\`. ${occ}${eff(true)}`
     }
     return remaining > 0
-      ? `Delegation depth: you are at level ${d} of at most ${max}; you can delegate ${remaining} more level${remaining === 1 ? '' : 's'} (your subagents will be at level ${d + 1}${d + 1 >= max ? ' and cannot delegate further' : ''}). Tree slots ${input.running}/${input.limit}.${eff(true)}`
+      ? `Delegation depth: you are at level ${d} of at most ${max}; you can delegate ${remaining} more level${remaining === 1 ? '' : 's'} (your subagents will be at level ${d + 1}${d + 1 >= max ? ' and cannot delegate further' : ''}). ${occ}${eff(true)}`
       : `Delegation depth: you are at level ${d}, the limit (${max}). Do not delegate; do the work directly.`
   }
   if (max === 0) return `委派深度：上限是 0 层，不能委派，直接做。${occ}${effortLine(input, false)}`

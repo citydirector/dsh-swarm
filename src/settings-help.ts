@@ -24,10 +24,10 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
       ['取值', [
         '开：插件正常运行。',
-        '关：插件在启动时直接返回：不注入任何提示，不注册 swarm_delegate 和 swarm_merge，不检查原生 subagent 调用，也不写面板记录。',
+        '关：插件在启动时直接返回：不注入任何提示，不注册 swarm_delegate、swarm_merge 和 swarm_escalate，不检查原生 subagent 调用，不写面板记录，也不提供 /swarm-status 和 /swarm-scores。',
       ]],
       ['例外', [
-        '设置页本身仍可用，能再把它打开。',
+        '设置页的开关仍可用，能再把它打开；模型档案卡片和文件列表读不到数据。',
       ]],
       ['建议', [
         '一般保持开启。',
@@ -40,10 +40,10 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ]],
       ['Values', [
         'On: the plugin runs normally.',
-        'Off: the plugin returns at startup. No prompt injection, no swarm_delegate or swarm_merge tool, no check of native subagent calls, no panel records.',
+        'Off: the plugin returns at startup. No prompt injection, no swarm_delegate, swarm_merge or swarm_escalate tool, no check of native subagent calls, no panel records, no /swarm-status or /swarm-scores.',
       ]],
       ['Not affected', [
-        'This page keeps working, so you can turn it back on.',
+        'The switches on this page keep working, so you can turn it back on; the profile cards and the file list have no data.',
       ]],
       ['Advice', [
         'Keep it on.',
@@ -93,7 +93,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
         '每次请求给每个代理附上当前委派深度、还能往下派几层、子代理树的并发占用。',
       ]],
       ['取值', [
-        '开：附上上述内容。中文版还附各档位占用和思考强度上限；英文版更短，不含档位占用。',
+        '开：附上上述内容，含各档位占用和思考强度上限（中英文相同）。',
         '关：不附；价格峰谷切换的提醒也随之消失。',
       ]],
       ['关联', [
@@ -109,7 +109,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
         'Adds the current delegation depth, remaining depth and subagent-tree occupancy to every request for every agent.',
       ]],
       ['Values', [
-        'On: adds the text above. The Chinese text also lists tier occupancy and the effort ceiling; the English text is shorter and omits tier occupancy.',
+        'On: adds the text above, with tier occupancy and the effort ceiling (the same in both languages).',
         'Off: nothing is added, and price-switch notices stop too.',
       ]],
       ['Related', [
@@ -169,10 +169,11 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ['影响', [
         '委派策略。',
         '深度与占用文字。',
-        '/swarm-status 的输出。',
+        '/swarm-status 和 /swarm-scores 的输出。',
+        '选路说明、原生调用提醒和启动警告。',
       ]],
       ['例外', [
-        '选路说明、原生调用提醒和启动警告目前固定为中文，不随这项变化。',
+        '少数内部提示文字可能仍是中文，不随这项变化。',
       ]],
       ['建议', [
         '选和你与主代理对话一致的语言。',
@@ -190,10 +191,11 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ['Applies to', [
         'The delegation policy.',
         'The depth and occupancy text.',
-        'The /swarm-status output.',
+        'The /swarm-status and /swarm-scores output.',
+        'Routing notes, native-call reminders and startup warnings.',
       ]],
       ['Not affected', [
-        'Routing notes, native-call reminders and startup warnings are currently Chinese only and do not follow this setting.',
+        'A few internal messages may still be Chinese and do not follow this setting.',
       ]],
       ['Advice', [
         'Pick the language you talk to the lead in.',
@@ -605,7 +607,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
         '决定名额按什么占：档案自己的档位，还是“成本 × 强度系数”。',
       ]],
       ['取值', [
-        '开：用“成本 × 强度系数”对照 effort.costBands（默认 standard 2、strong 6）。便宜模型开高强度时，按更高一档占名额；那一档满了，就先降低强度再派。',
+        '开：用“成本 × 强度系数”对照 selection.tierThresholds（默认 standard 2、strong 6）。便宜模型开高强度时，按更高一档占名额；那一档满了，就先降低强度再派。',
         '关：名额只按档案自己的档位计算，不看强度。',
       ]],
       ['建议', [
@@ -618,7 +620,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
         'Decides how slots are counted: by the profile\'s own tier, or by cost times effort factor.',
       ]],
       ['Values', [
-        'On: compare cost times effort factor with effort.costBands (default standard 2, strong 6). A cheap model at high effort takes a slot of the higher tier; if that tier is full, the effort is lowered first.',
+        'On: compare cost times effort factor with selection.tierThresholds (default standard 2, strong 6). A cheap model at high effort takes a slot of the higher tier; if that tier is full, the effort is lowered first.',
         'Off: slots follow the profile\'s own tier and ignore effort.',
       ]],
       ['Advice', [
@@ -817,7 +819,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ['关联', [
         '手写 price 始终优先。',
         '价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。',
-        '模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。',
+        '模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。卡片不属于任何会话，折算只用全局实测累计；某个会话里该档案的样本达到 usage.minCalls 后，那个会话的选路改用本会话实测，可能与卡片不同（/swarm-scores 显示的是当前会话的选路值）。',
       ]],
       ['建议', [
         '默认关闭。',
@@ -836,7 +838,7 @@ export const FIELD_HELP: Record<string, FieldHelp> = {
       ['Related', [
         'A handwritten price always wins.',
         'Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile\'s written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session\'s measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page.',
-        'A profile card\'s tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card\'s source label says so.',
+        'A profile card\'s tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card\'s source label says so. A card belongs to no session, so it folds with the global measured totals only; once a session has usage.minCalls samples for the profile, routing in that session uses the session\'s own ratio, which can differ from the card (/swarm-scores shows the routing values of the current session).',
       ]],
       ['Advice', [
         'Off by default.',
