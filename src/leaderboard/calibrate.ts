@@ -304,7 +304,13 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
     // once the provider prefix is stripped.
     for (const name of names) for (const row of full.get(name.trim().toLowerCase()) ?? []) found.set(row.model, row)
     if (found.size === 0) for (const name of names) for (const row of index.get(normalizeName(name)) ?? []) found.set(row.model, row)
-    const exact = resolve(found, opts.equivalent)
+    let exact = resolve(found, opts.equivalent)
+    if (exact === 'many') {
+      // A row without any provider prefix is the maker's own listing; rows under reseller prefixes
+      // (`perplexity/anthropic/x`) that differ from it do not make the name ambiguous.
+      const bare = new Map([...found].filter(([model]) => !model.includes('/')))
+      if (bare.size > 0 && bare.size < found.size) { const own = resolve(bare, opts.equivalent); if (own) exact = own }
+    }
     if (exact && exact !== 'many') {
       if (served && !isServed(exact, served)) {
         // The user's alias names another release than the one served now.
