@@ -88,7 +88,7 @@ export interface UsageRow {
 }
 
 export interface UsageStatus {
-  total: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; reasoning: number; cost: number; hit?: number; unpriced: string[] }
+  total: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number; reasoning: number; cost?: number; hit?: number; unpriced: string[] }
   rows: UsageRow[]
 }
 

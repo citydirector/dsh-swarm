@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Config, HostConfig, plainConfig } from './config.ts'
-import { Swarm, SECTION_ORDER, DEPTH_ORDER_FALLBACK } from './swarm.ts'
+import { Swarm, SECTION_ORDER, DEPTH_ORDER_FALLBACK, depthOf } from './swarm.ts'
 import type { DelegateArgs } from './swarm.ts'
 import { EFFORT_LEVELS, offeredEfforts } from './effort.ts'
 import { PROJECTION_KEY, formatStatus, statusProjection } from './status.ts'
@@ -66,23 +66,19 @@ export const inject = ['tools', 'systemPrompt', 'subagents']
 
 type ToolCtx = Parameters<ToolDefinition['execute']>[1]
 
-/** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
+/** The swarm_delegate tool (default name; configurable via toolName); its schema lists the task types and the profiles in force as enums. */
 export function delegateDefinition(swarm: Swarm): ToolDefinition {
   const cfg = swarm.config
-  const profileIds = cfg.profiles.filter(p => p.enabled !== false).map(p => p.id)
-  // Schema is registered before the async catalog load, so the enum is the canonical scale plus any
-  // configured adapter-specific ids; the per-profile lists live in the description (refreshed on re-register).
-  const configured = offeredEfforts(swarm.profiles)
-  const effortEnum = [...EFFORT_LEVELS, ...configured.filter(id => !(EFFORT_LEVELS as readonly string[]).includes(id))]
   const tr = trFor(cfg.language)
-  const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `${tr('固定', 'pinned')} ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? tr('不支持', 'unsupported') : tr('见系统提示', 'see system prompt')}`).join(tr('；', '; '))
-  return {
-    name: cfg.toolName,
-    host: 'independent',
-    description: tr('派一个子代理（独立上下文）去做一项自包含的任务，立即返回它的名字；完成后运行时自动把结果通知你。', 'Delegate a self-contained task to a subagent with its own context. Returns its name at once; the runtime notifies you with the result when it finishes. ')
-      + tr('不写模型名：填 task_type、difficulty、reason，由 dsh-swarm 按模型档案、档位上限和供应商可用性选具体模型。', 'Do not name a model: pass task_type, difficulty and reason, and dsh-swarm picks one from the model profiles, tier limits and provider availability. ')
-      + tr('档位类比 Gemini：strong≈Pro，standard≈Flash，cheap≈Flash-Lite。档位满了会降档或排队，结果里写明实际档位。', 'Tiers map to Gemini: strong≈Pro, standard≈Flash, cheap≈Flash-Lite. When a tier is full the task is downgraded or queued, and the result states the tier actually used.'),
-    parameters: {
+  // Built on every read of `parameters` (the Host projects the schema per request): the profile enum and the
+  // per-profile effort lists follow the profiles in force (generated from the Host allowlist, filled from the
+  // catalog), not the config as written.
+  const parameters = () => {
+    const profileIds = swarm.profiles.map(p => p.id)
+    const configured = offeredEfforts(swarm.profiles)
+    const effortEnum = [...EFFORT_LEVELS, ...configured.filter(id => !(EFFORT_LEVELS as readonly string[]).includes(id))]
+    const perProfile = swarm.profiles.map(p => `${p.id}: ${p.pinnedEffort ? `${tr('固定', 'pinned')} ${p.pinnedEffort}` : p.efforts?.length ? p.efforts.join('/') : p.efforts ? tr('不支持', 'unsupported') : tr('见系统提示', 'see system prompt')}`).join(tr('；', '; '))
+    return {
       type: 'object',
       additionalProperties: false,
       required: ['description', 'prompt', 'task_type', 'reason'],
@@ -102,7 +98,16 @@ export function delegateDefinition(swarm: Swarm): ToolDefinition {
         name: { type: 'string', description: tr('可选：子代理名字，小写字母、数字、连字符，以字母开头，最多 32 字符。', 'Optional: subagent name; lowercase letters, digits and hyphens, starting with a letter, at most 32 characters.') },
         ...cfg.isolation.enabled ? { isolation: { type: 'string', enum: ['none', 'worktree'], description: tr('改代码的任务用 worktree：在独立 git worktree 里工作，之后用 swarm_merge 合并。', 'Use worktree for tasks that change code: the subagent works in a separate git worktree, merged later with swarm_merge.') } } : {},
       },
-    },
+    }
+  }
+  return {
+    name: cfg.toolName,
+    host: 'independent',
+    description: tr('派一个子代理（独立上下文）去做一项自包含的任务，立即返回它的名字；完成后运行时自动把结果通知你。', 'Delegate a self-contained task to a subagent with its own context. Returns its name at once; the runtime notifies you with the result when it finishes. ')
+      + tr('不写模型名：填 task_type、difficulty、reason，由 dsh-swarm 按模型档案、档位上限和供应商可用性选具体模型。', 'Do not name a model: pass task_type, difficulty and reason, and dsh-swarm picks one from the model profiles, tier limits and provider availability. ')
+      + tr('档位类比 Gemini：strong≈Pro，standard≈Flash，cheap≈Flash-Lite。档位满了会降档或排队，结果里写明实际档位。', 'Tiers map to Gemini: strong≈Pro, standard≈Flash, cheap≈Flash-Lite. When a tier is full the task is downgraded or queued, and the result states the tier actually used.'),
+    // A getter: the Host reads `parameters` each time it projects the tool schema, so the enum is never older than the profiles.
+    get parameters() { return parameters() },
     output: {
       schema: { type: 'object' },
       render: (_args: unknown, value: unknown) => [{ type: 'text', text: renderDelegate(value, cfg.language) }],
@@ -207,12 +212,18 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
   // A settings-page save changes only volatile fields: the loader then keeps this fiber running and announces
   // the change instead of remounting. Everything here was built from a plain copy, so reload to pick it up,
   // as an ordinary config edit would. Registered before the `enabled` check so the switch can turn it back on.
-  ctx.effect(() => (ctx as unknown as { on(name: string, fn: () => void): () => void }).on('loader/volatile-update', () => {
-    setTimeout(() => {
-      const fiber = (ctx as unknown as { fiber?: { restart?: () => Promise<unknown> } }).fiber
-      fiber?.restart?.().catch((e: unknown) => log.warn(trFor(config.language)(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`, `dsh-swarm: reloading after a settings save failed: ${String(e)}`)))
-    }, 0)
-  }), 'dsh-swarm.reload-on-settings')
+  // One reload for a burst of saves, and none once this plugin is unmounted.
+  ctx.effect(() => {
+    let reload: ReturnType<typeof setTimeout> | undefined
+    const off = (ctx as unknown as { on(name: string, fn: () => void): () => void }).on('loader/volatile-update', () => {
+      clearTimeout(reload)
+      reload = setTimeout(() => {
+        const fiber = (ctx as unknown as { fiber?: { restart?: () => Promise<unknown> } }).fiber
+        fiber?.restart?.().catch((e: unknown) => log.warn(trFor(config.language)(`dsh-swarm: 设置保存后重新加载失败：${String(e)}`, `dsh-swarm: reloading after a settings save failed: ${String(e)}`)))
+      }, 0)
+    })
+    return () => { clearTimeout(reload); off() }
+  }, 'dsh-swarm.reload-on-settings')
   if (!config.enabled) return undefined
   const swarm = new Swarm(ctx, config, undefined, { ...options, log })
   swarm.start()
@@ -251,7 +262,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     const reason = swarm.guardNative(exec.name, exec.arguments, exec.agent)
     if (reason !== undefined) {
       const deny = config.nativeSubagent === 'guard' || config.nativeSubagent === 'takeover'
-      swarm.ledger.add({ at: new Date().toISOString(), root: exec.agent ? swarm.rootId(exec.agent) : '-', parent: exec.agent?.id ?? '-', depth: 0, taskType: '(native)', difficulty: '-', requestedTier: '-', reason: '', outcome: deny ? 'native-denied' : 'native-warned', notes: [reason] }, swarm.ledgerCwd(exec.agent))
+      swarm.ledger.add({ at: new Date(swarm.now()).toISOString(), root: exec.agent ? swarm.rootId(exec.agent) : '-', parent: exec.agent?.id ?? '-', depth: exec.agent ? depthOf(exec.agent) + 1 : 1, taskType: '(native)', difficulty: '-', requestedTier: '-', reason: '', outcome: deny ? 'native-denied' : 'native-warned', notes: [reason] }, swarm.ledgerCwd(exec.agent))
       if (deny) return { kind: 'deny', reason }
       reminders.set(exec, reason)
       remindersById.set(String(exec.callId), reason)
@@ -332,7 +343,7 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
       description: trFor(config.language)('dsh-swarm：查看模型档案（档位来源、当前价格与下次峰谷切换）；refresh 拉取价格表、能力榜单和上游版本并重新校准', 'dsh-swarm: show the model profiles (tier sources, current prices and the next peak/off-peak switch); refresh fetches price tables, capability leaderboards and upstream versions, then recalibrates'),
       input: { hint: '[refresh]' },
       handler: async (invocation: { rawInput?: string; agent?: Agent }) => {
-        const refresh = /refresh/.test(invocation.rawInput ?? '')
+        const refresh = isRefreshArg(invocation.rawInput)
         const warnings = refresh ? await swarm.refresh() : await swarm.loadProfiles({ refreshLeaderboard: false, refreshPrices: false })
         const folded = invocation.agent ? swarm.profilesFor(swarm.rootId(invocation.agent)) : undefined
         return { kind: 'success', text: formatScores({ profiles: swarm.profiles, folded, origins: swarm.boardOrigins, warnings, attention: swarm.attention, language: swarm.config.language }) }
@@ -346,6 +357,11 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
     }), 'dsh-swarm swarm-status')
   })
   return swarm
+}
+
+/** `/swarm-scores refresh`: `refresh` as a word of its own, so `norefresh` or `refreshing` do not start a network fetch. */
+export function isRefreshArg(rawInput: string | undefined): boolean {
+  return /(^|\s)refresh(\s|$)/i.test(rawInput ?? '')
 }
 
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */

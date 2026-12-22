@@ -24,13 +24,14 @@ import type { SubagentActivation, SubagentResult, SubagentRunEndInfo, SubagentRu
 import type { Config } from './config.ts'
 import { effectivePolicy, effectiveTaskTypes } from './config.ts'
 import type { Difficulty, Profile, Route, TaskType, Tier } from './types.ts'
+import { tierIndex } from './types.ts'
 import { allowlistInvalidText, allowlistKey, allowlistNotices, allowlistText, autofillFromCatalog, coverageWarnings, defaultTierWarnings, deriveEffortCosts, duplicateRouteText, followAllowlist, followGeneratedText, noFollowText, normalizeProfiles, offlineText, profilesFromRoutes, routeKey, userWrittenCost, withCacheHit } from './profiles.ts'
 import type { AllowlistState, CatalogFailure, CatalogReader } from './profiles.ts'
 import { composeName } from './naming.ts'
 import { select } from './select.ts'
 import type { Decision, EffortChoice, EffortContext } from './select.ts'
 import type { EffortPolicy } from './effort.ts'
-import { canonicalRank, depthCeiling, factorFor, offeredEfforts, rankOf } from './effort.ts'
+import { accountingTier, canonicalRank, depthCeiling, factorFor, offeredEfforts, rankOf } from './effort.ts'
 import { ensureRunDir, HealthBook, isProviderFailure, Ledger, LoadTracker } from './state.ts'
 import { readReport, reportFileName, reportNotice, reportPromptSuffix } from './report-file.ts'
 import { DEFAULT_LOG_FILE, DEFAULT_LOG_MAX_BYTES, PluginLog } from './plugin-log.ts'
@@ -38,7 +39,7 @@ import type { LedgerRecord } from './state.ts'
 import { childPolicy, depthContext, rootPolicy } from './prompt.ts'
 import { tr } from './i18n.ts'
 import type { Lang } from './i18n.ts'
-import { createWorktree, mergeSerial } from './isolation.ts'
+import { createWorktree, mergeSerial, removeWorktree } from './isolation.ts'
 import type { WorktreeEntry } from './isolation.ts'
 import { ADAPTERS, calibrateInOrder, loadSnapshot } from './leaderboard/calibrate.ts'
 import type { CalibrationSource } from './leaderboard/calibrate.ts'
@@ -177,6 +178,11 @@ export class Swarm {
   /** Set when a load has finished: until then the policy does not list profiles, whose prices and scores are still missing. */
   private loaded = false
   private seq = 0
+  /** Names worktrees of calls that pass no name; separate from `seq` (queue tickets), which only counts queued calls. */
+  private worktreeSeq = 0
+  /** Loads started so far, and the newest one whose result was applied: an older load that ends later must not overwrite it. */
+  private loadSeq = 0
+  private appliedLoad = 0
   readonly taskTypes: TaskType[]
   readonly effort: EffortPolicy
   private readonly routingWarnings: string[]
@@ -278,6 +284,7 @@ export class Swarm {
   async loadProfiles(options: { refreshLeaderboard?: boolean | 'if-stale'; refreshPrices?: boolean | 'if-stale'; refreshBoards?: Partial<Record<ScoreBoardId, boolean | 'if-stale'>>; refreshVersions?: boolean | 'if-stale' } = {}): Promise<string[]> {
     const language = this.config.language
     const L = tr(language)
+    const gen = ++this.loadSeq
     const keepRetries = this.retryRebuild
     this.retryRebuild = false
     this.cancelRetry()
@@ -411,7 +418,9 @@ export class Swarm {
     const unlistedTexts = allowlist.kind === 'invalid' ? [allowlistInvalidText(allowlist.error, language)] : unlisted.map(n => allowlistText(n, language))
     for (const text of unlistedTexts) warn(text, true)
     // A load for a newer allowlist started meanwhile: its profiles replace these, so these must not overwrite them.
-    if (this.disposed || this.followKey !== followKey) return warnings
+    // The same applies to a load started later with the same key (a background refresh and /swarm-scores overlapping).
+    if (this.disposed || this.followKey !== followKey || gen < this.appliedLoad) return warnings
+    this.appliedLoad = gen
     const resolvedBefore = new Set(this.unresolved.map(f => f.id))
     this.unresolved = failures.filter(f => !unlisted.some(n => n.profile === f.id))
     this.profiles = normalized.profiles
@@ -653,7 +662,7 @@ export class Swarm {
       const affected = new Set<string>()
       for (const p of scheduled) {
         const n = after.get(p.id)
-        if (!n || (n.label === p.priceNow?.label && n.price.input === p.price?.input && n.price.output === p.price?.output)) continue
+        if (!n || (n.label === p.priceNow?.label && n.price.input === p.price?.input && n.price.output === p.price?.output && n.price.cacheRead === p.price?.cacheRead && n.price.cacheWrite === p.price?.cacheWrite)) continue
         affected.add(p.id)
         if (n.cost < p.cost) cheaper = true
         if (n.cost > p.cost) pricier = true
@@ -768,6 +777,9 @@ export class Swarm {
     this.usage.forgetRoot(root)
     this.runs.delete(root)
     this.rootAgents.delete(root)
+    // Called for every disposed agent: a parent's composed child names and a root's load entries end with it.
+    this.childNames.delete(root)
+    this.tracker.forgetRoot(root)
     this.publisher?.forget(root)
   }
 
@@ -794,7 +806,7 @@ export class Swarm {
     const maxDepth = this.maxDepth()
     const usage = this.usageStatus(root)
     return {
-      v: STATUS_VERSION, root, at: Date.now(), tiers,
+      v: STATUS_VERSION, root, at: this.now(), tiers,
       high: { running: this.tracker.highLoad(root), max: this.effort.highConcurrency, threshold: this.effort.highThreshold },
       tree: { running: tree.running, limit: tree.limit, ...maxDepth !== undefined ? { maxDepth } : {} },
       runs: rows, warnings: [...warnings, ...this.versionNotices], ledger,
@@ -923,6 +935,8 @@ export class Swarm {
     const priceOf = (route: string) => this.profiles.find(p => routeKey(p.route) === route)?.price
     const total = emptyTotals()
     let cost = 0
+    // Priced only when some route with calls has a price; a total of unpriced routes is unknown, not zero.
+    let anyPriced = false
     const unpriced = new Set<string>()
     const rows = children.map((c) => {
       const t = emptyTotals()
@@ -931,6 +945,7 @@ export class Swarm {
       const priced = priceRoutes(c.byRoute, priceOf)
       for (const u of priced.unpriced) unpriced.add(u)
       cost += priced.cost
+      if (t.calls > 0 && priced.unpriced.length < Object.keys(c.byRoute).length) anyPriced = true
       const hit = hitRatio(t)
       return compact({
         id: c.id, name: c.name, profile: c.profile, calls: t.calls, input: t.inputTokens, cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
@@ -942,7 +957,7 @@ export class Swarm {
     })
     const hit = hitRatio(total)
     return {
-      total: compact({ calls: total.calls, input: total.inputTokens, cacheRead: total.cacheReadTokens, cacheWrite: total.cacheWriteTokens, output: total.outputTokens, reasoning: total.reasoningTokens, cost: round6(cost), hit: hit === undefined ? undefined : round4(hit), unpriced: [...unpriced] }),
+      total: compact({ calls: total.calls, input: total.inputTokens, cacheRead: total.cacheReadTokens, cacheWrite: total.cacheWriteTokens, output: total.outputTokens, reasoning: total.reasoningTokens, cost: anyPriced ? round6(cost) : undefined, hit: hit === undefined ? undefined : round4(hit), unpriced: [...unpriced] }),
       rows,
     }
   }
@@ -1005,7 +1020,9 @@ export class Swarm {
     if (depth > 0) return childPolicy(depth, this.config.language, this.config.toolName, nativeTakeover, escalation)
     if (!this.config.rootPolicy) return ''
     return rootPolicy({
-      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes, profiles: this.loaded ? this.profilesFor(this.rootId(agent)) : [],
+      toolName: this.config.toolName, tiers: this.config.tiers, taskTypes: this.taskTypes,
+      // The shared profiles, not this tree's cache-hit-folded view: the root policy is a stable system prompt, and the folded cost and tier move as children finish.
+      profiles: this.loaded ? this.profiles : [],
       minStrongReasonChars: this.config.selection.minStrongReasonChars, isolation: this.config.isolation.enabled, language: this.config.language,
       effort: this.effort, nativeTakeover, escalation, reportFile: this.config.result?.reportFile !== false,
     })
@@ -1071,7 +1088,7 @@ export class Swarm {
 
   private record(parent: Agent, root: string, args: DelegateArgs, partial: Partial<LedgerRecord> & Pick<LedgerRecord, 'outcome' | 'requestedTier'>): void {
     this.ledger.add({
-      at: new Date().toISOString(), root, parent: parent.id, depth: depthOf(parent) + 1, taskType: args.task_type,
+      at: new Date(this.now()).toISOString(), root, parent: parent.id, depth: depthOf(parent) + 1, taskType: args.task_type,
       difficulty: args.difficulty ?? 'medium', reason: args.reason ?? '', notes: [], ...partial,
     }, this.ledgerCwd(parent))
   }
@@ -1119,7 +1136,7 @@ export class Swarm {
       }
       const ticket = `q${++this.seq}`
       const tierHold = this.config.selection.onTierFull === 'queue-then-downgrade' && this.treeFree(parent, root).free > 0
-      const enqueuedAt = Date.now()
+      const enqueuedAt = this.now()
       this.pending.push({ ticket, args, parent, root, enqueuedAt, controller: new AbortController(), tierHold, requestedTier: decision.requestedTier })
       this.setRun(root, { id: ticket, source: 'swarm', state: 'queued', description: args.description, taskType: args.task_type, difficulty: args.difficulty ?? 'medium', requestedTier: decision.requestedTier, depth: depthOf(parent) + 1, queuedAt: enqueuedAt })
       const position = this.pending.filter(p => p.root === root).length
@@ -1159,12 +1176,13 @@ export class Swarm {
     if (childId) this.expecting.add(childId)
     let worktree: WorktreeEntry | undefined
     let prompt = args.prompt
+    // Set once the child exists: a failure before that leaves a worktree nobody works in.
+    let activated = false
     try {
       if (args.isolation === 'worktree' && this.config.isolation.enabled) {
         const cwd = this.cwdOf(parent)
-        const name = (args.name ?? `w${this.seq + 1}`).replace(/[^a-z0-9-]/gi, '-').toLowerCase()
+        const name = (args.name ?? `w${++this.worktreeSeq}`).replace(/[^a-z0-9-]/gi, '-').toLowerCase()
         worktree = await createWorktree({ cwd, root: this.config.isolation.root, branchPrefix: this.config.isolation.branchPrefix, base: this.config.isolation.base, run: this.runIdOf(root), name: attempt > 0 ? `${name}-r${attempt}` : name, language: this.config.language })
-        this.worktrees.set(root, [...this.worktrees.get(root) ?? [], worktree])
         prompt += this.config.language === 'en'
           ? `\n\n[dsh-swarm] You are working in a separate git worktree: ${worktree.path} (branch ${worktree.branch}). Change files only in this directory. Commit on that branch when you finish if you can; uncommitted changes are committed by the lead before merging. State in your final answer: which files changed, test results, unfinished items.`
           : `\n\n[dsh-swarm] 你在独立的 git worktree 里工作：${worktree.path}（分支 ${worktree.branch}）。只改这个目录。完成后尽量在该分支提交；没提交的改动会在合并前由主代理代为提交。最终回答写明：改了哪些文件、测试结果、未完成项。`
@@ -1219,6 +1237,8 @@ export class Swarm {
         signal,
         delivery: 'parent',
       })
+      activated = true
+      if (worktree) this.worktrees.set(root, [...this.worktrees.get(root) ?? [], worktree])
       reservation.bind(activation.childId)
       this.usage.track(root, activation.childId, { name: activation.name, ...profile ? { profileId: profile.id, defaultRoute: routeKey(profile.route) } : {} })
       const started: Started = { childId: activation.childId, name: activation.name, root, parent, args, ...profile ? { profile } : {}, tier, attempt, tried, ...worktree ? { worktree } : {}, ...reportFile ? { reportFile } : {} }
@@ -1228,9 +1248,9 @@ export class Swarm {
       this.setRun(root, {
         id: activation.childId, name: activation.name, description: args.description, source: 'swarm', state: 'running',
         ...profile ? { profile: profile.id, model: routeKey(profile.route) } : { profile: '(inherit)' },
-        effort: effort?.id ?? profile?.pinnedEffort, tier, requestedTier, downgraded: tier !== requestedTier,
+        effort: effort?.id ?? profile?.pinnedEffort, tier, requestedTier, downgraded: tierIndex(tier) < tierIndex(requestedTier),
         taskType: args.task_type, difficulty: args.difficulty ?? 'medium', depth: depthOf(parent) + 1,
-        ...origin ? { queuedAt: origin.queuedAt } : {}, startedAt: Date.now(),
+        ...origin ? { queuedAt: origin.queuedAt } : {}, startedAt: this.now(),
       })
       activation.result.then(result => this.onSettled(started, result), error => this.onSettled(started, { output: [], stopReason: 'error', diagnostic: String(error) }))
       this.record(parent, root, args, {
@@ -1251,10 +1271,17 @@ export class Swarm {
       }
     } catch (error) {
       reservation.release()
+      if (worktree && !activated) await this.discardWorktree(worktree)
       throw error
     } finally {
       if (childId) this.expecting.delete(childId)
     }
+  }
+
+  /** Remove the worktree and branch of a start that failed, so the failure leaves nothing behind and a retry can reuse the name. */
+  private async discardWorktree(entry: WorktreeEntry): Promise<void> {
+    const failures = await removeWorktree(entry)
+    if (failures.length > 0) this.log.warn(tr(this.config.language)(`dsh-swarm: 启动失败后清理 worktree ${entry.path} 没有完全成功：${failures.join('；')}`, `dsh-swarm: cleaning up worktree ${entry.path} after a failed start was incomplete: ${failures.join('; ')}`))
   }
 
   private runIdOf(root: string): string {
@@ -1284,22 +1311,26 @@ export class Swarm {
     this.started.delete(started.childId)
     this.tracker.end(started.root, started.childId)
     void this.endUsage(started.childId)
-    this.patchRun(started.root, started.childId, { state: 'ended', endedAt: Date.now(), stopReason: result.stopReason })
+    this.patchRun(started.root, started.childId, { state: 'ended', endedAt: this.now(), stopReason: result.stopReason })
     if (this.config.escalation?.relay !== false) this.relayEscalations(started, result)
     if (started.reportFile) void this.announceReport(started, started.reportFile)
-    const failureText = `${result.diagnostic ?? ''}\n${textOf(result)}`
+    // Only the provider's own diagnostic says the route failed; the child's output text may quote any status code or error word.
     const failed = started.profile
-    if (result.stopReason === 'error' && failed && isProviderFailure(failureText)) {
+    if (result.stopReason === 'error' && failed && isProviderFailure(result.diagnostic)) {
       this.health.markDown(routeKey(failed.route), (result.diagnostic ?? '').slice(0, 200))
-      if (this.config.health.autoRetry && started.attempt < this.config.health.maxRetries) {
+      if (this.config.health.autoRetry && started.attempt < this.config.health.maxRetries && this.ctx.get('agents')?.get(started.parent.id) === started.parent) {
+        const L = tr(this.config.language)
+        // Any decision goes through act: a full tier queues the retry and no alternative left rejects it, and the parent hears of either.
         const decision = this.decide(started.args, started.parent, started.root, started.tried)
-        if (decision.kind === 'start') {
-          void this.act(decision, { ...started.args, name: started.args.name ?? started.name.split('/').pop() }, started.parent, started.root, new AbortController().signal, started.attempt + 1, started.tried)
-            .then((r) => {
-              if (r.kind === 'activation') this.notify(started.parent, tr(this.config.language)(`[dsh-swarm] 子代理 ${started.name} 在 ${failed.id} 上因供应商不可用或额度问题失败，已自动改派到 ${r.profile}（${r.tier}），新名字 ${r.name}。不要重复派发，等它的结果。`, `[dsh-swarm] Subagent ${started.name} failed on ${failed.id} because the provider was unavailable or out of quota, and was reassigned to ${r.profile} (${r.tier}) as ${r.name}. Do not dispatch it again; wait for its result.`), false)
-            })
-            .catch((error: unknown) => this.notify(started.parent, tr(this.config.language)(`[dsh-swarm] 子代理 ${started.name} 失败后自动改派也失败：${String(error)}`, `[dsh-swarm] Subagent ${started.name} failed, and the automatic reassignment failed too: ${String(error)}`), true))
-        }
+        // With naming.suffix the retry composes a new name from the work name; the started name already carries model and effort.
+        const args = this.config.naming.suffix ? started.args : { ...started.args, name: started.args.name ?? started.name.split('/').pop() }
+        void this.act(decision, args, started.parent, started.root, new AbortController().signal, started.attempt + 1, started.tried)
+          .then((r) => {
+            this.notify(started.parent, r.kind === 'activation'
+              ? L(`[dsh-swarm] 子代理 ${started.name} 在 ${failed.id} 上因供应商不可用或额度问题失败，已自动改派到 ${r.profile}（${r.tier}），新名字 ${r.name}。不要重复派发，等它的结果。`, `[dsh-swarm] Subagent ${started.name} failed on ${failed.id} because the provider was unavailable or out of quota, and was reassigned to ${r.profile} (${r.tier}) as ${r.name}. Do not dispatch it again; wait for its result.`)
+              : L(`[dsh-swarm] 子代理 ${started.name} 在 ${failed.id} 上因供应商不可用或额度问题失败，自动改派的任务已排队（${r.ticket}），有空位时自动启动。不要重复派发，等它的结果。`, `[dsh-swarm] Subagent ${started.name} failed on ${failed.id} because the provider was unavailable or out of quota; the automatic reassignment is queued (${r.ticket}) and starts when a slot is free. Do not dispatch it again; wait for its result.`), false)
+          })
+          .catch((error: unknown) => this.notify(started.parent, L(`[dsh-swarm] 子代理 ${started.name} 失败后自动改派也失败：${String(error)}`, `[dsh-swarm] Subagent ${started.name} failed, and the automatic reassignment failed too: ${String(error)}`), true))
       }
     }
     this.drain(started.root)
@@ -1371,31 +1402,38 @@ export class Swarm {
       const parent = this.ctx.get('agents')?.get(info.parentSessionId) as Agent | undefined
       if (parent) {
         const root = this.rootId(parent)
-        this.setRun(root, { id: info.id, name: info.id, source: 'native', state: 'running', model: info.provider, depth: depthOf(parent) + 1, startedAt: Date.now() })
+        this.setRun(root, { id: info.id, name: info.id, source: 'native', state: 'running', model: info.provider, depth: depthOf(parent) + 1, startedAt: this.now() })
         // No readable session: its usage is unknown, not zero.
         this.usage.markUnknown(root, info.id, info.id)
       }
       return
     }
     const route = currentRoute(child)
-    const profile = route && this.profileByRoute(route)
+    const root = this.rootId(child)
+    // The tree's folded view, as selection counts it, so a native child fills the same slot a swarm_delegate child of that model would.
+    const profile = route && this.profileByRoute(route, root)
     const effort = route?.reasoningEffort ?? profile?.defaultEffort
     const high = this.isHigh(effort, profile)
-    const root = this.rootId(child)
     // Every native child is listed on the panel; only profiled or high-effort ones count toward the slots.
     this.setRun(root, {
       id: info.id, name: (child as { name?: string }).name ?? info.id, source: 'native', state: 'running',
       ...profile ? { profile: profile.id, tier: profile.tier } : {}, ...route ? { model: routeKey(route) } : {},
-      effort, depth: depthOf(child), startedAt: Date.now(),
+      effort, depth: depthOf(child), startedAt: this.now(),
     })
     this.usage.track(root, info.id, { name: (child as { name?: string }).name ?? info.id, ...profile ? { profileId: profile.id } : {}, ...route ? { defaultRoute: routeKey(route) } : {} })
     if (!profile && !high) return
-    this.tracker.add(root, info.id, { ...profile ? { tier: profile.tier } : {}, profileId: profile?.id ?? '(native)', ...effort ? { effort } : {}, ...high ? { high: true } : {} })
+    this.tracker.add(root, info.id, { ...profile ? { tier: this.slotTier(profile, effort) } : {}, profileId: profile?.id ?? '(native)', ...effort ? { effort } : {}, ...high ? { high: true } : {} })
     this.ledger.add({
-      at: new Date().toISOString(), root, parent: '-', depth: depthOf(child), child: info.id, taskType: '(native)', difficulty: '-', requestedTier: '-',
+      at: new Date(this.now()).toISOString(), root, parent: '-', depth: depthOf(child), child: info.id, taskType: '(native)', difficulty: '-', requestedTier: '-',
       reason: '', outcome: 'native-allowed', notes: [], ...profile ? { tier: profile.tier, profile: profile.id, route: routeKey(profile.route) } : {},
       ...effort ? { effort } : {}, effortSource: route?.reasoningEffort ? 'inherited' : 'default', highEffort: high,
     }, this.ledgerCwd(child))
+  }
+
+  /** Tier slot a child of `profile` at `effort` occupies: the model tier raised by the effort's cost band, as selection counts it. */
+  private slotTier(profile: Profile, effort: string | undefined): Tier {
+    if (!this.effort.costTierAccounting) return profile.tier
+    return accountingTier(profile.tier, profile.cost, factorFor(profile, effort, this.effort.costFactors), this.config.selection.tierThresholds)
   }
 
   isHigh(effort: string | undefined, profile?: Pick<Profile, 'efforts'>): boolean {
@@ -1414,14 +1452,18 @@ export class Swarm {
       const lead = this.rootAgent(orphanRoot)
       if (lead) this.notify(lead, escalationListNotice(orphan[0]!.from[0] ?? info.id, orphan, this.config.language), false)
     }
-    this.patchRun(undefined, info.id, { state: 'ended', endedAt: Date.now(), stopReason: info.stopReason })
+    this.patchRun(undefined, info.id, { state: 'ended', endedAt: this.now(), stopReason: info.stopReason })
     this.tracker.end(undefined, info.id)
     for (const root of new Set(this.pending.map(p => p.root))) this.drain(root)
   }
 
-  /** Start queued delegations of one tree in FIFO order while capacity allows. */
+  /**
+   * Start queued delegations of one tree while capacity allows. FIFO within a requested tier: once an item of a tier
+   * cannot start, later items asking for that tier wait behind it, but items for tiers with room are not held up.
+   */
   drain(root: string): void {
-    const now = Date.now()
+    const now = this.now()
+    const blocked = new Set<Tier>()
     for (const item of [...this.pending]) {
       if (item.root !== root) continue
       if (this.ctx.get('agents')?.get(item.parent.id) !== item.parent) {
@@ -1436,18 +1478,27 @@ export class Swarm {
         this.notify(item.parent, tr(this.config.language)(`[dsh-swarm] 排队的任务「${item.args.description}」（${item.ticket}）等待超时，已取消。需要的话重新派发或自己做。`, `[dsh-swarm] The queued task "${item.args.description}" (${item.ticket}) timed out while waiting and was cancelled. Dispatch it again or do it yourself if still needed.`), true)
         continue
       }
+      if (blocked.has(item.requestedTier)) continue
       const waited = now - item.enqueuedAt
       const downgrade = item.tierHold && waited >= this.config.queue.downgradeAfterMs
       const decision = this.decide(item.args, item.parent, root, undefined, downgrade)
-      if (decision.kind !== 'start') break
+      if (decision.kind !== 'start') { blocked.add(item.requestedTier); continue }
       if (downgrade && decision.tier !== decision.requestedTier) decision.notes.unshift(tr(this.config.language)(`排队 ${Math.round(waited / 1000)} 秒后 ${decision.requestedTier} 档仍满，降档启动。`, `After queuing for ${Math.round(waited / 1000)} seconds the ${decision.requestedTier} tier is still full; starting at a lower tier.`))
       this.pending.splice(this.pending.indexOf(item), 1)
       this.queueOrigin.set(item.args, { ticket: item.ticket, queuedAt: item.enqueuedAt })
       void this.act(decision, item.args, item.parent, root, item.controller.signal, 0, new Set())
-        .then(() => this.record(item.parent, root, item.args, { outcome: 'queue-started', requestedTier: decision.requestedTier, tier: decision.tier, profile: decision.profile.id, notes: [item.ticket], ...effortFields(decision.effort, decision.profile) }))
+        .then((r) => {
+          // The result says where it really started: a failover may have moved it off the decided profile, and a full tree re-queues it instead.
+          if (r.kind !== 'activation') return
+          this.record(item.parent, root, item.args, {
+            outcome: 'queue-started', requestedTier: r.requested_tier, tier: r.tier, ...r.profile !== '(inherit)' ? { profile: r.profile } : {}, notes: [item.ticket],
+            ...r.effort ? { effort: r.effort } : {}, ...r.requested_effort ? { requestedEffort: r.requested_effort } : {}, ...r.effort_source ? { effortSource: r.effort_source } : {},
+            ...r.effective_cost !== undefined ? { effectiveCost: r.effective_cost } : {}, ...r.accounting_tier ? { accountingTier: r.accounting_tier } : {},
+          })
+        })
         .catch((error: unknown) => {
           this.queueOrigin.delete(item.args)
-          this.patchRun(root, item.ticket, { state: 'dropped', endedAt: Date.now(), stopReason: 'start-failed' })
+          this.patchRun(root, item.ticket, { state: 'dropped', endedAt: this.now(), stopReason: 'start-failed' })
           this.notify(item.parent, tr(this.config.language)(`[dsh-swarm] 排队的任务「${item.args.description}」（${item.ticket}）启动失败：${String(error)}`, `[dsh-swarm] The queued task "${item.args.description}" (${item.ticket}) failed to start: ${String(error)}`), true)
         })
         .finally(() => {
@@ -1481,21 +1532,22 @@ export class Swarm {
     let inherited = false
     if (args.provider && args.model) {
       if (this.profiles.length > 0) {
-        profile = this.profileByRoute({ provider: args.provider, model: args.model })
+        profile = this.profileByRoute({ provider: args.provider, model: args.model }, root)
         if (!profile) return L(`dsh-swarm：路由 ${args.provider}/${args.model} 不在模型档案里。请改用 \`${t}\`（填 task_type、difficulty、reason，由插件选模型），或把这个模型加进档案。`, `dsh-swarm: route ${args.provider}/${args.model} is not in the model profiles. Use \`${t}\` (pass task_type, difficulty and reason, and the plugin picks the model), or add this model to the profiles.`)
         if (profile.tier === 'strong') return L(`dsh-swarm：${profile.id} 属于 strong 档（≈Pro），需要写理由。请改用 \`${t}\` 并在 reason 里说明为什么便宜档做不好。`, `dsh-swarm: ${profile.id} is in the strong tier (≈Pro) and needs a stated reason. Use \`${t}\` and explain in reason why a cheaper tier will not do.`)
       }
       // rc.1: an explicit route without reasoning_effort clears the parent's effort; the model default applies.
       effort = args.reasoning_effort ?? profile?.defaultEffort
-      if (args.reasoning_effort && ceiling) {
-        const r = canonicalRank(args.reasoning_effort); const cr = canonicalRank(ceiling.id)
-        if (r !== undefined && cr !== undefined && r > cr) return L(`dsh-swarm：思考强度 ${args.reasoning_effort} 超过上限 ${ceiling.id}（${ceiling.why}）。降低 reasoning_effort，或改用 \`${t}\`（会自动限到上限）。`, `dsh-swarm: reasoning effort ${args.reasoning_effort} exceeds the ceiling ${ceiling.id} (${ceiling.why}). Lower reasoning_effort, or use \`${t}\` (it caps to the ceiling automatically).`)
+      // The model default is what runs when no effort is named, so it is held to the ceiling like an explicit one.
+      if (effort && ceiling) {
+        const r = canonicalRank(effort); const cr = canonicalRank(ceiling.id)
+        if (r !== undefined && cr !== undefined && r > cr) return L(`dsh-swarm：思考强度 ${effort} 超过上限 ${ceiling.id}（${ceiling.why}）。降低 reasoning_effort，或改用 \`${t}\`（会自动限到上限）。`, `dsh-swarm: reasoning effort ${effort} exceeds the ceiling ${ceiling.id} (${ceiling.why}). Lower reasoning_effort, or use \`${t}\` (it caps to the ceiling automatically).`)
       }
     } else {
       const settingsDefault = (() => { try { return (this.ctx.get('subagentModelSelection') as { defaultRoute(): Route | undefined } | undefined)?.defaultRoute() } catch { return undefined } })()
       // rc.1 tool-subagent: the settings default route clears inherited effort; otherwise the child inherits the parent's route and effort.
       const route = settingsDefault ?? currentRoute(agent)
-      profile = route && this.profileByRoute(route)
+      profile = route && this.profileByRoute(route, root)
       effort = settingsDefault ? profile?.defaultEffort : (currentRoute(agent)?.reasoningEffort ?? profile?.defaultEffort)
       inherited = !settingsDefault
       if (this.profiles.length > 0 && this.config.denyInheritedStrong && profile?.tier === 'strong') return L(`dsh-swarm：不指定模型时，子代理会继承你当前的模型 ${profile.id}（strong 档，≈Pro）。请改用 \`${t}\` 按任务类型选档；确实需要 strong 时在 reason 里写明理由。`, `dsh-swarm: without a model, the subagent inherits your current model ${profile.id} (strong tier, ≈Pro). Use \`${t}\` to pick a tier by task type; if you really need strong, state the reason in reason.`)
@@ -1504,7 +1556,7 @@ export class Swarm {
     if (high && inherited && !args.reasoning_effort) {
       if (ep.nativeInheritedHigh === 'deny') return L(`dsh-swarm：不指定强度时，子代理会继承你当前的思考强度 ${effort}（≥${ep.highThreshold}）。请改用 \`${t}\`（按任务类型给默认强度），或在 subagent 里写明 provider/model/reasoning_effort。`, `dsh-swarm: without an effort, the subagent inherits your current reasoning effort ${effort} (≥${ep.highThreshold}). Use \`${t}\` (it sets a default effort by task type), or state provider/model/reasoning_effort in the subagent call.`)
       if (ep.nativeInheritedHigh === 'deny-when-full' && highCapFull) return L(`dsh-swarm：高强度子代理已满（上限 ${ep.highConcurrency}），而这次会继承你的强度 ${effort}。请改用 \`${t}\`（会自动降强度）。`, `dsh-swarm: high-effort subagents are full (limit ${ep.highConcurrency}) and this call would inherit your effort ${effort}. Use \`${t}\` (it lowers the effort automatically).`)
-    } else if (high && args.reasoning_effort && highCapFull) {
+    } else if (high && !inherited && highCapFull) {
       return L(`dsh-swarm：高强度子代理已满（≥${ep.highThreshold}，上限 ${ep.highConcurrency}）。降低 reasoning_effort，或改用 \`${t}\`（会自动降强度）。`, `dsh-swarm: high-effort subagents are full (≥${ep.highThreshold}, limit ${ep.highConcurrency}). Lower reasoning_effort, or use \`${t}\` (it lowers the effort automatically).`)
     }
     if (profile) {

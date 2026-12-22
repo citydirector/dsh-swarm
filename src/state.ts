@@ -53,6 +53,9 @@ export class LoadTracker {
     return undefined
   }
 
+  /** Drop a tree whose root agent is gone. */
+  forgetRoot(root: string): void { this.trees.delete(root) }
+
   has(childId: string): boolean { return [...this.trees.values()].some(t => t.has(childId)) }
   tierLoad(root: string, tier: Tier): number { return [...this.tree(root).values()].filter(e => e.tier === tier).length }
   profileLoad(root: string, profileId: string): number { return [...this.tree(root).values()].filter(e => e.profileId === profileId).length }
@@ -122,8 +125,14 @@ export interface LedgerRecord {
  */
 export async function ensureRunDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
-  if (dir.split(/[\\/]/).includes('.dsh-swarm')) {
-    const top = dir.slice(0, dir.lastIndexOf('.dsh-swarm') + '.dsh-swarm'.length)
+  // The innermost directory named exactly `.dsh-swarm`; a sibling like `.dsh-swarm-old` is not one.
+  let top: string | undefined
+  let prefix = ''
+  for (const part of dir.split(/([\\/])/)) {
+    prefix += part
+    if (part === '.dsh-swarm') top = prefix
+  }
+  if (top !== undefined) {
     const ignore = join(top, '.gitignore')
     if (!existsSync(ignore)) writeFileSync(ignore, '# dsh-swarm run data (ledger, worktrees, reports); not for version control\n*\n', 'utf8')
   }

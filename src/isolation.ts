@@ -71,9 +71,26 @@ export async function createWorktree(opts: {
   })
 }
 
+/**
+ * Remove the worktree and branch of a start that never produced a child (nothing was committed there).
+ * Returns what failed, one text per git call; empty when both were removed.
+ */
+export async function removeWorktree(entry: WorktreeEntry, git: GitRunner = runGit): Promise<string[]> {
+  return withRepoLock(entry.repo, async () => {
+    const failures: string[] = []
+    const w = await git(entry.repo, ['worktree', 'remove', '--force', entry.path])
+    if (w.code !== 0) failures.push(w.stderr.trim() || `git worktree remove exited ${w.code}`)
+    // -D: the branch was created for this start and holds no work, so it need not be merged.
+    const b = await git(entry.repo, ['branch', '-D', entry.branch])
+    if (b.code !== 0) failures.push(b.stderr.trim() || `git branch -D exited ${b.code}`)
+    return failures
+  })
+}
+
 export interface ConflictFile { path: string; hunks: number }
 export interface MergeOutcome {
-  merged: Array<{ name: string; branch: string; commit: string }>
+  /** `cleanup`: why removing the worktree or branch after the merge failed; the merge itself succeeded. */
+  merged: Array<{ name: string; branch: string; commit: string; cleanup?: string }>
   conflicts: Array<{ name: string; branch: string; files: ConflictFile[]; message: string }>
   skipped: Array<{ name: string; branch: string; why: string }>
   error?: string
@@ -86,17 +103,31 @@ async function countHunks(repo: string, path: string): Promise<number> {
   } catch { return 0 }
 }
 
+type MergeOptions = { commitDirty: boolean; cleanup: boolean; git?: GitRunner; language?: Lang }
+
 /**
- * Merge worktree branches into the main checkout one by one (`--no-ff`).
- * A conflicting branch is aborted and reported with its files; later branches
- * still get their turn. The main checkout must be clean.
+ * Merge worktree branches into their main checkouts one by one (`--no-ff`), one repository after the other
+ * (a session's worktrees can come from several repositories). A conflicting branch is aborted and reported
+ * with its files; later branches still get their turn. Each main checkout must be clean.
  */
-export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty: boolean; cleanup: boolean; git?: GitRunner; language?: Lang }): Promise<MergeOutcome> {
+export async function mergeSerial(entries: WorktreeEntry[], opts: MergeOptions): Promise<MergeOutcome> {
+  const byRepo = new Map<string, WorktreeEntry[]>()
+  for (const e of entries) byRepo.set(e.repo, [...byRepo.get(e.repo) ?? [], e])
+  const out: MergeOutcome = { merged: [], conflicts: [], skipped: [] }
+  const errors: string[] = []
+  for (const [repo, group] of byRepo) {
+    const r = await mergeInRepo(repo, group, opts)
+    out.merged.push(...r.merged); out.conflicts.push(...r.conflicts); out.skipped.push(...r.skipped)
+    if (r.error) errors.push(byRepo.size > 1 ? `${repo}: ${r.error}` : r.error)
+  }
+  if (errors.length > 0) out.error = errors.join('\n')
+  return out
+}
+
+async function mergeInRepo(repo: string, entries: WorktreeEntry[], opts: MergeOptions): Promise<MergeOutcome> {
   const L = tr(opts.language ?? 'zh')
   const git = opts.git ?? runGit
   const out: MergeOutcome = { merged: [], conflicts: [], skipped: [] }
-  if (entries.length === 0) return out
-  const repo = entries[0]!.repo
   return withRepoLock(repo, async () => {
     const status = await git(repo, ['status', '--porcelain', '--untracked-files=no'])
     if (status.code !== 0) return { ...out, error: status.stderr.trim() }
@@ -106,7 +137,8 @@ export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty:
       if (opts.commitDirty) {
         const dirty = await git(e.path, ['status', '--porcelain'])
         if (dirty.code === 0 && dirty.stdout.trim() !== '') {
-          await git(e.path, ['add', '-A'])
+          const added = await git(e.path, ['add', '-A'])
+          if (added.code !== 0) { out.skipped.push({ name: e.name, branch: e.branch, why: L(`代提交失败（git add）：${added.stderr.trim()}`, `auto-commit failed (git add): ${added.stderr.trim()}`) }); continue }
           const c = await git(e.path, ['-c', 'user.name=dsh-swarm', '-c', 'user.email=dsh-swarm@localhost', 'commit', '-m', `swarm: ${e.name} (uncommitted worker changes)`])
           if (c.code !== 0) { out.skipped.push({ name: e.name, branch: e.branch, why: L(`代提交失败：${c.stderr.trim()}`, `auto-commit failed: ${c.stderr.trim()}`) }); continue }
         }
@@ -119,8 +151,10 @@ export async function mergeSerial(entries: WorktreeEntry[], opts: { commitDirty:
         out.merged.push({ name: e.name, branch: e.branch, commit: head.stdout.trim() })
         e.merged = true
         if (opts.cleanup) {
-          await git(repo, ['worktree', 'remove', '--force', e.path])
-          await git(repo, ['branch', '-d', e.branch])
+          const w = await git(repo, ['worktree', 'remove', '--force', e.path])
+          const b = await git(repo, ['branch', '-d', e.branch])
+          const failed = [w, b].filter(x => x.code !== 0).map(x => x.stderr.trim()).filter(Boolean)
+          if (w.code !== 0 || b.code !== 0) out.merged[out.merged.length - 1]!.cleanup = failed.join('; ') || L('清理失败', 'cleanup failed')
         }
         continue
       }

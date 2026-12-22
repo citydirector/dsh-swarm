@@ -42,7 +42,8 @@ export class StatusPublisher {
   private appender: Promise<Appender | undefined> | undefined
   private disposed = false
   private warnedLoad = false
-  private readonly warnedAppend = new Set<string>()
+  /** Warnings already sent, per root, so a root's entries end with it (`forget`). */
+  private readonly warnedAppend = new Map<string, Set<string>>()
   /** Last result, for diagnostics (`/swarm-status` footer and tests). */
   state: { appended: number; skipped: number; error?: string } = { appended: 0, skipped: 0 }
 
@@ -93,8 +94,7 @@ export class StatusPublisher {
       // A timer-driven publish has no caller to catch this, so a throw here would be an unhandled rejection.
       const message = String((error as Error)?.message ?? error)
       this.state.error = message
-      const k = `${root}\nsnapshot: ${message}`
-      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(this.L(`dsh-swarm: 面板快照（${root}）生成失败：${message}`, `dsh-swarm: panel snapshot for ${root} failed: ${message}`)) }
+      if (this.firstWarning(root, `snapshot: ${message}`)) { this.options.warn(this.L(`dsh-swarm: 面板快照（${root}）生成失败：${message}`, `dsh-swarm: panel snapshot for ${root} failed: ${message}`)) }
       return false
     }
     if (!snap) return false
@@ -109,13 +109,22 @@ export class StatusPublisher {
       const message = String((error as Error)?.message ?? error)
       this.state.error = message
       // Once per root and message: a closed or unentered Session refuses every later append the same way.
-      const k = `${root}\n${message}`
-      if (!this.warnedAppend.has(k)) { this.warnedAppend.add(k); this.options.warn(this.L(`dsh-swarm: 面板更新（${root}）失败：${message}`, `dsh-swarm: panel update for ${root} failed: ${message}`)) }
+      if (this.firstWarning(root, message)) { this.options.warn(this.L(`dsh-swarm: 面板更新（${root}）失败：${message}`, `dsh-swarm: panel update for ${root} failed: ${message}`)) }
       return false
     }
   }
 
+  /** True the first time `key` is seen for `root`. */
+  private firstWarning(root: string, key: string): boolean {
+    let seen = this.warnedAppend.get(root)
+    if (!seen) { seen = new Set(); this.warnedAppend.set(root, seen) }
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }
+
   forget(root: string): void {
+    this.warnedAppend.delete(root)
     const t = this.timers.get(root)
     if (t) clearTimeout(t)
     this.timers.delete(root)
