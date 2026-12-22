@@ -15,7 +15,7 @@
  * fetched once per refresh, and a failed refresh never overwrites the cache.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { baseKey, servedLabel, servedText, tokenDate, versionBase } from './leaderboard/calibrate.ts'
 import type { ServedVersion, VersionDates } from './leaderboard/calibrate.ts'
@@ -117,7 +117,9 @@ export function parseOpenRouter(json: unknown, language: Lang = 'zh'): Release[]
     if (!plain(item) || typeof item.id !== 'string') continue
     if (item.id.startsWith('~')) continue
     const slug = typeof item.canonical_slug === 'string' ? /(\d{8})(?::[^/:]*)?$/.exec(item.canonical_slug)?.[1] : undefined
-    const created = typeof item.created === 'number' && Number.isFinite(item.created) && item.created > 0 ? new Date(item.created * 1000).toISOString().slice(0, 10) : undefined
+    // Beyond the Date range toISOString throws, which would fail the whole source.
+    const ms = typeof item.created === 'number' ? item.created * 1000 : Number.NaN
+    const created = ms > 0 && ms <= 8.64e15 ? new Date(ms).toISOString().slice(0, 10) : undefined
     const date = tokenDate(slug) ?? created
     if (!date) continue
     out.push(release(item.id.replace(/:[^/:]*$/, ''), date, 'openrouter', item.id))
@@ -179,7 +181,8 @@ const hfKey = (q: { author: string; search: string }): string => `${q.author}\n$
 
 function newest(list: readonly Release[]): Release | undefined {
   let best: Release | undefined
-  for (const r of list) if (!best || r.date > best.date) best = r
+  // On the same day the dated name is preferred, as in `stated`.
+  for (const r of list) if (!best || r.date > best.date || (r.date === best.date && best.version === undefined && r.version !== undefined)) best = r
   return best
 }
 
@@ -194,7 +197,8 @@ function stated(watch: WatchSpec, family: string, source: Extract<SourceData, { 
   const named = versionBase(shown).version
   const token = named ?? versionBase(key).version
   if (token !== undefined) {
-    const listed = known.find(r => r.base === family && r.version === token)
+    // A short token (MMDD) names no year: the same token a year apart is another release.
+    const listed = known.find(r => r.base === family && r.version === token && (!entry.date || entry.date.slice(0, 4) === r.date.slice(0, 4)))
     // A name that carries a version but belongs to no release of the family: the API name moved elsewhere.
     const base = listed || named === undefined || baseKey(shown) === family ? family : baseKey(shown)
     const date = entry.date ?? listed?.date ?? tokenDate(token)
@@ -281,8 +285,9 @@ async function getJson(ctx: AdapterContext, url: string): Promise<unknown> {
   try { return JSON.parse(body) as unknown } catch { throw new Error(tr(ctx.language ?? 'zh')('返回内容不是合法的 JSON', 'The response is not valid JSON')) }
 }
 
-function reasonOf(error: unknown, language: Lang = 'zh'): string {
+function reasonOf(error: unknown, language: Lang = 'zh', signal?: AbortSignal): string {
   const e = error as { name?: string; message?: string } | undefined
+  if (signal?.aborted) return tr(language)('已取消', 'Cancelled')
   if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return tr(language)('请求超时', 'Request timed out')
   return (e?.message || String(error)).slice(0, 200)
 }
@@ -307,11 +312,11 @@ export async function fetchSources(ctx: AdapterContext, sources: readonly Versio
       const releases: Release[] = []
       const failed: Record<string, string> = {}
       await Promise.all([...queries].map(async ([key, q]) => {
-        try { releases.push(...parseHuggingFace(await getJson(ctx, huggingFaceUrl(q)), ctx.language)) } catch (error) { failed[key] = reasonOf(error, ctx.language) }
+        try { releases.push(...parseHuggingFace(await getJson(ctx, huggingFaceUrl(q)), ctx.language)) } catch (error) { failed[key] = reasonOf(error, ctx.language, ctx.signal) }
       }))
       return { id, ok: true, releases: dedupe(releases), ...Object.keys(failed).length ? { failed } : {} }
     } catch (error) {
-      return { id, ok: false, reason: reasonOf(error, ctx.language) }
+      return { id, ok: false, reason: reasonOf(error, ctx.language, ctx.signal) }
     }
   }
   return Promise.all([...new Set(sources)].map(one))
@@ -342,10 +347,18 @@ export async function readVersionCache(file: string): Promise<VersionCache | und
     const entries: Record<string, VersionCacheEntry> = {}
     for (const [id, e] of Object.entries(raw.entries)) {
       if (!plain(e) || typeof e.spec !== 'string' || typeof e.at !== 'string' || !plain(e.served)) continue
-      if (typeof e.served.base !== 'string' || typeof e.served.source !== 'string' || typeof e.served.inferred !== 'boolean') continue
+      const s = e.served
+      if (typeof s.base !== 'string' || typeof s.source !== 'string' || typeof s.inferred !== 'boolean') continue
+      if ([s.version, s.date, s.cachedAt].some(v => v !== undefined && typeof v !== 'string')) continue
       entries[id] = e as unknown as VersionCacheEntry
     }
-    return { savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : '', entries, dates: plain(raw.dates) ? raw.dates as VersionDates : {} }
+    const dates: VersionDates = {}
+    if (plain(raw.dates)) {
+      for (const [base, table] of Object.entries(raw.dates)) {
+        if (plain(table)) dates[base] = Object.fromEntries(Object.entries(table).filter((p): p is [string, string] => typeof p[1] === 'string'))
+      }
+    }
+    return { savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : '', entries, dates }
   } catch {
     return undefined
   }
@@ -356,8 +369,13 @@ export async function writeVersionCache(file: string, cache: VersionCache): Prom
   const path = Ledger.expand(file)
   await mkdir(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  await writeFile(tmp, `${JSON.stringify(cache, null, 1)}\n`, 'utf8')
-  await rename(tmp, path)
+  try {
+    await writeFile(tmp, `${JSON.stringify(cache, null, 1)}\n`, 'utf8')
+    await rename(tmp, path)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    throw error
+  }
 }
 
 // ── load ───────────────────────────────────────────────────────────────────
@@ -446,7 +464,7 @@ export async function loadVersions(ctx: AdapterContext, options: VersionsOptions
     if (r.served) {
       const tail = L(`已改用 ${r.served.source} 的版本数据${r.served.inferred ? '；当前版本按最新发布推断，未直接核实' : ''}。`, `Using the version data of ${r.served.source} instead${r.served.inferred ? ' (the current version is inferred from the latest release, not verified directly)' : ''}.`)
       for (const f of r.failures) (f.unavailable ? sayA : say)(f.unavailable ? L(`${sourceTitle(f.source)} 不可用（${f.reason}），${tail}`, `${sourceTitle(f.source)} is unavailable (${f.reason}). ${tail}`) : L(`档案 ${id}：${sourceTitle(f.source)} ${f.reason}，${tail}`, `Profile ${id}: ${sourceTitle(f.source)}: ${f.reason}. ${tail}`))
-      for (const n of r.notes) say(L(`档案 ${id}：${n}`, `Profile ${id}: ${n}`))
+      for (const n of r.notes) sayA(L(`档案 ${id}：${n}`, `Profile ${id}: ${n}`))
       result.served[id] = r.served
       entries[id] = { spec: specKey(watch), served: r.served, at: new Date(now).toISOString() }
       resolved++

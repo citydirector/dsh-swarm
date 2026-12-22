@@ -21,7 +21,7 @@
  * no event is ever counted twice.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Price } from './types.ts'
 import { clampHit } from './price-tier.ts'
@@ -255,7 +255,7 @@ export class UsageStore {
       this.warn(this.L(`dsh-swarm: 用量文件 ${this.file} 已损坏（${why}），从空数据开始`, `dsh-swarm: usage file ${this.file} is corrupt (${why}), starting empty`))
       return
     }
-    if (!data || typeof data !== 'object' || data.v !== 1 || !data.profiles || typeof data.profiles !== 'object') {
+    if (!data || typeof data !== 'object' || data.v !== 1 || !data.profiles || typeof data.profiles !== 'object' || Array.isArray(data.profiles)) {
       this.warn(this.L(`dsh-swarm: 用量文件 ${this.file} 格式未知，从空数据开始`, `dsh-swarm: usage file ${this.file} has an unknown format, starting empty`))
       return
     }
@@ -288,8 +288,13 @@ export class UsageStore {
       const data: UsageFile = { v: 1, updatedAt: new Date().toISOString(), profiles: Object.fromEntries(this.totals) }
       await mkdir(dirname(this.file), { recursive: true })
       const tmp = `${this.file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-      await writeFile(tmp, `${JSON.stringify(data, null, 1)}\n`, 'utf8')
-      await rename(tmp, this.file)
+      try {
+        await writeFile(tmp, `${JSON.stringify(data, null, 1)}\n`, 'utf8')
+        await rename(tmp, this.file)
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw error
+      }
       this.saves++
     }).catch((error: unknown) => { const why = String((error as Error)?.message ?? error); this.warn(this.L(`dsh-swarm: 用量文件写入失败：${why}`, `dsh-swarm: usage file write failed: ${why}`)) })
     return this.writing
@@ -383,7 +388,13 @@ export class UsageBook {
     const r = this.rootOf(root)
     const prev = r.children.get(id)
     r.children.set(id, { id, name: info.name, ...info.profileId ? { profile: info.profileId } : {}, byRoute: prev?.byRoute ?? {}, skipped: prev?.skipped ?? 0, unknown: false, ended: prev?.ended ?? false })
-    if (!this.cursors.has(id)) this.cursors.set(id, { root, id, next: 0, chain: Promise.resolve(false), ...info.profileId ? { profileId: info.profileId } : {}, ...info.defaultRoute ? { defaultRoute: info.defaultRoute } : {} })
+    const cursor = this.cursors.get(id)
+    if (!cursor) this.cursors.set(id, { root, id, next: 0, chain: Promise.resolve(false), ...info.profileId ? { profileId: info.profileId } : {}, ...info.defaultRoute ? { defaultRoute: info.defaultRoute } : {} })
+    else {
+      // A repeated call may bring what the first one lacked (the host's start event can precede the activation).
+      if (info.profileId) cursor.profileId = info.profileId
+      if (info.defaultRoute) cursor.defaultRoute = info.defaultRoute
+    }
   }
 
   /** A child whose session cannot be read (external backend): listed as unknown, never folded. */
@@ -439,7 +450,8 @@ export class UsageBook {
         return false
       }
       const from = c.next
-      events = log.events.filter(e => typeof e.seq !== 'number' || e.seq >= from)
+      // An event without `seq` is placed by its position, so a later read does not count it again.
+      events = log.events.filter((e, i) => (typeof e.seq === 'number' ? e.seq : i) >= from)
       const inherited = log.inheritedEventCount
       own = (seq: number) => seq >= inherited
     }
@@ -490,9 +502,12 @@ export class UsageBook {
     const c = this.cursors.get(id)
     if (!c) return false
     const changed = await this.fold(id)
+    // Followed again under a new cursor while the fold ran: that entry is not this call's to finish.
+    const now = this.cursors.get(id)
+    if (now && now !== c) return changed
     const child = this.roots.get(c.root)?.children.get(id)
     if (child) { child.ended = true; if (!c.readable) child.unknown = true }
-    if (this.cursors.get(id) === c) this.cursors.delete(id)
+    if (now === c) this.cursors.delete(id)
     return changed
   }
 
