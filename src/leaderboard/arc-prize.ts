@@ -20,7 +20,7 @@
  * calibrate.ts: percentile rank among the rows of this snapshot, times 5, one decimal.
  */
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
-import { mappingOption } from './epoch.ts'
+import { mappingOption, requireMappedRows } from './epoch.ts'
 
 export const ARC_URL = 'https://arcprize.org/leaderboard'
 export const ARC_HOMEPAGE = 'https://arcprize.org/leaderboard'
@@ -150,14 +150,16 @@ export function rowsFromArc(html: string, column: string = ARC_COLUMN): ArcRows 
   if (!cards.some(c => c.hasColumn)) throw new Error(`ARC Prize leaderboard page has no "${column}" column in any summary row (page layout changed?)`)
   const skipped: string[] = []
   const best = new Map<string, { card: ArcCard; score: number }>()
-  const dates: string[] = []
+  // Release dates of every card of a (group, name) key, merged duplicates included.
+  const datesOf = new Map<string, string[]>()
+  const keyOf = (card: ArcCard): string => `${card.group}\u0000${arcModelName(card.name).toLowerCase()}`
   for (const card of cards) {
     if (card.score === undefined) continue
     if (isExcludedGroup(card.group)) { skipped.push(`${card.name} (${card.group}): competition entry or human baseline, not a model run under the Standard harness`); continue }
-    const key = `${card.group}\u0000${arcModelName(card.name).toLowerCase()}`
+    const key = keyOf(card)
     const prev = best.get(key)
     if (prev === undefined || card.score > prev.score) best.set(key, { card, score: card.score })
-    if (card.date) dates.push(card.date)
+    if (card.date) datesOf.set(key, [...datesOf.get(key) ?? [], card.date])
   }
   if (best.size === 0) throw new Error(`ARC Prize leaderboard page has no usable score in "${column}" among ${cards.length} cards (page layout changed?)`)
   const groupsOf = new Map<string, string[]>()
@@ -176,7 +178,8 @@ export function rowsFromArc(html: string, column: string = ARC_COLUMN): ArcRows 
     const source = resultPage(card.href)
     return { model: arcModelName(card.name), scores: { [ARC_CATEGORY]: score }, ...source ? { source } : {} }
   })
-  const release = dates.sort().at(-1)
+  // Only cards that became rows count: a card dropped for a name conflict was not used for calibration.
+  const release = unique.flatMap(({ card }) => datesOf.get(keyOf(card)) ?? []).sort().at(-1)
   return { rows, skipped, ...release ? { release } : {} }
 }
 
@@ -197,6 +200,7 @@ export const arcPrizeAdapter: LeaderboardAdapter = {
     const mapping = mappingOption(options.mapping) ?? ARC_MAPPING
     const fetchedAt = new Date().toISOString()
     const { rows, skipped, release } = rowsFromArc(await getText(ctx, ARC_URL))
+    requireMappedRows('ARC Prize', mapping, rows)
     return {
       source: 'arcprize', release: release ?? fetchedAt.slice(0, 10), fetchedAt, urls: [ARC_URL], license: ARC_LICENSE,
       rows, mapping, ...skipped.length ? { skipped } : {},

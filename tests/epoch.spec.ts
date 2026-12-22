@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { crc32, EPOCH_DATA_URL, EPOCH_LICENSE, EPOCH_MAPPING, epochAdapter, parseCsvRecords, readZip, rowsFromEpoch, splitModelVersion } from '../src/leaderboard/epoch.ts'
+import { crc32, EPOCH_DATA_URL, EPOCH_LICENSE, EPOCH_MAPPING, epochAdapter, parseCsvRecords, readZip, rowsFromEpoch, splitModelVersion, ZIP_MAX_BYTES } from '../src/leaderboard/epoch.ts'
 import { ADAPTERS, calibrate, calibrateInOrder, matchProfiles, versionBase } from '../src/leaderboard/calibrate.ts'
 import type { BoardRow, BoardSnapshot, FetchLike } from '../src/leaderboard/types.ts'
 import { normalizeProfiles } from '../src/profiles.ts'
@@ -337,5 +337,40 @@ describe('config and wiring', () => {
     expect(warnings.some(w => w.startsWith('Epoch 2026-06-26：opus ← claude-opus-5.5'))).toBe(true)
     expect(warnings.join('\n')).toContain('Epoch 数据包里 4 个基准不可用')
     swarm.dispose()
+  })
+})
+
+/** Overwrite a little-endian u32 of the first central directory entry, 'at' bytes from the entry start. */
+function patchCentral(zip: Uint8Array, at: number, value: number): Uint8Array {
+  const out = zip.slice()
+  const view = new DataView(out.buffer)
+  for (let i = 0; i + 4 <= out.length; i++) {
+    if (view.getUint32(i, true) === 0x02014b50) { view.setUint32(i + at, value, true); return out }
+  }
+  throw new Error('no central directory entry')
+}
+
+describe('readZip decompression limits', () => {
+  const big = 'a'.repeat(200_000)
+  const honest = (): Uint8Array => makeZip([{ name: 'big.csv', text: big }])
+
+  it('stops inflating at the size the directory declares', () => {
+    // 24 = offset of the uncompressed size in a central directory entry.
+    expect(() => readZip(patchCentral(honest(), 24, 1000))).toThrow(/deflate data is damaged/)
+    expect(readZip(honest()).get('big.csv')).toBe(big)
+  })
+
+  it('rejects a declared size over the archive limit before inflating', () => {
+    expect(() => readZip(patchCentral(honest(), 24, ZIP_MAX_BYTES + 1))).toThrow(/limit/)
+  })
+
+  it('reads an empty entry', () => {
+    expect(readZip(makeZip([{ name: 'e.csv', text: '' }])).get('e.csv')).toBe('')
+  })
+
+  it('refuses a ZIP64 marker in the central directory size', () => {
+    const zip = honest().slice()
+    new DataView(zip.buffer).setUint32(zip.length - 22 + 12, 0xFFFFFFFF, true)
+    expect(() => readZip(zip)).toThrow(/ZIP64/)
   })
 })

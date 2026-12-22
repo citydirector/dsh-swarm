@@ -22,9 +22,9 @@ import { tr } from '../i18n.ts'
 /** Adapter title for messages in `language` (falls back to the base title). */
 export const adapterTitle = (adapter: Pick<LeaderboardAdapter, 'title' | 'titleEn'>, language: Lang = 'zh'): string => language === 'en' && adapter.titleEn ? adapter.titleEn : adapter.title
 
-/** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
+/** Lowercase, drop every `provider/` prefix (`openrouter/deepseek/x` → `x`), unify separators. No other rewriting: no guessing. */
 export function normalizeName(name: string): string {
-  return name.trim().toLowerCase().replace(/^[^/]+\//, '').replace(/[_\s]+/g, '-')
+  return name.trim().toLowerCase().replace(/^(?:[^/]+\/)+/, '').replace(/[_\s]+/g, '-')
 }
 
 export interface MatchResult {
@@ -240,11 +240,10 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
   /** Whether a board row is the release a profile's API name serves now. */
   const isServed = (row: BoardRow, served: ServedVersion): boolean => {
     if (baseKey(row.model) !== served.base) return false
-    const v = versionBase(row.model).version
-    if (v !== undefined && v === served.version) return true
+    // Dates decide when both sides have one: the same MMDD token in another year is another release.
     const d = dateOf(row.model)
     if (d !== undefined && served.date !== undefined) return d === served.date
-    return v === undefined && served.version === undefined
+    return versionBase(row.model).version === served.version
   }
   const tokenized = opts.segment ? rows.map(r => ({ row: r, tokens: nameTokens(r.model) })) : []
   const pinned = new Set(opts.pinned ?? [])
@@ -290,7 +289,7 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
       const hits = new Map<string, BoardRow>()
       for (const row of rows) if (isServed(row, served)) hits.set(row.model, row)
       const picked = resolve(hits, opts.equivalent)
-      if (picked === 'many') note(L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，榜上有多行对应这个版本（${join([...hits.keys()].slice(0, 6))}），未采用。请在别名表里写准确的名字。`, `${source}: profile ${profile.id} is currently ${sText(served)}; several board rows match this version (${join([...hits.keys()].slice(0, 6))}); not used. Write the exact name in the alias table.`))
+      if (picked === 'many') noteA(L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，榜上有多行对应这个版本（${join([...hits.keys()].slice(0, 6))}），未采用。请在别名表里写准确的名字。`, `${source}: profile ${profile.id} is currently ${sText(served)}; several board rows match this version (${join([...hits.keys()].slice(0, 6))}); not used. Write the exact name in the alias table.`))
       else if (!picked) noteA(L(`${source}：档案 ${profile.id} 当前为 ${sText(served)}，榜上还没有 ${servedName(served)} 的成绩，保持原值。`, `${source}: profile ${profile.id} is currently ${sText(served)}; the board has no result for ${servedName(served, language)} yet; keeping the existing value.`))
       else {
         note(served.inferred || served.cachedAt
@@ -347,7 +346,8 @@ export function matchProfiles(profiles: readonly Profile[], rows: readonly Board
     }
     const head = normalizeName(names[0]!).split('-').slice(0, 2).join('-')
     const hints = [...new Set([
-      ...rows.map(r => r.model).filter(m => normalizeName(m).startsWith(head)),
+      // An empty head would make every row a "close name".
+      ...head ? rows.map(r => r.model).filter(m => normalizeName(m).startsWith(head)) : [],
       ...needle.length ? rows.map(r => r.model).filter(m => nameTokens(m).includes(needle[0]!)) : [],
     ])].slice(0, 3)
     warnings.push(L(`${source}：档案 ${profile.id}（${names.join('、')}）在榜单里没有${opts.segment && !aliased ? '同名或唯一片段匹配' : '完全同名'}的模型，未采用${hints.length ? `。相近的有 ${hints.join('、')}，确认后写进别名表` : ''}。`, `${source}: profile ${profile.id} (${names.join(', ')}) has no ${opts.segment && !aliased ? 'same-name or unique segment match' : 'exact same-name match'} on the board; not used${hints.length ? `. Close names: ${hints.join(', ')}; confirm and write the right one in the alias table` : ''}.`))
@@ -439,8 +439,21 @@ export function calibrateInOrder(profiles: Profile[], sources: readonly Calibrat
 
 export interface CachedSnapshot { savedAt: string; snapshot: BoardSnapshot }
 
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The parts of a cache file that loadSnapshot and calibrate read without further checks. */
+function isCachedSnapshot(value: unknown): value is CachedSnapshot {
+  if (!isObject(value) || !isObject(value.snapshot)) return false
+  const { rows, mapping } = value.snapshot
+  return isObject(mapping) && Array.isArray(rows) && rows.every(r => isObject(r) && typeof r.model === 'string' && isObject(r.scores))
+}
+
+/** The cached snapshot, or undefined when the file is missing, not JSON or not shaped like a snapshot. */
 export async function readCache(file: string): Promise<CachedSnapshot | undefined> {
-  try { return JSON.parse(await readFile(Ledger.expand(file), 'utf8')) as CachedSnapshot } catch { return undefined }
+  try {
+    const parsed: unknown = JSON.parse(await readFile(Ledger.expand(file), 'utf8'))
+    return isCachedSnapshot(parsed) ? parsed : undefined
+  } catch { return undefined }
 }
 
 /**

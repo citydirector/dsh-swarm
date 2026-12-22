@@ -22,7 +22,7 @@
  * calibrate.ts: percentile rank among the rows of this snapshot, times 5, one decimal.
  */
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
-import { mappingOption } from './epoch.ts'
+import { mappingOption, requireMappedRows } from './epoch.ts'
 
 export const TB_LIST_URL = 'https://api.github.com/repos/harbor-framework/terminal-bench/contents/leaderboard/submissions'
 export const TB_RAW_BASE = 'https://raw.githubusercontent.com/harbor-framework/terminal-bench/main/leaderboard/submissions/'
@@ -105,7 +105,8 @@ export interface TerminalBenchRows {
  */
 export function rowsFromSubmissions(files: ReadonlyMap<string, string>, board: string = TB_BOARD): TerminalBenchRows {
   const skipped: string[] = []
-  const best = new Map<string, { accuracy: number; file: string }>()
+  // Keyed by lower-case name: submissions of one model that differ only in case are one row.
+  const best = new Map<string, { model: string; accuracy: number; file: string }>()
   let otherBoards = 0
   for (const [file, text] of files) {
     let parsed: unknown
@@ -126,13 +127,14 @@ export function rowsFromSubmissions(files: ReadonlyMap<string, string>, board: s
     }
     const model = submissionModel(parsed)
     if (!model) { skipped.push(`${file}: no source_filter.model_name or metadata.model_display.label`); continue }
-    const prev = best.get(model)
-    if (prev === undefined || accuracy > prev.accuracy) best.set(model, { accuracy, file })
+    const key = model.toLowerCase()
+    const prev = best.get(key)
+    if (prev === undefined || accuracy > prev.accuracy) best.set(key, { model, accuracy, file })
   }
   if (best.size === 0) {
     throw new Error(`no usable Terminal-Bench ${board} submission among ${files.size} file(s)${skipped.length ? `: ${skipped.slice(0, 3).join('; ')}` : ''}`)
   }
-  const rows = [...best].map(([model, b]): BoardRow => ({ model, scores: { [TB_CATEGORY]: b.accuracy }, source: b.file }))
+  const rows = [...best.values()].map((b): BoardRow => ({ model: b.model, scores: { [TB_CATEGORY]: b.accuracy }, source: b.file }))
   return { rows, skipped, otherBoards }
 }
 
@@ -168,12 +170,15 @@ export const terminalBenchAdapter: LeaderboardAdapter = {
     const fetchedAt = new Date().toISOString()
     // One deadline covers the listing and every file, so a slow host cannot stretch a refresh to files × timeout.
     const deadline = AbortSignal.timeout(ctx.timeoutMs)
-    const signal = ctx.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline
+    // Aborted when one file fails, so the requests still in flight do not run on after the snapshot is lost.
+    const failure = new AbortController()
+    const signal = AbortSignal.any(ctx.signal ? [ctx.signal, deadline, failure.signal] : [deadline, failure.signal])
     const names = listSubmissionFiles(await getText(ctx, TB_LIST_URL, signal))
     // Every file is read: only its `leaderboard` field says which board it belongs to. A file that cannot be
     // fetched fails the whole snapshot, since a partial board would shift every percentile.
-    const texts = await mapPool(names, TB_CONCURRENCY, name => getText(ctx, TB_RAW_BASE + name, signal))
+    const texts = await mapPool(names, TB_CONCURRENCY, name => getText(ctx, TB_RAW_BASE + name, signal)).catch((error: unknown) => { failure.abort(); throw error })
     const { rows, skipped } = rowsFromSubmissions(new Map(names.map((name, i) => [name, texts[i]!])))
+    requireMappedRows('Terminal-Bench', mapping, rows)
     return {
       source: 'terminalbench', release: TB_BOARD, fetchedAt, urls: [TB_LIST_URL, TB_RAW_BASE], license: TB_LICENSE,
       rows, mapping, ...skipped.length ? { skipped } : {},

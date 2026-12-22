@@ -51,6 +51,9 @@ export function crc32(data: Uint8Array): number {
   return (c ^ 0xFFFFFFFF) >>> 0
 }
 
+/** Upper bound of all decompressed entries of one archive, so a damaged or hostile one cannot fill memory. */
+export const ZIP_MAX_BYTES = 256 * 1024 * 1024
+
 const EOCD_SIG = 0x06054b50
 const CENTRAL_SIG = 0x02014b50
 const LOCAL_SIG = 0x04034b50
@@ -58,7 +61,8 @@ const LOCAL_SIG = 0x04034b50
 /**
  * Read every file of a ZIP archive as UTF-8 text, keyed by its name. Walks the central directory
  * (not the local headers, whose sizes may be deferred to a data descriptor). Only stored (0) and
- * deflate (8) entries are supported; encryption, ZIP64, other methods, a size or CRC mismatch, or any
+ * deflate (8) entries are supported; encryption, ZIP64, other methods, a size or CRC mismatch, entries
+ * declaring more than ZIP_MAX_BYTES in total, a deflate stream longer than its declared size, or any
  * offset outside the buffer throws an error naming the entry.
  */
 export function readZip(buf: Uint8Array): Map<string, string> {
@@ -71,10 +75,11 @@ export function readZip(buf: Uint8Array): Map<string, string> {
   const total = view.getUint16(eocd + 10, true)
   const cdSize = view.getUint32(eocd + 12, true)
   const cdOffset = view.getUint32(eocd + 16, true)
-  if (total === 0xFFFF || cdOffset === 0xFFFFFFFF) throw new Error('ZIP: ZIP64 archives are not supported')
+  if (total === 0xFFFF || cdSize === 0xFFFFFFFF || cdOffset === 0xFFFFFFFF) throw new Error('ZIP: ZIP64 archives are not supported')
   if (cdOffset + cdSize > eocd) throw new Error('ZIP: central directory lies outside the archive (truncated)')
   const decoder = new TextDecoder('utf-8')
   const out = new Map<string, string>()
+  let unpacked = 0
   let p = cdOffset
   for (let n = 0; n < total; n++) {
     if (p + 46 > eocd || view.getUint32(p, true) !== CENTRAL_SIG) throw new Error(`ZIP: central directory entry ${n} is damaged`)
@@ -96,11 +101,13 @@ export function readZip(buf: Uint8Array): Map<string, string> {
     if (local + 30 > buf.length || view.getUint32(local, true) !== LOCAL_SIG) throw new Error(`ZIP: ${name}: local header missing or damaged`)
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
     if (start + compSize > buf.length) throw new Error(`ZIP: ${name}: data runs past the end of the archive (truncated)`)
+    if (size > ZIP_MAX_BYTES - unpacked) throw new Error(`ZIP: ${name}: declared size ${size} exceeds the ${ZIP_MAX_BYTES}-byte limit for the archive`)
+    unpacked += size
     const raw = buf.subarray(start, start + compSize)
     let data: Uint8Array
     if (method === 0) data = raw
     else if (method === 8) {
-      try { data = inflateRawSync(raw) } catch (error) { throw new Error(`ZIP: ${name}: deflate data is damaged (${(error as Error).message})`) }
+      try { data = inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) }) } catch (error) { throw new Error(`ZIP: ${name}: deflate data is damaged (${(error as Error).message})`) }
     } else throw new Error(`ZIP: ${name}: unsupported compression method ${method}`)
     if (data.length !== size) throw new Error(`ZIP: ${name}: size ${data.length} does not match the directory (${size})`)
     if (crc32(data) !== crc) throw new Error(`ZIP: ${name}: CRC mismatch (damaged data)`)
@@ -207,14 +214,26 @@ export function rowsFromEpoch(files: ReadonlyMap<string, string>, mapping: Recor
   return { rows: [...byModel.values()], skipped, ...release ? { release } : {} }
 }
 
-/** A user mapping replaces the default only when it is a non-empty object of numeric weights. */
+/**
+ * A user mapping replaces the default only when it is a non-empty object whose categories each hold numeric
+ * weights (finite, not negative) with at least one above 0: an empty or all-zero category calibrates nothing.
+ */
 export function mappingOption(value: unknown): Record<string, Record<string, number>> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const entries = Object.entries(value as Record<string, unknown>)
   if (entries.length === 0) return undefined
-  const ok = entries.every(([, keys]) => keys && typeof keys === 'object' && !Array.isArray(keys)
-    && Object.values(keys as Record<string, unknown>).every(w => typeof w === 'number' && Number.isFinite(w) && w >= 0))
+  const ok = entries.every(([, keys]) => {
+    if (!keys || typeof keys !== 'object' || Array.isArray(keys)) return false
+    const weights = Object.values(keys as Record<string, unknown>)
+    return weights.every(w => typeof w === 'number' && Number.isFinite(w) && w >= 0) && weights.some(w => (w as number) > 0)
+  })
   return ok ? value as Record<string, Record<string, number>> : undefined
+}
+
+/** Throws when no row carries a category the mapping names: calibrating from such a snapshot would silently do nothing. */
+export function requireMappedRows(source: string, mapping: Record<string, Record<string, number>>, rows: readonly BoardRow[]): void {
+  const wanted = Object.keys(mapping)
+  if (!rows.some(r => wanted.some(c => r.scores[c] !== undefined))) throw new Error(`${source} rows have none of the mapped categories (${wanted.join(', ')}); the board's categories changed?`)
 }
 
 async function getBytes(ctx: AdapterContext, url: string): Promise<Uint8Array> {

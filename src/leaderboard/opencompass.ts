@@ -24,7 +24,7 @@
  */
 import { gunzipSync } from 'node:zlib'
 import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from './types.ts'
-import { mappingOption } from './epoch.ts'
+import { mappingOption, requireMappedRows } from './epoch.ts'
 import { stripEffort } from './lechmazur.ts'
 
 export const OC_URL = 'https://cdn.opencompass.org.cn/assets/lm/data-lm-ability_official.json'
@@ -46,9 +46,10 @@ export const OC_MAPPING: Record<string, Record<string, number>> = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Response body as text: gzip bytes are inflated (at most OC_MAX_BYTES), anything else is read as UTF-8. */
+/** Response body as text: gzip bytes are inflated (at most OC_MAX_BYTES), anything else is read as UTF-8 (also at most OC_MAX_BYTES). */
 export function decodeBody(bytes: Uint8Array): string {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return gunzipSync(bytes, { maxOutputLength: OC_MAX_BYTES }).toString('utf8')
+  if (bytes.length > OC_MAX_BYTES) throw new Error(`OpenCompass response body is ${bytes.length} bytes, over the ${OC_MAX_BYTES}-byte limit`)
   return new TextDecoder('utf-8').decode(bytes)
 }
 
@@ -122,9 +123,7 @@ export const openCompassAdapter: LeaderboardAdapter = {
     const mapping = mappingOption(options.mapping) ?? OC_MAPPING
     const fetchedAt = new Date().toISOString()
     const { rows, skipped, release } = rowsFromOpenCompass(await getBody(ctx, OC_URL))
-    // The mapping decides what the snapshot is for: rows without any mapped category would calibrate nothing, silently.
-    const wanted = Object.keys(mapping)
-    if (!rows.some(r => wanted.some(c => r.scores[c] !== undefined))) throw new Error(`OpenCompass rows have none of the mapped categories (${wanted.join(', ')}); the file's dimensions changed?`)
+    requireMappedRows('OpenCompass', mapping, rows)
     return {
       source: 'opencompass', release: release ?? fetchedAt.slice(0, 10), fetchedAt, urls: [OC_URL], license: OC_LICENSE,
       rows, mapping, ...skipped.length ? { skipped } : {},
