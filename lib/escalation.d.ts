@@ -1,12 +1,3 @@
-/**
- * Escalation relay. The Host pins a delegated child's approval policy to `never`, whichever approval
- * plugin the user runs, so a child can never ask for wider access itself. Children register every
- * operation that needs more access with the `swarm_escalate` tool, in one batch. Swarm keeps the list per
- * agent; when a child settles, its list moves into its parent's list (an intermediate agent passes it up
- * with its own) or, at the lead, becomes one notice carrying the full list. The relay therefore depends
- * neither on how a report is written nor on a summarizer that rewrites it. A structured `escalations`
- * result is merged in as well; parsing the report text is the last fallback, for counting only.
- */
 export declare const ESCALATION_HEADING: {
     readonly zh: "提权申请";
     readonly en: "Escalation requests";
@@ -49,7 +40,7 @@ export declare function leadEscalationPolicy(language: 'zh' | 'en'): string;
  * present, otherwise the top-level list items under the escalation heading (up to the next heading), or
  * the one-line form.
  */
-export declare function countEscalations(text: string, structured?: unknown): number;
+export declare function countEscalations(raw: string, structured?: unknown): number;
 /** Notice to the parent of a settled child whose report text carries escalation requests (fallback path). */
 export declare function escalationNotice(child: string, count: number, parentIsLead: boolean, language: 'zh' | 'en'): string;
 /** Notice to the lead carrying the full list of a settled child (and of the agents below it). */

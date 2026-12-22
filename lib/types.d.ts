@@ -149,7 +149,7 @@ export interface SelectionPolicy {
     onTierFull: 'queue-then-downgrade' | 'downgrade' | 'queue' | 'reject';
     /** Neutral strength for a key a profile does not score. */
     defaultStrength: number;
-    /** Price thresholds (USD per million, blended 3:1 input:output) used to derive tiers. */
+    /** Price thresholds (USD per million, blended 3:1 input:output) used to derive tiers; also the relative-cost bands for effort tier accounting. */
     tierThresholds: {
         standard: number;
         strong: number;

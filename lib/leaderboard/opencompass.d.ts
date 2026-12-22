@@ -10,7 +10,7 @@ export declare const OC_FIELD = "Average";
 export declare const OC_OVERALL = "Overall";
 /** Board category → our strength keys. The mapping is ours, not the board's. */
 export declare const OC_MAPPING: Record<string, Record<string, number>>;
-/** Response body as text: gzip bytes are inflated (at most OC_MAX_BYTES), anything else is read as UTF-8. */
+/** Response body as text: gzip bytes are inflated (at most OC_MAX_BYTES), anything else is read as UTF-8 (also at most OC_MAX_BYTES). */
 export declare function decodeBody(bytes: Uint8Array): string;
 /** A score cell: a finite number within 0–100, or a numeric string of one. Null, "—", "n/a", empty, text and out-of-range values are no score, never 0. */
 export declare function parseOcScore(value: unknown): number | undefined;

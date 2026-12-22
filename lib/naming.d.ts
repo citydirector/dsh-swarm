@@ -31,7 +31,7 @@ export interface NameParts {
     taken?: ReadonlySet<string>;
 }
 /**
- * Compose `<work>[-r<N>][-<model>][-<effort>]` within 32 characters. Only the work name is shortened;
- * the retry marker, model and effort stay whole.
+ * Compose `<work>[-<N>][-r<N>][-<model>][-<effort>]` within 32 characters. The work name is shortened first
+ * (down to one character); only then is the model cut, so the number, retry marker and effort stay whole.
  */
 export declare function composeName(parts: NameParts): string;

@@ -19,5 +19,9 @@ export declare function effectiveInput(price: Price, hit?: number): number;
 export declare const blendedPrice: (price: Price, hit?: number) => number;
 /** Relative cost from a price: the blended price, one decimal, at least 0.1. */
 export declare const costFromPrice: (price: Price, hit?: number) => number;
-export declare function tierFromPrice(price: Price, thresholds: SelectionPolicy['tierThresholds'], hit?: number): Tier;
-export declare function tierFromCost(cost: number): Tier;
+/**
+ * Tier of a value on the cost scale. A relative cost is a blended price (see `costFromPrice`), so one pair of
+ * thresholds classifies prices, hand-written costs and effort-scaled costs alike.
+ */
+export declare function tierFromCost(cost: number, thresholds: SelectionPolicy['tierThresholds']): Tier;
+export declare const tierFromPrice: (price: Price, thresholds: SelectionPolicy["tierThresholds"], hit?: number) => Tier;

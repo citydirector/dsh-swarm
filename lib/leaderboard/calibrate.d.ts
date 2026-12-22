@@ -3,7 +3,7 @@ import type { AdapterContext, BoardRow, BoardSnapshot, LeaderboardAdapter } from
 import type { Lang } from '../i18n.ts';
 /** Adapter title for messages in `language` (falls back to the base title). */
 export declare const adapterTitle: (adapter: Pick<LeaderboardAdapter, "title" | "titleEn">, language?: Lang) => string;
-/** Lowercase, drop a `provider/` prefix, unify separators. No other rewriting: no guessing. */
+/** Lowercase, drop every `provider/` prefix (`openrouter/deepseek/x` → `x`), unify separators. No other rewriting: no guessing. */
 export declare function normalizeName(name: string): string;
 export interface MatchResult {
     matches: Map<string, BoardRow>;
@@ -153,6 +153,7 @@ export interface CachedSnapshot {
     savedAt: string;
     snapshot: BoardSnapshot;
 }
+/** The cached snapshot, or undefined when the file is missing, not JSON or not shaped like a snapshot. */
 export declare function readCache(file: string): Promise<CachedSnapshot | undefined>;
 /**
  * Atomic: a unique temporary file next to the target, then a rename over it, so a reader (another DSH

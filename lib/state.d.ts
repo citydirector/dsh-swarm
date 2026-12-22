@@ -19,6 +19,8 @@ export declare class LoadTracker {
     /** Record a live child observed without a reservation (native subagent). */
     add(root: string, childId: string, entry: LoadEntry): void;
     end(root: string | undefined, childId: string): LoadEntry | undefined;
+    /** Drop a tree whose root agent is gone. */
+    forgetRoot(root: string): void;
     has(childId: string): boolean;
     tierLoad(root: string, tier: Tier): number;
     profileLoad(root: string, profileId: string): number;

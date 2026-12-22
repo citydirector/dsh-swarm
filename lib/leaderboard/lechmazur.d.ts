@@ -60,7 +60,7 @@ export interface WritingEntry {
  * fewer cells than the header needs comes back with an empty score, so it is reported instead of lost.
  */
 export declare function parseWritingTable(markdown: string): WritingEntry[];
-/** Newest "Month D, YYYY" at the start of a bullet in the README (the "Recent Updates" list), as YYYY-MM-DD. */
+/** Newest "Month D, YYYY" at the start of a bullet in the README (the "Recent Updates" list), as YYYY-MM-DD. A day the month does not have is no date. */
 export declare function newestUpdate(markdown: string): string | undefined;
 export interface WritingRows {
     rows: BoardRow[];

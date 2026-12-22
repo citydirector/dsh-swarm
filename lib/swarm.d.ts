@@ -111,6 +111,11 @@ export declare class Swarm {
     /** Set when a load has finished: until then the policy does not list profiles, whose prices and scores are still missing. */
     private loaded;
     private seq;
+    /** Names worktrees of calls that pass no name; separate from `seq` (queue tickets), which only counts queued calls. */
+    private worktreeSeq;
+    /** Loads started so far, and the newest one whose result was applied: an older load that ends later must not overwrite it. */
+    private loadSeq;
+    private appliedLoad;
     readonly taskTypes: TaskType[];
     readonly effort: EffortPolicy;
     private readonly routingWarnings;
@@ -317,6 +322,8 @@ export declare class Swarm {
     delegate(args: DelegateArgs, parent: Agent, signal: AbortSignal): Promise<DelegateResult>;
     private act;
     private startOn;
+    /** Remove the worktree and branch of a start that failed, so the failure leaves nothing behind and a retry can reuse the name. */
+    private discardWorktree;
     private runIdOf;
     cwdOf(agent: Agent): string;
     private notify;
@@ -341,9 +348,14 @@ export declare class Swarm {
     private relayEscalations;
     /** Native child observed at start (e.g. via `subagent`): count it under its route's tier. */
     onChildStart(info: SubagentRunInfo): void;
+    /** Tier slot a child of `profile` at `effort` occupies: the model tier raised by the effort's cost band, as selection counts it. */
+    private slotTier;
     isHigh(effort: string | undefined, profile?: Pick<Profile, 'efforts'>): boolean;
     onChildEnd(info: SubagentRunEndInfo): void;
-    /** Start queued delegations of one tree in FIFO order while capacity allows. */
+    /**
+     * Start queued delegations of one tree while capacity allows. FIFO within a requested tier: once an item of a tier
+     * cannot start, later items asking for that tier wait behind it, but items for tiers with room are not held up.
+     */
     drain(root: string): void;
     pendingCount(root?: string): number;
     /**

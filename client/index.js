@@ -518,7 +518,7 @@ window.__ModuleLoader__.load({
         },
         "litellm": {
           meaning: ["价格、档位和相对成本，来自 LiteLLM 在线价格表，档案名要能对上表里的一行；后面跟着匹配到的名字。需要开启「在线价格」。", "Price, tier and relative cost from the LiteLLM online table, matched to a row of it; the matched name follows. Needs online prices on."],
-          edit: ["不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价手写格式表达不了，要在配置文件里写 price。", "Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be written here; put price in the config file."]
+          edit: ["不能直接改；点「改为手写」后才能改。带独立星期时区的峰谷价，手写 price 的格式表达不了（设置页和配置文件都一样），这种卡片不能改为手写，只能继续用在线价格。", "Not editable as it is; Make hand-written first. A peak price with its own weekday time zone cannot be expressed by a hand-written price, here or in the config file, so such a card cannot be made hand-written and keeps the online price."]
         },
         "epoch": {
           meaning: ["能力分来自 Epoch AI 的基准（coding、agentic、math、reasoning、vision、knowledge），按榜内百分位换算成 0–5；后面跟着匹配到的榜上名字。需要开启 Epoch。", "Strengths from Epoch AI benchmarks (coding, agentic, math, reasoning, vision, knowledge), converted to 0–5 by in-board percentile; the matched board name follows. Needs Epoch on."],
@@ -549,8 +549,8 @@ window.__ModuleLoader__.load({
           edit: ["不能直接改；点「改为手写」后才能改。", "Not editable as it is; Make hand-written first."]
         },
         "whitelist": {
-          meaning: ["配置里没有手写档案，这张卡片是由宿主的子代理模型白名单自动生成的，路由就来自白名单。", "The config has no hand-written profile, so this card is generated from the Host subagent model whitelist and its route comes from there."],
-          edit: ["点「改为手写」后才能改；第一次保存会把档案的 id 和路由一起写进配置，之后白名单的变化不再自动反映到档案。", "Make hand-written first; the first save writes the profile id and route into the config, after which whitelist changes no longer reach the profile."]
+          meaning: ["这张卡片是宿主的子代理模型白名单里一条路由自动生成的中性档案，配置里还没有这条路由的手写档案，路由来自白名单。", "This card is a neutral profile generated from one route of the Host subagent model whitelist; the config has no hand-written profile for that route yet, and the route comes from the whitelist."],
+          edit: ["点「改为手写」后才能改；第一次保存会把档案的 id 和路由写进配置，这条路由从此按手写档案算。followHost 开启（默认）时，其他路由仍跟着白名单增删，这条路由被白名单移除后卡片标「离线」，不参与派发，可以在设置页删除；followHost 关闭时，白名单之后的变化不再反映到档案。", "Make hand-written first; the first save writes the profile id and route into the config, and that route is then served by the hand-written profile. With followHost on (the default), the other routes keep following the whitelist, and once the whitelist drops this route the card is marked offline, is not used for dispatch and can be deleted on the settings page; with followHost off, later whitelist changes no longer reach the profiles."]
         },
         "measured-session": {
           meaning: ["缓存命中率取自当前会话里该档案最近 usage.windowCalls 次调用（默认 50）的实测；样本不少于 usage.minCalls（默认 20）才采用。", "The cache hit ratio measured in the current session over the last usage.windowCalls calls of the profile (default 50); used once there are at least usage.minCalls (default 20)."],
@@ -1518,7 +1518,7 @@ window.__ModuleLoader__.load({
           unmeasured: (u) => u.reason === "no-input" ? `实测 ${u.calls} 次调用都没有输入 token，算不出命中率` : `实测调用不足 ${u.min} 次（已有 ${u.calls} 次），不采用`,
           periods: "峰谷时段（只读；价格改为手写后，在下面的「分时段计价」里编辑）",
           now: "当前时段",
-          priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能在这里改为手写；需要时请在配置文件里写 price。",
+          priceBlocked: "这个价格的峰谷时段带独立的星期时区，手写格式表达不了，不能改为手写，只能继续用在线价格。",
           tou: "分时段计价",
           touOn: "开：手写峰谷价。基础价是所有时段之外的价格，下面的时段各有自己的价格和时间窗。",
           touOff: "关：手写统一价，全天一个价格；保存时不写 periods 和 label，已有的会被删掉。",
@@ -1707,7 +1707,7 @@ window.__ModuleLoader__.load({
           unmeasured: (u) => u.reason === "no-input" ? `${u.calls} recorded calls carry no input tokens; no ratio can be computed` : `Fewer than ${u.min} measured calls (${u.calls} so far); not used`,
           periods: 'Time-of-use periods (read only; once the price is hand-written, edit them under "Time-of-use pricing" below)',
           now: "Now",
-          priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; write price in the config file instead.",
+          priceBlocked: "This price has periods with a separate weekday time zone, which a hand-written price cannot express; it can only keep using the online price.",
           tou: "Time-of-use pricing",
           touOn: "On: a hand-written price with periods. The base price applies outside every period; each period below has its own prices and time windows.",
           touOff: "Off: one hand-written price all day; saving writes no periods or label and removes any that exist.",
@@ -2620,11 +2620,11 @@ window.__ModuleLoader__.load({
               default: true,
               zh: [
                 "启用 dsh-swarm",
-                "关闭后不注入委派策略、不注册 swarm_delegate。"
+                "关闭后不注入委派策略、不注册 swarm_delegate、swarm_merge 和 swarm_escalate。"
               ],
               en: [
                 "Enable dsh-swarm",
-                "Off: no delegation policy and no swarm_delegate tool."
+                "Off: no delegation policy and no swarm_delegate, swarm_merge or swarm_escalate tool."
               ]
             },
             {
@@ -2685,11 +2685,11 @@ window.__ModuleLoader__.load({
               ],
               zh: [
                 "提示语言",
-                "委派策略、深度与占用文字的语言；选路说明和提醒目前只有中文。"
+                "委派策略、深度与占用文字、命令输出和各类提醒的语言。"
               ],
               en: [
                 "Prompt language",
-                "Language of the policy and depth text; routing notes and reminders are Chinese only."
+                "Language of the policy, the depth and occupancy text, command output and notices."
               ]
             }
           ]
@@ -3334,8 +3334,8 @@ window.__ModuleLoader__.load({
             "On: delegation policy and swarm_delegate are active."
           ],
           "false": [
-            "已关闭：不注入任何提示，不注册 swarm_delegate；设置页仍可重新打开。",
-            "Off: no prompt, no swarm_delegate; this page can turn it back on."
+            "已关闭：不注入任何提示，不注册 swarm_delegate、swarm_merge、swarm_escalate，不检查原生 subagent 调用；设置页仍可重新打开。",
+            "Off: no prompt, no swarm_delegate, swarm_merge or swarm_escalate, no native-call check; this page can turn it back on."
           ]
         },
         "rootPolicy": {
@@ -3374,8 +3374,8 @@ window.__ModuleLoader__.load({
             "Injected prompts in Chinese."
           ],
           "en": [
-            "委派策略和深度文字用英文（英文版更短，不含档位占用）；选路说明和提醒仍是中文。",
-            "Policy and depth text in English (shorter, no tier occupancy); routing notes and reminders stay Chinese."
+            "委派策略、深度与占用文字、命令输出和各类提醒用英文。",
+            "Policy, depth and occupancy text, command output and notices in English."
           ]
         },
         "nativeSubagent": {
@@ -3665,10 +3665,10 @@ window.__ModuleLoader__.load({
             ]],
             ["取值", [
               "开：插件正常运行。",
-              "关：插件在启动时直接返回：不注入任何提示，不注册 swarm_delegate 和 swarm_merge，不检查原生 subagent 调用，也不写面板记录。"
+              "关：插件在启动时直接返回：不注入任何提示，不注册 swarm_delegate、swarm_merge 和 swarm_escalate，不检查原生 subagent 调用，不写面板记录，也不提供 /swarm-status 和 /swarm-scores。"
             ]],
             ["例外", [
-              "设置页本身仍可用，能再把它打开。"
+              "设置页的开关仍可用，能再把它打开；模型档案卡片和文件列表读不到数据。"
             ]],
             ["建议", [
               "一般保持开启。",
@@ -3681,10 +3681,10 @@ window.__ModuleLoader__.load({
             ]],
             ["Values", [
               "On: the plugin runs normally.",
-              "Off: the plugin returns at startup. No prompt injection, no swarm_delegate or swarm_merge tool, no check of native subagent calls, no panel records."
+              "Off: the plugin returns at startup. No prompt injection, no swarm_delegate, swarm_merge or swarm_escalate tool, no check of native subagent calls, no panel records, no /swarm-status or /swarm-scores."
             ]],
             ["Not affected", [
-              "This page keeps working, so you can turn it back on."
+              "The switches on this page keep working, so you can turn it back on; the profile cards and the file list have no data."
             ]],
             ["Advice", [
               "Keep it on.",
@@ -3734,7 +3734,7 @@ window.__ModuleLoader__.load({
               "每次请求给每个代理附上当前委派深度、还能往下派几层、子代理树的并发占用。"
             ]],
             ["取值", [
-              "开：附上上述内容。中文版还附各档位占用和思考强度上限；英文版更短，不含档位占用。",
+              "开：附上上述内容，含各档位占用和思考强度上限（中英文相同）。",
               "关：不附；价格峰谷切换的提醒也随之消失。"
             ]],
             ["关联", [
@@ -3750,7 +3750,7 @@ window.__ModuleLoader__.load({
               "Adds the current delegation depth, remaining depth and subagent-tree occupancy to every request for every agent."
             ]],
             ["Values", [
-              "On: adds the text above. The Chinese text also lists tier occupancy and the effort ceiling; the English text is shorter and omits tier occupancy.",
+              "On: adds the text above, with tier occupancy and the effort ceiling (the same in both languages).",
               "Off: nothing is added, and price-switch notices stop too."
             ]],
             ["Related", [
@@ -3810,10 +3810,11 @@ window.__ModuleLoader__.load({
             ["影响", [
               "委派策略。",
               "深度与占用文字。",
-              "/swarm-status 的输出。"
+              "/swarm-status 和 /swarm-scores 的输出。",
+              "选路说明、原生调用提醒和启动警告。"
             ]],
             ["例外", [
-              "选路说明、原生调用提醒和启动警告目前固定为中文，不随这项变化。"
+              "少数内部提示文字可能仍是中文，不随这项变化。"
             ]],
             ["建议", [
               "选和你与主代理对话一致的语言。",
@@ -3831,10 +3832,11 @@ window.__ModuleLoader__.load({
             ["Applies to", [
               "The delegation policy.",
               "The depth and occupancy text.",
-              "The /swarm-status output."
+              "The /swarm-status and /swarm-scores output.",
+              "Routing notes, native-call reminders and startup warnings."
             ]],
             ["Not affected", [
-              "Routing notes, native-call reminders and startup warnings are currently Chinese only and do not follow this setting."
+              "A few internal messages may still be Chinese and do not follow this setting."
             ]],
             ["Advice", [
               "Pick the language you talk to the lead in.",
@@ -4246,7 +4248,7 @@ window.__ModuleLoader__.load({
               "决定名额按什么占：档案自己的档位，还是“成本 × 强度系数”。"
             ]],
             ["取值", [
-              "开：用“成本 × 强度系数”对照 effort.costBands（默认 standard 2、strong 6）。便宜模型开高强度时，按更高一档占名额；那一档满了，就先降低强度再派。",
+              "开：用“成本 × 强度系数”对照 selection.tierThresholds（默认 standard 2、strong 6）。便宜模型开高强度时，按更高一档占名额；那一档满了，就先降低强度再派。",
               "关：名额只按档案自己的档位计算，不看强度。"
             ]],
             ["建议", [
@@ -4259,7 +4261,7 @@ window.__ModuleLoader__.load({
               "Decides how slots are counted: by the profile's own tier, or by cost times effort factor."
             ]],
             ["Values", [
-              "On: compare cost times effort factor with effort.costBands (default standard 2, strong 6). A cheap model at high effort takes a slot of the higher tier; if that tier is full, the effort is lowered first.",
+              "On: compare cost times effort factor with selection.tierThresholds (default standard 2, strong 6). A cheap model at high effort takes a slot of the higher tier; if that tier is full, the effort is lowered first.",
               "Off: slots follow the profile's own tier and ignore effort."
             ]],
             ["Advice", [
@@ -4458,7 +4460,7 @@ window.__ModuleLoader__.load({
             ["关联", [
               "手写 price 始终优先。",
               "价格表里的缓存价（cache_read / cache_creation）也会读入。成本按缓存命中率折算，命中率取值顺序：档案手写 cacheHitRatio → 全局手写 usage.cacheHitRatio（写 0 也算写了）→ 本会话该档案实测（样本 ≥ usage.minCalls）→ 全局该档案实测累计 → 0。手写 cost 的档案不折算。这几项在配置文件里改，不在设置页。",
-              "模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。"
+              "模型档案卡片的档位和相对成本是按标价算的；命中率折算后两者有变化时，卡片会另起一行写出折算后的值，选路用折算后的值。实测调用数不足 usage.minCalls 时命中率按默认值 0，卡片的来源标签会写明。卡片不属于任何会话，折算只用全局实测累计；某个会话里该档案的样本达到 usage.minCalls 后，那个会话的选路改用本会话实测，可能与卡片不同（/swarm-scores 显示的是当前会话的选路值）。"
             ]],
             ["建议", [
               "默认关闭。",
@@ -4477,7 +4479,7 @@ window.__ModuleLoader__.load({
             ["Related", [
               "A handwritten price always wins.",
               "Cache prices in the table (cache_read / cache_creation) are read too. Cost is folded with a cache hit ratio taken in this order: the profile's written cacheHitRatio → the written global usage.cacheHitRatio (0 counts as written) → this session's measured ratio for the profile (≥ usage.minCalls samples) → the global measured total → 0. Profiles with a written cost are never folded. These are config-file settings, not on this page.",
-              "A profile card's tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card's source label says so."
+              "A profile card's tier and relative cost are computed from the list price. When folding the cache hit ratio changes either, the card adds a line with the folded values, and routing uses those. With fewer measured calls than usage.minCalls the ratio stays at the default 0, and the card's source label says so. A card belongs to no session, so it folds with the global measured totals only; once a session has usage.minCalls samples for the profile, routing in that session uses the session's own ratio, which can differ from the card (/swarm-scores shows the routing values of the current session)."
             ]],
             ["Advice", [
               "Off by default.",

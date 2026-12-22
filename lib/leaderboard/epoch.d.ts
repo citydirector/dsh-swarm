@@ -10,10 +10,13 @@ export declare const EPOCH_LICENSE = "CC BY 4.0 \u2014 credit \"Epoch AI, \u2018
 export declare const EPOCH_MAPPING: Record<string, Record<string, number>>;
 /** CRC-32 (IEEE 802.3), as stored in ZIP headers. */
 export declare function crc32(data: Uint8Array): number;
+/** Upper bound of all decompressed entries of one archive, so a damaged or hostile one cannot fill memory. */
+export declare const ZIP_MAX_BYTES: number;
 /**
  * Read every file of a ZIP archive as UTF-8 text, keyed by its name. Walks the central directory
  * (not the local headers, whose sizes may be deferred to a data descriptor). Only stored (0) and
- * deflate (8) entries are supported; encryption, ZIP64, other methods, a size or CRC mismatch, or any
+ * deflate (8) entries are supported; encryption, ZIP64, other methods, a size or CRC mismatch, entries
+ * declaring more than ZIP_MAX_BYTES in total, a deflate stream longer than its declared size, or any
  * offset outside the buffer throws an error naming the entry.
  */
 export declare function readZip(buf: Uint8Array): Map<string, string>;
@@ -39,6 +42,11 @@ export declare const METADATA_FILE = "benchmark_metadata.csv";
  * archive is reported in `skipped`; only when none is usable does it throw.
  */
 export declare function rowsFromEpoch(files: ReadonlyMap<string, string>, mapping: Record<string, Record<string, number>>): EpochRows;
-/** A user mapping replaces the default only when it is a non-empty object of numeric weights. */
+/**
+ * A user mapping replaces the default only when it is a non-empty object whose categories each hold numeric
+ * weights (finite, not negative) with at least one above 0: an empty or all-zero category calibrates nothing.
+ */
 export declare function mappingOption(value: unknown): Record<string, Record<string, number>> | undefined;
+/** Throws when no row carries a category the mapping names: calibrating from such a snapshot would silently do nothing. */
+export declare function requireMappedRows(source: string, mapping: Record<string, Record<string, number>>, rows: readonly BoardRow[]): void;
 export declare const epochAdapter: LeaderboardAdapter;

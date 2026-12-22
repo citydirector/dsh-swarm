@@ -96,7 +96,7 @@ export interface UsageStatus {
         cacheWrite: number;
         output: number;
         reasoning: number;
-        cost: number;
+        cost?: number;
         hit?: number;
         unpriced: string[];
     };

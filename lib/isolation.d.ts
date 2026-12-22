@@ -28,15 +28,22 @@ export declare function createWorktree(opts: {
     git?: GitRunner;
     language?: Lang;
 }): Promise<WorktreeEntry>;
+/**
+ * Remove the worktree and branch of a start that never produced a child (nothing was committed there).
+ * Returns what failed, one text per git call; empty when both were removed.
+ */
+export declare function removeWorktree(entry: WorktreeEntry, git?: GitRunner): Promise<string[]>;
 export interface ConflictFile {
     path: string;
     hunks: number;
 }
 export interface MergeOutcome {
+    /** `cleanup`: why removing the worktree or branch after the merge failed; the merge itself succeeded. */
     merged: Array<{
         name: string;
         branch: string;
         commit: string;
+        cleanup?: string;
     }>;
     conflicts: Array<{
         name: string;
@@ -51,14 +58,16 @@ export interface MergeOutcome {
     }>;
     error?: string;
 }
-/**
- * Merge worktree branches into the main checkout one by one (`--no-ff`).
- * A conflicting branch is aborted and reported with its files; later branches
- * still get their turn. The main checkout must be clean.
- */
-export declare function mergeSerial(entries: WorktreeEntry[], opts: {
+type MergeOptions = {
     commitDirty: boolean;
     cleanup: boolean;
     git?: GitRunner;
     language?: Lang;
-}): Promise<MergeOutcome>;
+};
+/**
+ * Merge worktree branches into their main checkouts one by one (`--no-ff`), one repository after the other
+ * (a session's worktrees can come from several repositories). A conflicting branch is aborted and reported
+ * with its files; later branches still get their turn. Each main checkout must be clean.
+ */
+export declare function mergeSerial(entries: WorktreeEntry[], opts: MergeOptions): Promise<MergeOutcome>;
+export {};

@@ -37,6 +37,7 @@ export declare class StatusPublisher {
     private appender;
     private disposed;
     private warnedLoad;
+    /** Warnings already sent, per root, so a root's entries end with it (`forget`). */
     private readonly warnedAppend;
     /** Last result, for diagnostics (`/swarm-status` footer and tests). */
     state: {
@@ -50,6 +51,8 @@ export declare class StatusPublisher {
     /** Mark the tree changed; publishes after `debounceMs` (one append per burst). */
     changed(root: string): void;
     publish(root: string): Promise<boolean>;
+    /** True the first time `key` is seen for `root`. */
+    private firstWarning;
     forget(root: string): void;
     /**
      * Resolves once queued publications have run (tests). A timer that already fired has left `timers`

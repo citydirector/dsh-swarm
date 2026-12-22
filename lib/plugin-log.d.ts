@@ -38,8 +38,8 @@ export declare class PluginLog {
     flush(): Promise<void>;
     private emit;
     private record;
-    /** True when the same warning was written less than LOG_RECENT_MS ago; otherwise records it as written now. */
-    private repeated;
+    /** 'repeated' when the same warning was written less than LOG_RECENT_MS ago; otherwise marks it as written now and returns the mark it replaced. */
+    private markWarned;
     private append;
     /** The first failure is reported to the Host once; later ones stay silent so a broken disk does not flood its log. */
     private fail;

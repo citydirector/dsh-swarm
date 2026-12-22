@@ -35,7 +35,7 @@ export { fileRows, profileRows, saveProfileOps, settingsData } from './settings-
 export { PluginLog, logView, parseLog, readLog } from './plugin-log.ts';
 export declare const name = "dsh-swarm";
 export declare const inject: string[];
-/** JSON schema of the swarm_delegate tool (default name; configurable via toolName), built from config so task types and profiles are enums. */
+/** The swarm_delegate tool (default name; configurable via toolName); its schema lists the task types and the profiles in force as enums. */
 export declare function delegateDefinition(swarm: Swarm): ToolDefinition;
 export declare function renderDelegate(value: unknown, language?: 'zh' | 'en'): string;
 export declare function mergeDefinition(swarm: Swarm): ToolDefinition;
@@ -45,6 +45,8 @@ export declare function apply(ctx: Context, input: Config, options?: {
     sessionOf?: (childId: string) => SessionLike | undefined;
     readLog?: (childId: string) => Promise<SessionLog | undefined>;
 }): Swarm | undefined;
+/** `/swarm-scores refresh`: `refresh` as a word of its own, so `norefresh` or `refreshing` do not start a network fetch. */
+export declare function isRefreshArg(rawInput: string | undefined): boolean;
 /** `/swarm-status [json]`: the panel's snapshot as text, for CLI/TUI or when the tab is unavailable. */
 export declare function statusCommand(swarm: Swarm, invocation: {
     rawInput?: string;

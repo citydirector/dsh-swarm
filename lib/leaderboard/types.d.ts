@@ -5,7 +5,7 @@
  */
 import type { Price } from '../types.ts';
 import type { Lang } from '../i18n.ts';
-/** One model row as the board publishes it, scores 0–100 by board category. */
+/** One model row as the board publishes it: one score per board category, on that board's own scale (mostly 0–100; lechmazur keeps its Thurstone rating centered at 0, negative values included). */
 export interface BoardRow {
     model: string;
     scores: Record<string, number>;
