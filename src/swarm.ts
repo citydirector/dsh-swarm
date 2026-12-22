@@ -153,6 +153,12 @@ function currentRoute(agent: Agent): Route | undefined {
   return o?.provider && o.model ? { provider: o.provider, model: o.model, ...o.reasoningEffort ? { reasoningEffort: o.reasoningEffort } : {} } : undefined
 }
 
+/** Arguments of a native subagent call, from an object or a JSON string; anything unreadable is no arguments. */
+function nativeArgs(raw: unknown): { provider?: string; model?: string; reasoning_effort?: string } {
+  if (typeof raw !== 'string') return (raw ?? {}) as { provider?: string; model?: string; reasoning_effort?: string }
+  try { return JSON.parse(raw) } catch { return {} }
+}
+
 function textOf(result: SubagentResult): string {
   return result.output.map(b => (b.type === 'text' ? (b as { text: string }).text : '')).join('\n')
 }
@@ -1522,7 +1528,7 @@ export class Swarm {
     const t = this.config.toolName
     const L = tr(this.config.language)
     if (this.config.nativeSubagent === 'takeover') return L(`dsh-swarm：子代理已由 dsh-swarm 接管（nativeSubagent=takeover），原生 ${name} 调用一律拒绝。请改用 \`${t}\`：填 task_type、difficulty、reason，由插件选模型和思考强度。`, `dsh-swarm: subagents are taken over by dsh-swarm (nativeSubagent=takeover); every native ${name} call is denied. Use \`${t}\` instead: pass task_type, difficulty and reason, and the plugin picks the model and reasoning effort.`)
-    const args = (typeof rawArgs === 'string' ? (() => { try { return JSON.parse(rawArgs) } catch { return {} } })() : rawArgs ?? {}) as { provider?: string; model?: string; reasoning_effort?: string }
+    const args = nativeArgs(rawArgs)
     const root = this.rootId(agent)
     const ep = this.effort
     const highCapFull = ep.highConcurrency > 0 && this.tracker.highLoad(root) >= ep.highConcurrency
@@ -1544,7 +1550,7 @@ export class Swarm {
         if (r !== undefined && cr !== undefined && r > cr) return L(`dsh-swarm：思考强度 ${effort} 超过上限 ${ceiling.id}（${ceiling.why}）。降低 reasoning_effort，或改用 \`${t}\`（会自动限到上限）。`, `dsh-swarm: reasoning effort ${effort} exceeds the ceiling ${ceiling.id} (${ceiling.why}). Lower reasoning_effort, or use \`${t}\` (it caps to the ceiling automatically).`)
       }
     } else {
-      const settingsDefault = (() => { try { return (this.ctx.get('subagentModelSelection') as { defaultRoute(): Route | undefined } | undefined)?.defaultRoute() } catch { return undefined } })()
+      const settingsDefault = this.settingsDefaultRoute()
       // rc.1 tool-subagent: the settings default route clears inherited effort; otherwise the child inherits the parent's route and effort.
       const route = settingsDefault ?? currentRoute(agent)
       profile = route && this.profileByRoute(route, root)
@@ -1564,6 +1570,31 @@ export class Swarm {
       if (this.tracker.tierLoad(root, profile.tier) >= cap) return L(`dsh-swarm：${profile.tier} 档已满（上限 ${cap}）。等已有子代理完成，或改用 \`${t}\`（会自动降档或排队）。`, `dsh-swarm: the ${profile.tier} tier is full (limit ${cap}). Wait for running subagents to finish, or use \`${t}\` (it downgrades or queues automatically).`)
     }
     return undefined
+  }
+
+  /** The Host default route for subagents started without a model, if the setting names one. */
+  private settingsDefaultRoute(): Route | undefined {
+    try { return (this.ctx.get('subagentModelSelection') as { defaultRoute(): Route | undefined } | undefined)?.defaultRoute() } catch { return undefined }
+  }
+
+  /**
+   * A native call without a model runs on the Host default route, else on the caller's own route. The Host checks
+   * its allowlist only for routes a call names, so a caller on an unchecked model would pass it on to the child.
+   * Such a call is denied in every mode but `allow` (it bypasses the Host setting, not just a routing hint), with
+   * the ways out. Undefined when the call names a model, the allowlist is off or invalid, or the route is unknown.
+   */
+  inheritedOffAllowlist(name: string, rawArgs: unknown, agent: Agent | undefined): string | undefined {
+    if (this.config.nativeSubagent === 'allow' || !agent || !this.config.nativeToolNames.includes(name)) return undefined
+    const args = nativeArgs(rawArgs)
+    if (args.provider && args.model) return undefined
+    const allowed = this.allowedRoutes()
+    const route = allowed && (this.settingsDefaultRoute() ?? currentRoute(agent))
+    if (!allowed || !route || allowed.some(r => r.provider === route.provider && r.model === route.model)) return undefined
+    const m = `${route.provider}/${route.model}`
+    const t = this.config.toolName
+    return tr(this.config.language)(
+      `dsh-swarm：不指定模型时，子代理会沿用 ${m}，它不在宿主的子代理模型白名单里，已拒绝。可以：1）改用 \`${t}\`，按档案选模型，不受当前模型影响；2）在 ${name} 里写明白名单里的 provider/model；3）请用户在 DSH 设置的子代理模型列表里勾选 ${m}。`,
+      `dsh-swarm: without a model, the subagent would run on ${m}, which is not in the Host subagent model allowlist; denied. Options: 1) use \`${t}\`, which picks a profiled model regardless of the current one; 2) name an allowlisted provider/model in ${name}; 3) ask the user to check ${m} in the DSH subagent model list.`)
   }
 
   // ── merge ───────────────────────────────────────────────────────────────

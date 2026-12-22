@@ -268,6 +268,51 @@ describe('native subagent guard', () => {
     expect(r.result.isError).toBe(true)
     expect(r.text).toContain('dsh-swarm')
   })
+
+  describe('a call that would pass an unchecked model on to the child', () => {
+    const ALLOWED = [{ provider: 'vendor-a', model: 'lite-1' }]
+    const allowlisted = async (mode: string, parentRoute: { provider: string; model: string }) => {
+      const s = await setup({ nativeTool: true, parentRoute, swarm: { nativeSubagent: mode } })
+      vi.spyOn(s.swarm, 'allowedRoutes').mockReturnValue(ALLOWED)
+      return s
+    }
+
+    it('is denied even in warn mode, naming the model and the ways out', async () => {
+      const s = await allowlisted('warn', { provider: 'vendor-z', model: 'off-1' })
+      const r = await callTool(s, 'subagent', { description: 'x', prompt: 'p' })
+      expect(r.result.isError).toBe(true)
+      expect(r.text).toContain('vendor-z/off-1')
+      expect(r.text).toContain('swarm_delegate')
+      expect(s.starts).toHaveLength(0)
+      expect(s.swarm.ledger.records.find(x => x.outcome === 'native-denied')).toBeDefined()
+    })
+
+    it('passes when the inherited model is checked, when the call names a model, or when the allowlist is off', async () => {
+      const onList = await allowlisted('warn', { provider: 'vendor-a', model: 'lite-1' })
+      expect(onList.swarm.inheritedOffAllowlist('subagent', { description: 'x', prompt: 'p' }, onList.root)).toBeUndefined()
+      const off = await allowlisted('warn', { provider: 'vendor-z', model: 'off-1' })
+      // Closest wrong answer: the same unchecked caller, but the call names an allowlisted model.
+      expect(off.swarm.inheritedOffAllowlist('subagent', JSON.stringify({ provider: 'vendor-a', model: 'lite-1' }), off.root)).toBeUndefined()
+      expect(off.swarm.inheritedOffAllowlist('subagent', {}, off.root)).toBeDefined()
+      vi.mocked(off.swarm.allowedRoutes).mockReturnValue(undefined)
+      expect(off.swarm.inheritedOffAllowlist('subagent', {}, off.root)).toBeUndefined()
+    })
+
+    it('is left alone in allow mode and for tools the guard does not watch', async () => {
+      const allow = await allowlisted('allow', { provider: 'vendor-z', model: 'off-1' })
+      expect(allow.swarm.inheritedOffAllowlist('subagent', {}, allow.root)).toBeUndefined()
+      const warn = await allowlisted('warn', { provider: 'vendor-z', model: 'off-1' })
+      expect(warn.swarm.inheritedOffAllowlist('read', {}, warn.root)).toBeUndefined()
+    })
+  })
+
+  it('records the call depth of a native call, not 0', async () => {
+    const s = await setup({ nativeTool: true, parentRoute: { provider: 'vendor-d', model: 'big-1' } })
+    await callTool(s, 'subagent', { description: 'x', prompt: 'p' })
+    const rec = s.swarm.ledger.records.find(r => r.outcome === 'native-warned')
+    expect(rec).toBeDefined()
+    expect(rec!.depth).toBe(1)
+  })
 })
 
 describe('native child accounting', () => {

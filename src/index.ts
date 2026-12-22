@@ -255,13 +255,15 @@ export function apply(ctx: Context, input: Config, options: { appender?: Appende
   if (config.escalation?.relay !== false) ctx.effect(() => ctx.tools.register(escalateDefinition(swarm)), 'dsh-swarm escalate')
 
   // Native subagent calls: `guard` and `takeover` deny; `warn` (default) lets the call run and attaches the
-  // reminder to the next model request through tools/post-execute `additionalContexts`.
+  // reminder to the next model request through tools/post-execute `additionalContexts`. A call that would pass
+  // an unchecked model on to the child is denied in every mode but `allow` (see inheritedOffAllowlist).
   const reminders = new WeakMap<object, string>()
   const remindersById = new Map<string, string>()
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const reason = swarm.guardNative(exec.name, exec.arguments, exec.agent)
+    const offAllowlist = swarm.inheritedOffAllowlist(exec.name, exec.arguments, exec.agent)
+    const reason = offAllowlist ?? swarm.guardNative(exec.name, exec.arguments, exec.agent)
     if (reason !== undefined) {
-      const deny = config.nativeSubagent === 'guard' || config.nativeSubagent === 'takeover'
+      const deny = offAllowlist !== undefined || config.nativeSubagent === 'guard' || config.nativeSubagent === 'takeover'
       swarm.ledger.add({ at: new Date(swarm.now()).toISOString(), root: exec.agent ? swarm.rootId(exec.agent) : '-', parent: exec.agent?.id ?? '-', depth: exec.agent ? depthOf(exec.agent) + 1 : 1, taskType: '(native)', difficulty: '-', requestedTier: '-', reason: '', outcome: deny ? 'native-denied' : 'native-warned', notes: [reason] }, swarm.ledgerCwd(exec.agent))
       if (deny) return { kind: 'deny', reason }
       reminders.set(exec, reason)
