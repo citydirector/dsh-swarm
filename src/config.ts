@@ -154,6 +154,8 @@ export interface Config {
   /** Native calls without a route inherit the parent's model; when that model is strong, remind (warn) or deny (guard) and point at swarm_delegate. */
   denyInheritedStrong: boolean
   nativeToolNames: string[]
+  /** Native fork tools: the child always runs on the caller's model (no model fields), so only the allowlist check of the inherited model applies, not the tier and effort checks of nativeToolNames. */
+  forkToolNames: string[]
   queue: { enabled: boolean; maxWaitMs: number; downgradeAfterMs: number }
   health: { cooldownMs: number; autoRetry: boolean; maxRetries: number }
   isolation: IsolationConfig
@@ -316,6 +318,7 @@ export const Config: z<Config> = z.object({
     .description('原生 subagent 调用：warn 违规时放行并提醒（默认）；guard 违规时拦截；allow 不检查；takeover 全部拒绝，只能用 swarm_delegate。'),
   denyInheritedStrong: z.boolean().default(true),
   nativeToolNames: z.array(z.string()).default(['subagent']),
+  forkToolNames: z.array(z.string()).default(['subagent_fork']),
   queue: z.object({
     enabled: z.boolean().default(true),
     maxWaitMs: z.natural().default(30 * 60_000).description('排队最长等待；超时取消并通知父级。'),

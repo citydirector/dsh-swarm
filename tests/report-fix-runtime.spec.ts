@@ -298,6 +298,21 @@ describe('native subagent guard', () => {
       expect(off.swarm.inheritedOffAllowlist('subagent', {}, off.root)).toBeUndefined()
     })
 
+    it('applies to a fork too, which always runs on the caller model, but leaves forks to it alone otherwise', async () => {
+      const off = await allowlisted('guard', { provider: 'vendor-z', model: 'off-1' })
+      const denied = off.swarm.inheritedOffAllowlist('subagent_fork', { description: 'x', prompt: 'p' }, off.root)
+      expect(denied).toContain('vendor-z/off-1')
+      // A fork cannot name a model, so the message does not offer that way out.
+      expect(denied).not.toContain('subagent_fork')
+      // Closest wrong answer: a fork from a checked model on a strong profile. The tier and effort checks of
+      // the native guard do not apply to forks, so it passes both checks.
+      const on = await allowlisted('guard', { provider: 'vendor-d', model: 'big-1' })
+      vi.mocked(on.swarm.allowedRoutes).mockReturnValue([{ provider: 'vendor-d', model: 'big-1' }])
+      expect(on.swarm.inheritedOffAllowlist('subagent_fork', {}, on.root)).toBeUndefined()
+      expect(on.swarm.guardNative('subagent_fork', {}, on.root)).toBeUndefined()
+      expect(on.swarm.guardNative('subagent', {}, on.root)).toBeDefined()
+    })
+
     it('is left alone in allow mode and for tools the guard does not watch', async () => {
       const allow = await allowlisted('allow', { provider: 'vendor-z', model: 'off-1' })
       expect(allow.swarm.inheritedOffAllowlist('subagent', {}, allow.root)).toBeUndefined()
