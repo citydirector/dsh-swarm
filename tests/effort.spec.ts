@@ -9,7 +9,7 @@ import type { SelectContext } from '../src/select.ts'
 import type { ProfileInput, SelectionPolicy } from '../src/types.ts'
 import { rootPolicy, depthContext } from '../src/prompt.ts'
 
-const policy: SelectionPolicy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade', defaultStrength: 2.5, tierThresholds: { standard: 1, strong: 6 } }
+const policy: SelectionPolicy = { minStrongReasonChars: 12, minOverrideReasonChars: 12, onTierFull: 'downgrade', defaultStrength: 2.5, tierThresholds: { standard: 2, strong: 6 } }
 const cfg = (over: Record<string, unknown> = {}): ConfigT => (Config as unknown as (v: unknown) => ConfigT)({ effort: over })
 
 // DeepSeek-native style (off/low/high/max), pi-ai Gemini-3-Pro style (low/medium/high), a fixed-effort legacy route.
@@ -80,13 +80,13 @@ describe('effort cost', () => {
   })
 
   it('raises the accounting tier by the cost bands the effort crosses', () => {
-    const bands = { standard: 2, strong: 6 }
-    expect(accountingTier('cheap', 1, 2.5, bands)).toBe('standard')
-    expect(accountingTier('cheap', 1, 0.5, bands)).toBe('cheap')
-    expect(accountingTier('standard', 3, 2.5, bands)).toBe('strong')
-    expect(accountingTier('strong', 10, 0.5, bands)).toBe('strong') // never lowered below the model tier
+    const thresholds = { standard: 2, strong: 6 }
+    expect(accountingTier('cheap', 1, 2.5, thresholds)).toBe('standard')
+    expect(accountingTier('cheap', 1, 0.5, thresholds)).toBe('cheap')
+    expect(accountingTier('standard', 3, 2.5, thresholds)).toBe('strong')
+    expect(accountingTier('strong', 10, 0.5, thresholds)).toBe('strong') // never lowered below the model tier
     // A profile whose configured tier and cost disagree is not reclassified at medium.
-    expect(accountingTier('standard', 7, 1, bands)).toBe('standard')
+    expect(accountingTier('standard', 7, 1, thresholds)).toBe('standard')
   })
 
   it('computes depth ceilings that cascade to deeper levels', () => {

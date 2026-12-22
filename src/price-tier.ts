@@ -31,15 +31,14 @@ export const blendedPrice = (price: Price, hit = 0): number => (effectiveInput(p
 /** Relative cost from a price: the blended price, one decimal, at least 0.1. */
 export const costFromPrice = (price: Price, hit = 0): number => Math.max(0.1, Math.round(blendedPrice(price, hit) * 10) / 10)
 
-export function tierFromPrice(price: Price, thresholds: SelectionPolicy['tierThresholds'], hit = 0): Tier {
-  const blended = blendedPrice(price, hit)
-  if (blended >= thresholds.strong) return 'strong'
-  if (blended >= thresholds.standard) return 'standard'
+/**
+ * Tier of a value on the cost scale. A relative cost is a blended price (see `costFromPrice`), so one pair of
+ * thresholds classifies prices, hand-written costs and effort-scaled costs alike.
+ */
+export function tierFromCost(cost: number, thresholds: SelectionPolicy['tierThresholds']): Tier {
+  if (cost >= thresholds.strong) return 'strong'
+  if (cost >= thresholds.standard) return 'standard'
   return 'cheap'
 }
 
-export function tierFromCost(cost: number): Tier {
-  if (cost >= 6) return 'strong'
-  if (cost >= 2) return 'standard'
-  return 'cheap'
-}
+export const tierFromPrice = (price: Price, thresholds: SelectionPolicy['tierThresholds'], hit = 0): Tier => tierFromCost(blendedPrice(price, hit), thresholds)

@@ -43,7 +43,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     const provenance: Record<string, Provenance> = {}
     let schedule: PriceSchedule | undefined
     if (input.price) {
-      try { schedule = scheduleFromInput(input.price) } catch (error) {
+      try { schedule = scheduleFromInput(input.price, opts.language) } catch (error) {
         warnings.push(L(`档案 ${input.id} 的 price.periods 无效（${(error as Error).message}），按固定价 ${input.price.input}/${input.price.output} 处理。`, `Profile ${input.id}: price.periods is invalid (${(error as Error).message}); treated as the flat price ${input.price.input}/${input.price.output}.`))
         schedule = scheduleFromInput(priceOf(input.price))
       }
@@ -53,7 +53,7 @@ export function normalizeProfiles(inputs: readonly ProfileInput[], policy: Selec
     let tier: Tier
     if (input.tier) { tier = input.tier; provenance.tier = 'user' }
     else if (base) { tier = tierFromPrice(base, policy.tierThresholds); provenance.tier = 'user' }
-    else if (input.cost !== undefined) { tier = tierFromCost(input.cost); provenance.tier = 'user' }
+    else if (input.cost !== undefined) { tier = tierFromCost(input.cost, policy.tierThresholds); provenance.tier = 'user' }
     else {
       tier = 'standard'; provenance.tier = 'default'
       // Whitelist-generated profiles are reported once by the caller; a price source may still set their tier.
@@ -320,8 +320,8 @@ export async function autofillFromCatalog(profiles: Profile[], llm: CatalogReade
         if (info.reasoning?.efforts?.length) {
           profile.efforts = info.reasoning.efforts.map(e => e.id)
           profile.provenance.efforts = 'catalog'
-        } else if (info.reasoning === undefined && 'name' in info) {
-          // The adapter advertises no selectable effort: passing one would fail UNSUPPORTED_REASONING_EFFORT.
+        } else if ('name' in info && (info.reasoning === undefined || info.reasoning.efforts?.length === 0)) {
+          // The adapter advertises no selectable effort (no reasoning block, or an empty list): passing one would fail UNSUPPORTED_REASONING_EFFORT.
           profile.efforts = []
           profile.provenance.efforts = 'catalog'
         }

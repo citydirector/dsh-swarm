@@ -111,7 +111,11 @@ export function windowActive(w: PriceWindow, at: number): boolean {
   if (!w.days?.length) return true
   // The weekday is taken once, at the moment the window opened, so both halves of a window that
   // crosses midnight belong to its start day, also when the weekday is read in another zone.
-  return w.days.includes(zoned(at - elapsed * 60_000, w.dayTimezone ?? tz).day)
+  // `elapsed` counts wall-clock minutes; across a DST change the real time since the opening differs by the
+  // offset change, so move the guess until its local minute is the window's `from`.
+  let opened = at - elapsed * 60_000
+  opened -= (((zoned(opened, tz).minute - from + 1440 + 720) % 1440) - 720) * 60_000
+  return w.days.includes(zoned(opened, w.dayTimezone ?? tz).day)
 }
 
 function current(schedule: PriceSchedule, at: number): { price: Price; label: string } {
@@ -209,6 +213,7 @@ export function applyClock(profiles: Profile[], at: number, thresholds: Selectio
     const after = { label: now.label, price: p.price, tier: p.tier, cost: p.cost }
     const moved = before.label !== after.label || before.tier !== after.tier || before.cost !== after.cost
       || before.price.input !== after.price.input || before.price.output !== after.price.output
+      || before.price.cacheRead !== after.price.cacheRead || before.price.cacheWrite !== after.price.cacheWrite
     if (before.label && moved) changes.push({ profile: p.id, from: before, to: after })
   }
   return changes

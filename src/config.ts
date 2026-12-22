@@ -291,7 +291,8 @@ export const Config: z<Config> = z.object({
     onTierFull: z.union(['queue-then-downgrade', 'downgrade', 'queue', 'reject'] as const).default('queue-then-downgrade')
       .description('档位满额时：queue-then-downgrade 先排队，等待超过 queue.downgradeAfterMs 再降档；downgrade 立即降档；queue 只排队；reject 拒绝。'),
     defaultStrength: z.number().min(0).max(5).default(2.5),
-    tierThresholds: z.object({ standard: z.number().default(1), strong: z.number().default(6) }).default({ standard: 1, strong: 6 }),
+    tierThresholds: z.object({ standard: z.number().default(2), strong: z.number().default(6) }).default({} as never)
+      .description('档位阈值（美元/百万 token 的混合价，同一刻度也是相对成本）：不低于 standard 为 standard 档，不低于 strong 为 strong 档，其余为 cheap。按价格、手写 cost 定档和思考强度的成本折档都用它。'),
   }).default({} as never),
   effort: z.object({
     byTask: z.dict(z.object({ low: z.string(), medium: z.string(), high: z.string() })).default(DEFAULT_EFFORT_BY_TASK as never)
@@ -308,7 +309,6 @@ export const Config: z<Config> = z.object({
     childNotAboveParent: z.boolean().default(true),
     parentCapAppliesToRoot: z.boolean().default(false),
     costTierAccounting: z.boolean().default(true),
-    costBands: z.object({ standard: z.number().default(2), strong: z.number().default(6) }).default({ standard: 2, strong: 6 }),
     tieBreak: z.union(['down', 'up'] as const).default('down'),
     nativeInheritedHigh: z.union(['allow', 'deny', 'deny-when-full'] as const).default('allow'),
   }).default({} as never),

@@ -9,9 +9,9 @@
  * Effort ids are adapter-owned strings in DSH (`ReasoningEffortId`); ids
  * outside the scale are ranked by their position in the profile's list.
  */
-import type { Difficulty, Profile, Tier } from './types.ts'
+import type { Difficulty, Profile, SelectionPolicy, Tier } from './types.ts'
 import { TIERS, tierIndex } from './types.ts'
-import { effectiveInput } from './price-tier.ts'
+import { effectiveInput, tierFromCost } from './price-tier.ts'
 import type { Lang } from './i18n.ts'
 import { tr } from './i18n.ts'
 
@@ -69,10 +69,8 @@ export interface EffortPolicy {
   childNotAboveParent: boolean
   /** Also apply `childNotAboveParent` to the root agent's children. */
   parentCapAppliesToRoot: boolean
-  /** Count an effort's cost band in tier accounting: a cheap model at high effort may occupy a standard slot. */
+  /** Count an effort's cost band in tier accounting: a cheap model at high effort may occupy a standard slot. The bands are `selection.tierThresholds`. */
   costTierAccounting: boolean
-  /** Relative-cost bands for tier accounting (same scale as profile cost). */
-  costBands: { standard: number; strong: number }
   /** Tie between two supported ids equally near the request: take the lower (cheaper) or the higher. */
   tieBreak: 'down' | 'up'
   /** Native `subagent` that would inherit a high parent effort without naming one. */
@@ -204,19 +202,14 @@ export function factorsFromPrice(price: { input: number; output: number; cacheRe
   return out
 }
 
-export function costBand(cost: number, bands: { standard: number; strong: number }): Tier {
-  if (cost >= bands.strong) return 'strong'
-  if (cost >= bands.standard) return 'standard'
-  return 'cheap'
-}
-
 /**
  * Tier a dispatch occupies: the model tier, raised by as many cost bands as
  * the effort moves the profile's cost (so a profile whose configured tier and
- * cost disagree is not reclassified at medium).
+ * cost disagree is not reclassified at medium). The bands are the tier thresholds,
+ * the same ones that derive a profile's tier from its price or cost.
  */
-export function accountingTier(tier: Tier, cost: number, factor: number, bands: { standard: number; strong: number }): Tier {
-  const shift = Math.max(0, tierIndex(costBand(cost * factor, bands)) - tierIndex(costBand(cost, bands)))
+export function accountingTier(tier: Tier, cost: number, factor: number, thresholds: SelectionPolicy['tierThresholds']): Tier {
+  const shift = Math.max(0, tierIndex(tierFromCost(cost * factor, thresholds)) - tierIndex(tierFromCost(cost, thresholds)))
   return TIERS[Math.min(2, tierIndex(tier) + shift)]!
 }
 

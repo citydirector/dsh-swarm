@@ -168,6 +168,10 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
   const candidates = rankCandidates(task, requested, ctx.profiles, ctx.policy.defaultStrength, pinned, costOf)
   let capacityBlocked = false
   let healthBlocked = false
+  /** Set when a strong candidate was skipped for lack of a longer reason: the minimum it needed. */
+  let reasonSkipped: number | undefined
+  // First tier or profile found full; names the reason when queue/reject end up with no free candidate.
+  let firstFull: string | undefined
   // queue-then-downgrade: hold (stay in the requested tier, queue when it is full) until allowed to downgrade.
   const fullMode = ctx.policy.onTierFull === 'queue-then-downgrade' ? (request.allowDowngrade ? 'downgrade' : 'hold') : ctx.policy.onTierFull
   for (let i = 0; i < candidates.length; i++) {
@@ -175,7 +179,7 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
     if (ctx.exclude?.has(c.profile.id)) continue
     const above = tierIndex(c.tier) > tierIndex(requested)
     if (above && capacityBlocked && !healthBlocked) continue
-    if (fullMode === 'hold' && capacityBlocked && c.tier !== requested) continue
+    if (fullMode !== 'downgrade' && capacityBlocked && c.tier !== requested) continue
     if (ctx.allowed && !ctx.allowed(c.profile.route)) { notes.push(L(`${c.profile.id} 不在 Host 子代理模型白名单里，跳过。`, `${c.profile.id} is not in the Host subagent model allowlist; skipped.`)); healthBlocked = true; continue }
     if (!ctx.healthy(c.profile)) { notes.push(L(`${c.profile.id} 最近不可用（冷却中），跳过。`, `${c.profile.id} was recently unavailable (cooling down); skipped.`)); healthBlocked = true; continue }
     // ── effort for this candidate ──
@@ -188,7 +192,7 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
       let rank = m.rank
       if (c.tier === 'strong' && rank !== undefined && rank >= highRank && reason.length < ep.minStrongHighReasonChars) {
         const lower = lowerEffort(c.profile, highRank)
-        if (!lower) { notes.push(L(`${c.profile.id} 只能用 ${id} 这类高强度，而 strong 档用高强度需要至少 ${ep.minStrongHighReasonChars} 字理由；跳过。`, `${c.profile.id} can only run at high efforts such as ${id}, and the strong tier needs a reason of at least ${ep.minStrongHighReasonChars} characters for high effort; skipped.`)); continue }
+        if (!lower) { reasonSkipped = ep.minStrongHighReasonChars; notes.push(L(`${c.profile.id} 只能用 ${id} 这类高强度，而 strong 档用高强度需要至少 ${ep.minStrongHighReasonChars} 字理由；跳过。`, `${c.profile.id} can only run at high efforts such as ${id}, and the strong tier needs a reason of at least ${ep.minStrongHighReasonChars} characters for high effort; skipped.`)); continue }
         cNotes.push(L(`strong 档（≈Pro）用 ${id} 需要在 reason 里写至少 ${ep.minStrongHighReasonChars} 字理由；已降到 ${lower.id}。`, `The strong tier (≈Pro) needs a reason of at least ${ep.minStrongHighReasonChars} characters to use ${id}; lowered to ${lower.id}.`))
         id = lower.id; rank = lower.rank
       }
@@ -202,7 +206,7 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
         id = lower.id; rank = lower.rank
       }
       let factor = factorFor(c.profile, id, ep.costFactors)
-      let acct = ep.costTierAccounting ? accountingTier(c.tier, c.profile.cost, factor, ep.costBands) : c.tier
+      let acct = ep.costTierAccounting ? accountingTier(c.tier, c.profile.cost, factor, ctx.policy.tierThresholds) : c.tier
       if (acct !== c.tier && ctx.tierLoad(acct) >= ctx.tiers[acct].maxConcurrent) {
         const from = id
         while (acct !== c.tier && ctx.tierLoad(acct) >= ctx.tiers[acct].maxConcurrent && rank !== undefined) {
@@ -210,7 +214,7 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
           if (!lower) break
           id = lower.id; rank = lower.rank
           factor = factorFor(c.profile, id, ep.costFactors)
-          acct = accountingTier(c.tier, c.profile.cost, factor, ep.costBands)
+          acct = accountingTier(c.tier, c.profile.cost, factor, ctx.policy.tierThresholds)
         }
         if (id !== from) cNotes.push(L(`${c.profile.id}@${from} 的有效成本落在更高档，该档已满；思考强度降到 ${id}（有效成本 ${round(c.profile.cost * factor)}）。`, `The effective cost of ${c.profile.id}@${from} falls in a higher tier that is full; effort lowered to ${id} (effective cost ${round(c.profile.cost * factor)}).`))
       }
@@ -224,15 +228,25 @@ export function select(request: SelectRequest, ctx: SelectContext): Decision {
       const what = tierFull
         ? L(`${capTier} 档已满（上限 ${ctx.tiers[capTier].maxConcurrent}）`, `The ${capTier} tier is full (limit ${ctx.tiers[capTier].maxConcurrent})`)
         : L(`${c.profile.id} 已满（上限 ${c.profile.maxConcurrent}）`, `${c.profile.id} is full (limit ${c.profile.maxConcurrent})`)
-      if (fullMode === 'reject') return { kind: 'reject', notes: [...notes, `${what}${dot}`] }
-      if (fullMode === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, L(`${what}，排队。`, `${what}; queued.`)] }
-      if (!notes.includes(`${what}${dot}`)) notes.push(`${what}${dot}`)
+      // A full candidate does not decide for its tier mates: queue and reject also try the rest of the requested tier.
+      firstFull ??= what
+      if (fullMode !== 'reject' && fullMode !== 'queue' && !notes.includes(`${what}${dot}`)) notes.push(`${what}${dot}`)
       continue
     }
     if (c.tier !== requested) notes.push(L(`从 ${requested} 改到 ${c.tier}。`, `Moved from ${requested} to ${c.tier}.`))
     return { kind: 'start', profile: c.profile, tier: c.tier, requestedTier: requested, notes: [...notes, ...cNotes], rest: candidates.slice(i + 1), ...choice ? { effort: choice } : {} }
   }
-  if (capacityBlocked) return { kind: 'queue', requestedTier: requested, notes: [...notes, fullMode === 'hold' ? L(`${requested} 档满额，先排队。`, `The ${requested} tier is full; queued.`) : L('各档都满了，排队。', 'All tiers are full; queued.')] }
+  if (capacityBlocked) {
+    if (firstFull !== undefined && fullMode === 'reject') return { kind: 'reject', notes: [...notes, `${firstFull}${dot}`] }
+    if (firstFull !== undefined && fullMode === 'queue') return { kind: 'queue', requestedTier: requested, notes: [...notes, L(`${firstFull}，排队。`, `${firstFull}; queued.`)] }
+    return { kind: 'queue', requestedTier: requested, notes: [...notes, fullMode === 'hold' ? L(`${requested} 档满额，先排队。`, `The ${requested} tier is full; queued.`) : L('各档都满了，排队。', 'All tiers are full; queued.')] }
+  }
+  if (reasonSkipped !== undefined) {
+    const min = reasonSkipped
+    return { kind: 'reject', notes: [...notes, healthBlocked
+      ? L(`没有可用的模型档案：strong 档用高强度需要至少 ${min} 字理由，其余档案不在白名单或冷却中。`, `No usable model profile: the strong tier needs a reason of at least ${min} characters for high effort, and the others are outside the allowlist or cooling down.`)
+      : L(`没有可用的模型档案：strong 档用高强度需要至少 ${min} 字理由，请补充理由或指定较低的思考强度。`, `No usable model profile: the strong tier needs a reason of at least ${min} characters for high effort; add to the reason or request a lower effort.`)] }
+  }
   return { kind: 'reject', notes: [...notes, L('没有可用的模型档案（全部不在白名单或冷却中）。', 'No usable model profile (all are outside the allowlist or cooling down).')] }
 }
 

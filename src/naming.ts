@@ -57,8 +57,8 @@ export interface NameParts {
 }
 
 /**
- * Compose `<work>[-r<N>][-<model>][-<effort>]` within 32 characters. Only the work name is shortened;
- * the retry marker, model and effort stay whole.
+ * Compose `<work>[-<N>][-r<N>][-<model>][-<effort>]` within 32 characters. The work name is shortened first
+ * (down to one character); only then is the model cut, so the number, retry marker and effort stay whole.
  */
 export function composeName(parts: NameParts): string {
   for (let n = 1; ; n++) {
@@ -69,14 +69,21 @@ export function composeName(parts: NameParts): string {
 
 function composeOnce(parts: NameParts, n: number): string {
   const work = slug(parts.name || parts.taskType).replace(/^[^a-z]+/, '') || 'agent'
-  const model = parts.profileId ? modelAbbr(parts.profileId, parts.allProfileIds) : ''
+  let model = parts.profileId ? modelAbbr(parts.profileId, parts.allProfileIds) : ''
   const effort = parts.effort ? effortAbbr(parts.effort) : ''
-  const tail = [
+  const tailOf = (m: string): string => [
     ...n > 1 ? [String(n)] : [],
     ...parts.attempt && parts.attempt > 0 ? [`r${parts.attempt}`] : [],
-    ...model ? [model] : [],
+    ...m ? [m] : [],
     ...effort ? [effort] : [],
   ].map(s => `-${s}`).join('')
+  let tail = tailOf(model)
+  // A profile id may be 40 characters: when even a one-character work name does not fit, cut the model, not what follows it.
+  const over = tail.length - (MAX_NAME_LENGTH - 1)
+  if (model && over > 0) {
+    model = model.slice(0, Math.max(0, model.length - over)).replace(/-+$/, '')
+    tail = tailOf(model)
+  }
   const room = Math.max(1, MAX_NAME_LENGTH - tail.length)
   const head = work.slice(0, room).replace(/-+$/, '') || work.slice(0, 1)
   return `${head}${tail}`.slice(0, MAX_NAME_LENGTH).replace(/-+$/, '')
