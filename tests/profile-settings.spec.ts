@@ -886,11 +886,11 @@ describe('settings page with profiles', () => {
   })
 
   const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;')
-  const folds = (html: string): string[] => html.match(/<details[^>]*data-fold=[^>]*>/g) ?? []
+  const folds = (html: string): string[] => html.match(/<div[^>]*data-fold="\d"[^>]*><h[45][^>]*><button[^>]*>/g) ?? []
   const isOpen = (html: string, marker: string): boolean => {
     const tag = folds(html).find(t => t.includes(marker))
     expect([marker, tag !== undefined]).toEqual([marker, true])
-    return /\sopen(?=[\s=>])/.test(tag!)
+    return !tag!.includes('aria-expanded="false"')
   }
 
   it('uses all five heading levels: blocks, groups, sub-blocks, card names and card sections', async () => {
@@ -936,9 +936,10 @@ describe('settings page with profiles', () => {
     expect(isOpen(html, 'data-file-group="state"')).toBe(false)
     expect(isOpen(html, 'data-file-group="cache"')).toBe(false)
     for (const g of SETTING_GROUPS) expect([g.id, isOpen(html, `data-settings-group="${g.id}"`)]).toEqual([g.id, false])
-    expect(folds(html).filter(t => /\sopen(?=[\s=>])/.test(t))).toHaveLength(0)
+    expect(folds(html).filter(t => !t.includes('aria-expanded="false"'))).toHaveLength(0)
+    expect(html).not.toContain('<details')
     // The profile summary counts the hand-written values (the route and the coding score); the files one has no count.
-    const summary = (marker: string): string => { const at = html.indexOf(marker); return html.slice(at, html.indexOf('</summary>', at)) }
+    const summary = (marker: string): string => { const at = html.indexOf(marker); return html.slice(at, html.indexOf('</button>', at)) }
     expect(summary('data-swarm-section="profiles"')).toContain('已改 2 项')
     expect(summary('data-swarm-section="files"')).not.toContain('已改')
   })
@@ -955,7 +956,7 @@ describe('settings page with profiles', () => {
     expect(html).toContain('>保存开关与数值</button>')
     expect(html).toMatch(/<button[^>]*class="dsh-swarm-save"[^>]*>保存模型档案<\/button>/)
     expect(html).not.toContain('data-fold-pending')
-    const summary = (page: string, marker: string): string => { const i = page.indexOf(marker); return page.slice(i, page.indexOf('</summary>', i)) }
+    const summary = (page: string, marker: string): string => { const i = page.indexOf(marker); return page.slice(i, page.indexOf('</button>', i)) }
     switches.edit('panel.enabled', false)
     const dirty = render(switches, profiles)
     expect(summary(dirty, 'data-swarm-fold="switches"')).toContain('未保存')
@@ -1031,6 +1032,27 @@ describe('settings page with profiles', () => {
     expect(sizes.filter(s => !/^(var\(--dsh-(content-font-size|code-font-size)|calc\(var\(--dsh-content-font-size)/.test(s))).toEqual([])
   })
 
+  /**
+   * The page as a jump link sees it: a section finds its own button first and records whether it was open when
+   * scrolled to. `frame` runs what waits for the next frame.
+   */
+  function jumpPage() {
+    const hits: Array<{ id: string; open: boolean }> = []
+    const sections = new Map<string, { open: boolean }>()
+    const waiting: Array<() => void> = []
+    const event = { currentTarget: { closest: (selector: string) => selector !== '[data-swarm-settings]' ? null : { querySelector: (s: string) => {
+      const id = /^\[data-anchor="([^"]+)"\]$/.exec(s)?.[1]
+      if (!id) return null
+      const section = sections.get(id) ?? { open: false }
+      sections.set(id, section)
+      return {
+        querySelector: (inner: string) => inner !== '[data-toggle]' ? null : { getAttribute: () => String(section.open), click: () => { section.open = !section.open } },
+        scrollIntoView: () => { hits.push({ id, open: section.open }) },
+      }
+    } } } }
+    return { hits, event, requestAnimationFrame: (run: () => void) => waiting.push(run), frame: () => { for (const run of waiting.splice(0)) run() } }
+  }
+
   it('the contents line links the three blocks, and a jump unfolds its target before scrolling to it', async () => {
     type El = { type: unknown; props: Record<string, unknown>; children: unknown[] }
     const fake = {
@@ -1042,17 +1064,11 @@ describe('settings page with profiles', () => {
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
     const { form: profiles } = await formOf()
-    const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []
     // The link looks its target up inside its own page, not in the whole document.
-    const event = { currentTarget: { closest: (selector: string) => selector !== '[data-swarm-settings]' ? null : { querySelector: (s: string) => {
-      const id = /^\[data-anchor="([^"]+)"\]$/.exec(s)?.[1]
-      if (!id) return null
-      const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }
-      return el
-    } } } }
-    const g = globalThis as { document?: unknown }
-    const saved = g.document
-    g.document = { documentElement: { lang: 'zh-CN' } }
+    const { hits, event, requestAnimationFrame, frame } = jumpPage()
+    const g = globalThis as { document?: unknown; requestAnimationFrame?: unknown }
+    const saved = { document: g.document, requestAnimationFrame: g.requestAnimationFrame }
+    Object.assign(g, { document: { documentElement: { lang: 'zh-CN' } }, requestAnimationFrame })
     try {
       const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => profiles })
       expect(tree.props['data-swarm-settings']).toBe('')
@@ -1060,12 +1076,21 @@ describe('settings page with profiles', () => {
       const toc = walk(tree).find(e => e.props['data-toc'] === '')!
       const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
       expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '文件位置'])
+      const opened = [SWITCHES_ANCHOR, PROFILES_ANCHOR, FILES_ANCHOR].map(id => ({ id, open: true }))
       for (const b of links) (b.props.onClick as (e: unknown) => void)(event)
-      expect(hits).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, FILES_ANCHOR].map(id => ({ id, openWhenScrolled: true })))
+      // The body is drawn after the handler, so the scroll waits for the next frame.
+      expect(hits).toEqual([])
+      frame()
+      expect(hits).toEqual(opened)
+      // A second jump to an open section leaves it open.
+      for (const b of links) (b.props.onClick as (e: unknown) => void)(event)
+      frame()
+      expect(hits).toEqual([...opened, ...opened])
       // A link outside any page finds nothing and does nothing.
       for (const b of links) (b.props.onClick as (e: unknown) => void)({ currentTarget: { closest: () => null } })
-      expect(hits).toHaveLength(3)
-    } finally { g.document = saved }
+      frame()
+      expect(hits).toHaveLength(6)
+    } finally { Object.assign(g, saved) }
   })
 
   // ── the plugin log block ──────────────────────────────────────────────────
@@ -1091,7 +1116,7 @@ describe('settings page with profiles', () => {
       ],
     },
   })
-  const logSummary = (html: string): string => { const at = html.indexOf('data-swarm-section="log"'); return html.slice(at, html.indexOf('</summary>', at)) }
+  const logSummary = (html: string): string => { const at = html.indexOf('data-swarm-section="log"'); return html.slice(at, html.indexOf('</button>', at)) }
   const badgeOf = (html: string): string | undefined => /data-fold-count="">([^<]*)</.exec(logSummary(html))?.[1]
 
   it('draws the log block between the profiles and the files, newest first, with time, level and text of every entry', async () => {
@@ -1102,7 +1127,7 @@ describe('settings page with profiles', () => {
     expect(at('data-swarm-section="log"')).toBeLessThan(at('data-swarm-section="files"'))
     // A first-level block: its title is the fourth h4 of the page, and it starts folded.
     expect(html.match(/<h4[ >]/g)).toHaveLength(4)
-    expect(html).toContain('>插件日志</h4>')
+    expect(html).toMatch(/<h4[^>]*><button[^>]*><span[^>]*>[^<]*<\/span>插件日志</)
     expect(isOpen(html, 'data-swarm-section="log"')).toBe(false)
     // One sentence says where the file is, what it records and when it rolls over.
     const intro = html.slice(at('data-log-intro'), html.indexOf('</p>', at('data-log-intro')))
@@ -1251,17 +1276,10 @@ describe('settings page with profiles', () => {
       useEffect: () => {},
     }
     const { SwarmSettingsPage: Page } = createSettingsPage(fake as never, { SettingsForm: 'form', Switch: 'switch' } as never)
-    const hits: Array<{ id: string; openWhenScrolled: boolean | undefined }> = []
-    // The link looks its target up inside its own page, not in the whole document.
-    const event = { currentTarget: { closest: (selector: string) => selector !== '[data-swarm-settings]' ? null : { querySelector: (s: string) => {
-      const id = /^\[data-anchor="([^"]+)"\]$/.exec(s)?.[1]
-      if (!id) return null
-      const el = { open: false as boolean | undefined, scrollIntoView: () => { hits.push({ id, openWhenScrolled: el.open }) } }
-      return el
-    } } } }
-    const g = globalThis as { document?: unknown }
-    const saved = g.document
-    g.document = { documentElement: { lang: 'zh-CN' } }
+    const { hits, event, requestAnimationFrame, frame } = jumpPage()
+    const g = globalThis as { document?: unknown; requestAnimationFrame?: unknown }
+    const saved = { document: g.document, requestAnimationFrame: g.requestAnimationFrame }
+    Object.assign(g, { document: { documentElement: { lang: 'zh-CN' } }, requestAnimationFrame })
     try {
       const tree = (Page as unknown as (p: unknown) => El)({ getSwarmSettings: () => leafForm(), getProfiles: () => form })
       const walk = (n: unknown): El[] => (n && typeof n === 'object' ? [n as El, ...(n as El).children.flatMap(walk)] : [])
@@ -1269,8 +1287,9 @@ describe('settings page with profiles', () => {
       const links = toc.children.filter((c): c is El => typeof c === 'object' && c !== null && (c as El).type === 'button')
       expect(links.map(b => b.children.join(''))).toEqual(['开关与数值', '模型档案', '插件日志', '文件位置'])
       for (const b of links) (b.props.onClick as (e: unknown) => void)(event)
+      frame()
       expect(hits.map(x => x.id)).toEqual([SWITCHES_ANCHOR, PROFILES_ANCHOR, LOG_ANCHOR, FILES_ANCHOR])
-    } finally { g.document = saved }
+    } finally { Object.assign(g, saved) }
   })
 })
 

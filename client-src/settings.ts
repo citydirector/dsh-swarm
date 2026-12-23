@@ -34,6 +34,7 @@ export interface SettingsReact {
   createElement(type: unknown, props?: Record<string, unknown> | null, ...children: Child[]): unknown
   useSyncExternalStore<T>(subscribe: (l: () => void) => () => void, get: () => T, server?: () => T): T
   useId(): string
+  useState<T>(initial: T): [T, (update: (previous: T) => T) => void]
   useRef<T>(initial: T): { current: T }
   useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
 }
@@ -149,7 +150,10 @@ const S = {
   top: { marginBottom: '1.2em' },
   count: { fontSize: F.tiny, color: C.secondary, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: 'nowrap' },
   pending: { fontSize: F.tiny, color: C.warn, padding: '0 6px', marginLeft: '.75em', borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: 'nowrap' },
-  summary: { cursor: 'pointer' },
+  /** The button of a fold: it takes the type of the heading around it, and the whole row is the click target. */
+  toggle: { font: 'inherit', color: 'inherit', background: 'none', border: 'none', margin: 0, padding: 0, width: '100%', textAlign: 'left', cursor: 'pointer' },
+  marker: { display: 'inline-block', width: '1em' },
+  folded: { display: 'none' },
   block3: { borderTop: RULE.l3, margin: '.8em 0 0', padding: '.55em 0 0' },
   facts: { display: 'grid', gridTemplateColumns: 'minmax(6em, max-content) 1fr', gap: '.2em .9em', margin: '.2em 0 .4em', fontSize: F.small, lineHeight: 1.5 },
   factName: { color: C.tertiary, margin: 0 },
@@ -166,7 +170,7 @@ const S = {
   textarea: { width: '100%', minHeight: 72, fontFamily: 'var(--font-mono, monospace)', fontSize: F.code, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: 'border-box', resize: 'vertical' },
   warn: { fontSize: F.small, color: C.warn, marginTop: 4 },
   more: { marginTop: 4, fontSize: F.small, color: C.secondary },
-  moreSummary: { cursor: 'pointer', color: C.link, width: 'fit-content' },
+  moreToggle: { color: C.link, width: 'fit-content' },
 } as const
 
 /**
@@ -250,29 +254,57 @@ export const SWITCHES_ANCHOR = 'dsh-swarm-switches'
 
 type H = (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
 
+interface DisclosureProps {
+  /** Attributes of the outer element. */
+  attrs: Record<string, unknown>
+  /** Contents of the button. */
+  label: unknown[]
+  toggleStyle?: Record<string, unknown>
+  /** Heading level drawn around the button; absent = the button stands alone. */
+  level?: Level
+  children?: unknown
+}
+
 /** Headings and folds shared by the switch groups and the profile and file sections. */
-export function createKit(h: H): Kit {
-  const heading = (level: Level, children: unknown, props: Record<string, unknown> = {}, inline = false): unknown => {
+export function createKit(React: SettingsReact): Kit & { Disclosure(props: DisclosureProps): unknown } {
+  const h: H = React.createElement
+  const heading = (level: Level, children: unknown, props: Record<string, unknown> = {}): unknown => {
     const s = HEADING_LEVELS[level - 1]!
-    const style = { margin: 0, fontSize: s.size, fontWeight: s.weight, color: s.color, lineHeight: 1.4, ...(inline ? { display: 'inline' } : {}) }
+    const style = { margin: 0, fontSize: s.size, fontWeight: s.weight, color: s.color, lineHeight: 1.4 }
     const shared = { ...props, style, 'data-heading': level }
     return s.tag === 'div' ? h('div', { ...shared, role: 'heading', 'aria-level': s.ariaLevel }, children) : h(s.tag, shared, children)
+  }
+  /**
+   * A button and the body it shows, closed at first. Not a <details>: when one that holds a scroller (the log
+   * list, a textarea) closes, Chromium can keep the outer scroller's old range for wheel and keyboard input,
+   * and the rest of the page is then out of reach. A plain body hidden with display:none behaves, according
+   * to the same report (https://issues.chromium.org/issues/574960594). The body stays mounted, so edits and
+   * nested folds keep their state. type=button matters: some folds sit inside the Host form, where a plain
+   * button would submit it.
+   */
+  function Disclosure(p: DisclosureProps): unknown {
+    const [open, setOpen] = React.useState(false)
+    const id = React.useId()
+    const button = h('button', { type: 'button', style: { ...S.toggle, ...p.toggleStyle }, 'data-toggle': '', 'aria-expanded': open, 'aria-controls': id, onClick: () => setOpen(was => !was) },
+      h('span', { style: S.marker, 'aria-hidden': true }, open ? '▾' : '▸'), ...p.label)
+    return h('div', p.attrs, p.level ? heading(p.level, button) : button, h('div', { id, style: open ? undefined : S.folded }, p.children))
   }
   // Level-1 blocks follow one another with no gap: the rule above a title and the next rule below it
   // are the same distance away when the block is folded.
   const fold1 = { borderTop: RULE.l1, margin: 0, padding: '.7em 0' }
   const fold2 = { borderTop: RULE.l2, margin: '.8em 0 0', padding: '.55em 0 .3em' }
-  const fold = (o: FoldOptions): unknown => h('details', { key: o.key, 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
-    h('summary', { key: 'summary', style: S.summary }, heading(o.level, o.title, {}, true),
+  const fold = (o: FoldOptions): unknown => h(Disclosure, {
+    key: o.key, level: o.level, attrs: { 'data-fold': o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
+    label: [o.title,
       o.count ? h('span', { key: 'count', style: S.count, 'data-fold-count': '' }, o.count) : null,
-      o.pending ? h('span', { key: 'pending', style: S.pending, 'data-fold-pending': '' }, o.pending) : null),
-    ...o.children)
-  return { heading, fold, styles: { block3: S.block3, block5: { margin: '.6em 0 0', padding: '.2em 0 0' }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } }
+      o.pending ? h('span', { key: 'pending', style: S.pending, 'data-fold-pending': '' }, o.pending) : null],
+  }, ...o.children)
+  return { heading, fold, Disclosure, styles: { block3: S.block3, block5: { margin: '.6em 0 0', padding: '.2em 0 0' }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } }
 }
 
 export function createSettingsPage(React: SettingsReact, P: Primitives) {
   const h = React.createElement
-  const kit = createKit(h)
+  const kit = createKit(React)
   const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit })
   const byKey = new Map<string, SettingField>(SETTING_FIELDS.map((f): [string, SettingField] => [f.path.join('.'), f]))
 
@@ -282,13 +314,18 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
    * open, and a document-wide lookup would reach the other copy.
    */
   function jump(anchor: string, label: string): unknown {
-    type Section = { open?: boolean; scrollIntoView?(options?: unknown): void }
+    type Toggle = { getAttribute(name: string): string | null; click(): void }
+    type Section = { querySelector(selector: string): Toggle | null; scrollIntoView(options?: unknown): void }
     type Page = { querySelector?(selector: string): Section | null }
     const go = (e: { currentTarget?: { closest?(selector: string): Page | null } }): void => {
       const target = e.currentTarget?.closest?.('[data-swarm-settings]')?.querySelector?.(`[data-anchor="${anchor}"]`)
       if (!target) return
-      target.open = true
-      target.scrollIntoView?.({ block: 'start' })
+      // The section's own button comes first in it, before those of the folds inside.
+      const toggle = target.querySelector('[data-toggle]')
+      if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click()
+      // React draws the opened body after this handler; before that the page may be too short to scroll there.
+      const { requestAnimationFrame: nextFrame } = globalThis as unknown as { requestAnimationFrame(run: () => void): unknown }
+      nextFrame(() => target.scrollIntoView({ block: 'start' }))
     }
     return h('button', { key: anchor, type: 'button', style: S.link, onClick: go }, label)
   }
@@ -313,8 +350,7 @@ export function createSettingsPage(React: SettingsReact, P: Primitives) {
     const id = `${ns}dsh-swarm-setting-${key.replace(/\./g, '-')}`
     const help = FIELD_HELP[key]?.[l]
     // Collapsed by default: the one-line hint stays the scan line, the structured details are on demand.
-    const more = help && help.length > 0 ? h('details', { key: 'more', style: S.more, 'data-setting-help': key },
-      h('summary', { style: S.moreSummary }, t.more),
+    const more = help && help.length > 0 ? h(kit.Disclosure, { key: 'more', attrs: { style: S.more, 'data-setting-help': key }, label: [t.more], toggleStyle: S.moreToggle },
       helpTree(help, key)) : null
     const extras = [
       v.overridden ? h('span', { key: 'b', style: S.badge }, t.overridden) : null,

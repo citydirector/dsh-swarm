@@ -5497,7 +5497,10 @@ window.__ModuleLoader__.load({
         top: { marginBottom: "1.2em" },
         count: { fontSize: F.tiny, color: C.secondary, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.border2}`, whiteSpace: "nowrap" },
         pending: { fontSize: F.tiny, color: C.warn, padding: "0 6px", marginLeft: ".75em", borderRadius: 4, border: `1px solid ${C.warn}`, whiteSpace: "nowrap" },
-        summary: { cursor: "pointer" },
+        /** The button of a fold: it takes the type of the heading around it, and the whole row is the click target. */
+        toggle: { font: "inherit", color: "inherit", background: "none", border: "none", margin: 0, padding: 0, width: "100%", textAlign: "left", cursor: "pointer" },
+        marker: { display: "inline-block", width: "1em" },
+        folded: { display: "none" },
         block3: { borderTop: RULE.l3, margin: ".8em 0 0", padding: ".55em 0 0" },
         facts: { display: "grid", gridTemplateColumns: "minmax(6em, max-content) 1fr", gap: ".2em .9em", margin: ".2em 0 .4em", fontSize: F.small, lineHeight: 1.5 },
         factName: { color: C.tertiary, margin: 0 },
@@ -5514,7 +5517,7 @@ window.__ModuleLoader__.load({
         textarea: { width: "100%", minHeight: 72, fontFamily: "var(--font-mono, monospace)", fontSize: F.code, padding: 6, borderRadius: 6, border: `1px solid ${C.border2}`, background: C.field, color: C.fieldText, boxSizing: "border-box", resize: "vertical" },
         warn: { fontSize: F.small, color: C.warn, marginTop: 4 },
         more: { marginTop: 4, fontSize: F.small, color: C.secondary },
-        moreSummary: { cursor: "pointer", color: C.link, width: "fit-content" }
+        moreToggle: { color: C.link, width: "fit-content" }
       };
       var TREE_CLASS = "dsh-swarm-tree";
       var TREE_CSS = [
@@ -5569,40 +5572,52 @@ window.__ModuleLoader__.load({
         return f[l][1];
       }
       var SWITCHES_ANCHOR = "dsh-swarm-switches";
-      function createKit(h) {
-        const heading = (level, children, props = {}, inline = false) => {
+      function createKit(React) {
+        const h = React.createElement;
+        const heading = (level, children, props = {}) => {
           const s = HEADING_LEVELS[level - 1];
-          const style = { margin: 0, fontSize: s.size, fontWeight: s.weight, color: s.color, lineHeight: 1.4, ...inline ? { display: "inline" } : {} };
+          const style = { margin: 0, fontSize: s.size, fontWeight: s.weight, color: s.color, lineHeight: 1.4 };
           const shared = { ...props, style, "data-heading": level };
           return s.tag === "div" ? h("div", { ...shared, role: "heading", "aria-level": s.ariaLevel }, children) : h(s.tag, shared, children);
         };
+        function Disclosure(p) {
+          const [open, setOpen] = React.useState(false);
+          const id = React.useId();
+          const button = h(
+            "button",
+            { type: "button", style: { ...S.toggle, ...p.toggleStyle }, "data-toggle": "", "aria-expanded": open, "aria-controls": id, onClick: () => setOpen((was) => !was) },
+            h("span", { style: S.marker, "aria-hidden": true }, open ? "▾" : "▸"),
+            ...p.label
+          );
+          return h("div", p.attrs, p.level ? heading(p.level, button) : button, h("div", { id, style: open ? void 0 : S.folded }, p.children));
+        }
         const fold1 = { borderTop: RULE.l1, margin: 0, padding: ".7em 0" };
         const fold2 = { borderTop: RULE.l2, margin: ".8em 0 0", padding: ".55em 0 .3em" };
-        const fold = (o) => h(
-          "details",
-          { key: o.key, "data-fold": o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
-          h(
-            "summary",
-            { key: "summary", style: S.summary },
-            heading(o.level, o.title, {}, true),
+        const fold = (o) => h(Disclosure, {
+          key: o.key,
+          level: o.level,
+          attrs: { "data-fold": o.level, style: o.level === 1 ? fold1 : fold2, ...o.attrs },
+          label: [
+            o.title,
             o.count ? h("span", { key: "count", style: S.count, "data-fold-count": "" }, o.count) : null,
             o.pending ? h("span", { key: "pending", style: S.pending, "data-fold-pending": "" }, o.pending) : null
-          ),
-          ...o.children
-        );
-        return { heading, fold, styles: { block3: S.block3, block5: { margin: ".6em 0 0", padding: ".2em 0 0" }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } };
+          ]
+        }, ...o.children);
+        return { heading, fold, Disclosure, styles: { block3: S.block3, block5: { margin: ".6em 0 0", padding: ".2em 0 0" }, note: S.note, facts: S.facts, factName: S.factName, factText: S.factText } };
       }
       function createSettingsPage(React, P) {
         const h = React.createElement;
-        const kit = createKit(h);
+        const kit = createKit(React);
         const sections = createProfileSections(h, { C, F, Switch: P.Switch, kit });
         const byKey = new Map(SETTING_FIELDS.map((f) => [f.path.join("."), f]));
         function jump(anchor, label2) {
           const go = (e) => {
             const target = e.currentTarget?.closest?.("[data-swarm-settings]")?.querySelector?.(`[data-anchor="${anchor}"]`);
             if (!target) return;
-            target.open = true;
-            target.scrollIntoView?.({ block: "start" });
+            const toggle = target.querySelector("[data-toggle]");
+            if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+            const { requestAnimationFrame: nextFrame } = globalThis;
+            nextFrame(() => target.scrollIntoView({ block: "start" }));
           };
           return h("button", { key: anchor, type: "button", style: S.link, onClick: go }, label2);
         }
@@ -5626,9 +5641,8 @@ window.__ModuleLoader__.load({
           const id = `${ns}dsh-swarm-setting-${key.replace(/\./g, "-")}`;
           const help = FIELD_HELP[key]?.[l];
           const more = help && help.length > 0 ? h(
-            "details",
-            { key: "more", style: S.more, "data-setting-help": key },
-            h("summary", { style: S.moreSummary }, t.more),
+            kit.Disclosure,
+            { key: "more", attrs: { style: S.more, "data-setting-help": key }, label: [t.more], toggleStyle: S.moreToggle },
             helpTree(help, key)
           ) : null;
           const extras = [

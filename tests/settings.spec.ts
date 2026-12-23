@@ -18,7 +18,7 @@ import { FIELD_HELP, OPTION_LABELS } from '../src/settings-help.ts'
 import type { HelpNode } from '../src/settings-help.ts'
 import { LeafForm, getPath } from '../client-src/settings-model.ts'
 import type { PathOp, ScopeSnapshot } from '../client-src/settings-model.ts'
-import { HEADING_LEVELS, ROW_KEY, RULE, TREE_CLASS, createSettingsPage, mountSettings, optionLabel, valueHint, reserveGutter } from '../client-src/settings.ts'
+import { HEADING_LEVELS, ROW_KEY, RULE, TREE_CLASS, createKit, createSettingsPage, mountSettings, optionLabel, valueHint, reserveGutter } from '../client-src/settings.ts'
 import { Ledger } from '../src/state.ts'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -170,14 +170,9 @@ describe('settings page', () => {
     g.document = { documentElement: { lang: 'zh-CN' } }
     let html = ''
     try { html = renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
+    // Every field's own details start closed: the button says so and the body after it is hidden.
     expect(html.match(/data-setting-help=/g)).toHaveLength(SETTING_FIELDS.length)
-    // The open attribute, not the letters: a field key such as leaderboards.opencompass contains "open".
-    // Every fold and every field's own details start closed.
-    const helpTags = html.match(/<details[^>]*data-setting-help=[^>]*>/g) ?? []
-    expect(helpTags).toHaveLength(SETTING_FIELDS.length)
-    expect(helpTags.filter(tag => /\sopen(?=[\s=>])/.test(tag))).toEqual([])
-    expect('<details data-key="x" open>').toMatch(/<details[^>]*\sopen(?=[\s=>])/)
-    expect(html).toContain('<summary')
+    expect(html.match(/data-setting-help="[^"]*"><button[^>]*aria-expanded="false"[^>]*><span[^>]*>[^<]*<\/span>[^<]*<\/button><div id="[^"]*" style="display:none">/g)).toHaveLength(SETTING_FIELDS.length)
     expect(html).toContain('说明与建议')
     const guard = SETTING_FIELDS.find(f => f.path.join('.') === 'nativeSubagent')!
     const shown = optionLabel(guard, 'warn', 'zh')
@@ -362,8 +357,8 @@ describe('settings page layout', () => {
     g.document = { documentElement: { lang } }
     try { return renderToStaticMarkup(h(SwarmSettingsPage as never, { getSwarmSettings: () => form })) } finally { g.document = saved }
   }
-  /** The start tag of the fold that carries `attr`, and its summary up to the closing tag. */
-  const summaryOf = (html: string, attr: string): string => { const at = html.indexOf(attr); return at < 0 ? '' : html.slice(at, html.indexOf('</summary>', at)) }
+  /** The start tag of the fold that carries `attr`, and its button up to the closing tag. */
+  const summaryOf = (html: string, attr: string): string => { const at = html.indexOf(attr); return at < 0 ? '' : html.slice(at, html.indexOf('</button>', at)) }
   const blocks = Object.entries(GROUP_BLOCKS).flatMap(([group, list]) => list.map(b => ({ group, ...b })))
 
   it('draws the switches as one first-level fold with a second-level fold per group and a third-level heading per block', () => {
@@ -375,7 +370,7 @@ describe('settings page layout', () => {
     // The price group is split from the score group, and each score source has its own third-level heading.
     expect(SETTING_GROUPS.map(g => g.id)).toEqual(['general', 'guard', 'routing', 'effort', 'prices', 'scores', 'more'])
     for (const title of ['价格来源', '能力分来源', 'LiteLLM', 'Epoch AI', 'Terminal-Bench', 'ARC Prize', 'lechmazur 写作', 'OpenCompass 司南', '上游版本监测', '档位并发上限']) {
-      expect([title, html.includes(`>${title}</h`)]).toEqual([title, true])
+      expect([title, html.includes(`>${title}</h`) || html.includes(`>${title}</button></h`)]).toEqual([title, true])
     }
     expect(blocks.filter(b => b.group === 'scores').map(b => b.zh)).toEqual(['Epoch AI', 'Terminal-Bench', 'ARC Prize', 'lechmazur 写作', 'OpenCompass 司南', '上游版本监测'])
     expect(blocks.find(b => b.id === 'tiers')!.keys).toEqual(['tiers.cheap.maxConcurrent', 'tiers.standard.maxConcurrent', 'tiers.strong.maxConcurrent'])
@@ -417,12 +412,35 @@ describe('settings page layout', () => {
 
   it('folds the first two levels, and every fold starts closed', () => {
     const html = page()
-    const folds = html.match(/<details[^>]*data-fold=[^>]*>/g) ?? []
+    // Each fold is a heading around its button; type=button, because the second level sits inside the Host form.
+    const folds = html.match(/<div[^>]*data-fold="\d"[^>]*><h[45][^>]*><button type="button"[^>]*>/g) ?? []
     expect(folds.filter(tag => tag.includes('data-fold="1"'))).toHaveLength(1)
     expect(folds.filter(tag => tag.includes('data-fold="2"'))).toHaveLength(SETTING_GROUPS.length)
-    expect(folds.filter(tag => /\sopen(?=[\s=>])/.test(tag))).toEqual([])
-    // Every fold has a summary that holds its heading.
-    expect(html.match(/<summary[^>]*><h[45] /g)).toHaveLength(1 + SETTING_GROUPS.length)
+    expect(folds.filter(tag => !tag.includes('aria-expanded="false"'))).toEqual([])
+    expect(html.match(/<\/button><\/h[45]><div id="[^"]*" style="display:none">/g)).toHaveLength(folds.length)
+    // Closing a <details> that holds a scroller can leave the page's scroll range stale in Chromium.
+    expect(html).not.toContain('<details')
+  })
+
+  it('a click on a fold shows its body and the next one hides it, without unmounting it', () => {
+    type El = { type: unknown; props: Record<string, any>; children: any[] }
+    let open: unknown
+    const fake = {
+      createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]): El => ({ type, props: props ?? {}, children }),
+      useState: (initial: unknown) => { open ??= initial; return [open, (update: (was: unknown) => unknown) => { open = update(open) }] },
+      useId: () => 'body',
+    }
+    const fold = createKit(fake as never).fold({ key: 'k', level: 1, title: 'Title', children: ['content'] }) as El
+    const draw = () => {
+      const [head, body] = (fold.type as (p: unknown) => El)({ ...fold.props, children: fold.children }).children as [El, El]
+      return { button: head.children[0] as El, body }
+    }
+    const state = () => { const { button, body } = draw(); return [button.props['aria-expanded'], button.props['aria-controls'] === body.props.id, body.props.style?.display, body.children.flat()] }
+    expect(state()).toEqual([false, true, 'none', ['content']])
+    draw().button.props.onClick()
+    expect(state()).toEqual([true, true, undefined, ['content']])
+    draw().button.props.onClick()
+    expect(state()).toEqual([false, true, 'none', ['content']])
   })
 
   it('shows how many values were changed on the summary of each fold, and nothing when none were', () => {
@@ -524,7 +542,7 @@ describe('settings page layout', () => {
 
   it('spaces a folded first-level title evenly between its rule and the next one', () => {
     const html = page()
-    const level1 = html.match(/<details[^>]*data-fold="1"[^>]*>/g) ?? []
+    const level1 = html.match(/<div[^>]*data-fold="1"[^>]*>/g) ?? []
     expect(level1.length).toBeGreaterThan(0)
     for (const tag of level1) expect(tag).toMatch(/style="[^"]*margin:0;padding:.7em 0"/)
   })
