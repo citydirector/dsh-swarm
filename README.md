@@ -8,7 +8,7 @@ Automatic subagent delegation for DeepSeek Harness. The root agent decides on it
 
 dsh-swarm registers at Host level, so it reaches the agents of every preset (official, [Skadi](https://github.com/citydirector/dsh-skadi-presets) or your own) without editing them.
 
-> Alpha (`0.1.0-alpha.0`). Requires DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`.
+> Alpha (`0.1.0-alpha.1`). Requires DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`.
 
 ## Features
 

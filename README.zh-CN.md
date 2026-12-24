@@ -8,7 +8,7 @@
 
 dsh-swarm 注册在 Host 层，对所有预设的代理都生效（官方预设、[Skadi](https://github.com/citydirector/dsh-skadi-presets) 或你自己的），不需要改预设。
 
-> Alpha 版（`0.1.0-alpha.0`）。需要 DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`。
+> Alpha 版（`0.1.0-alpha.1`）。需要 DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`。
 
 ## 功能
 

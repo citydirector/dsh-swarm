@@ -1,6 +1,6 @@
 {
   "name": "dsh-swarm",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
   "description": "DSH plugin prototype: automatic delegation policy, vendor-neutral model capability profiles and cost tiers, depth awareness, optional worktree isolation and serial merge, and a per-session swarm panel.",
