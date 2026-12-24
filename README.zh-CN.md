@@ -2,13 +2,13 @@
 
 [English](README.md) · **简体中文**
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x%20to%200.4.0--rc.1-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
 
 为 DeepSeek Harness 提供自动委派。主代理自己判断什么时候拆分任务、每一块需要什么样的模型。委派时只给**任务类型、难度和理由**，不写模型名；插件按你的模型档案、成本档位和并发上限选出具体路由。
 
 dsh-swarm 注册在 Host 层，对所有预设的代理都生效（官方预设、[Skadi](https://github.com/citydirector/dsh-skadi-presets) 或你自己的），不需要改预设。
 
-> Alpha 版（`0.1.0-alpha.0`）。需要 DSH `>=0.3.0-rc.1 <0.4.0`。
+> Alpha 版（`0.1.0-alpha.0`）。需要 DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`。
 
 ## 功能
 

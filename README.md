@@ -2,13 +2,13 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![DSH](https://img.shields.io/badge/DSH-0.3.x%20to%200.4.0--rc.1-blue) ![status](https://img.shields.io/badge/status-alpha-orange)
 
 Automatic subagent delegation for DeepSeek Harness. The root agent decides on its own when to split work and which kind of model each part needs. It asks for a **task type, a difficulty and a reason**, never a model name; the plugin picks the route from your model profiles, cost tiers and concurrency limits.
 
 dsh-swarm registers at Host level, so it reaches the agents of every preset (official, [Skadi](https://github.com/citydirector/dsh-skadi-presets) or your own) without editing them.
 
-> Alpha (`0.1.0-alpha.0`). Requires DSH `>=0.3.0-rc.1 <0.4.0`.
+> Alpha (`0.1.0-alpha.0`). Requires DSH `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.0 <=0.4.0-rc.1`.
 
 ## Features
 
